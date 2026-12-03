@@ -352,6 +352,8 @@ CREATE INDEX outbox_event_pending ON outbox (subject, account_version)
 CREATE INDEX outbox_delivery_pending ON outbox (next_attempt_at)
     WHERE destination = 'delivery' AND published_at IS NULL AND parked_at IS NULL;
 CREATE INDEX outbox_published ON outbox (published_at) WHERE published_at IS NOT NULL;  -- retention (§5)
+CREATE UNIQUE INDEX outbox_delivery_request ON outbox ((body->>'request_id'))
+    WHERE destination = 'delivery';                         -- the resolver's lookup (TDD-06 §6), 000005
 ```
 
 **Audit rows.** `actor_kind` is one of the five in the check; `outcome` is `success` or `failure`.
