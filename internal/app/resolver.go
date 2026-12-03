@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"strings"
@@ -15,12 +16,30 @@ import (
 )
 
 // OpenSecret is an open challenge's secret, an OTP or a link token, with what the resolver needs
-// to build a link from it: the challenge's purpose and the client of its flow.
+// to build a link from it: the challenge's purpose and the client of its flow. It prints, logs and
+// marshals without its value.
 type OpenSecret struct {
 	Value    string
 	Purpose  flow.Purpose
 	ClientID string
 }
+
+// String describes the secret without its value.
+func (s OpenSecret) String() string {
+	return fmt.Sprintf("OpenSecret{value: [redacted], purpose: %q, client: %q}", s.Purpose, s.ClientID)
+}
+
+// GoString is String.
+func (s OpenSecret) GoString() string { return s.String() }
+
+// Format writes String for every verb.
+func (s OpenSecret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (s OpenSecret) LogValue() slog.Value { return slog.StringValue(s.String()) }
+
+// MarshalText implements encoding.TextMarshaler with String, so JSON never carries the value.
+func (s OpenSecret) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
 
 // ResolverStore reads what the resolver hands out (TDD-06 §6). Every method is one read: it takes
 // no lock and writes nothing (I-15), and every time it compares is the store's. A value that is
@@ -69,13 +88,31 @@ type HookRequest struct {
 }
 
 // Resolution is the answer to a hook call: the values of the references that resolved, how many
-// distinct references resolved and how many were omitted, and the result.
+// distinct references resolved and how many were omitted, and the result. It prints, logs and
+// marshals with its counts and result only, never a value.
 type Resolution struct {
 	Values   map[string]string
 	Resolved int
 	Omitted  int
 	Result   ResolveResult
 }
+
+// String describes the resolution without its values.
+func (r Resolution) String() string {
+	return fmt.Sprintf("Resolution{result: %s, resolved: %d, omitted: %d}", r.Result, r.Resolved, r.Omitted)
+}
+
+// GoString is String.
+func (r Resolution) GoString() string { return r.String() }
+
+// Format writes String for every verb.
+func (r Resolution) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, r.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (r Resolution) LogValue() slog.Value { return slog.StringValue(r.String()) }
+
+// MarshalText implements encoding.TextMarshaler with String, so JSON never carries a value.
+func (r Resolution) MarshalText() ([]byte, error) { return []byte(r.String()), nil }
 
 // ResolverOptions are the resolver's dependencies.
 type ResolverOptions struct {

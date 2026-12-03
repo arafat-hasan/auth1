@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,7 +30,8 @@ type fakeReferences struct {
 	identifiers map[uuid.UUID]string
 	retired     map[uuid.UUID]time.Duration // identifier id -> retired this long ago
 	names       map[uuid.UUID]string
-	err         error // returned by every call when set
+	err         error  // returned by every call when set
+	failOn      string // when set, err is returned only by calls whose record starts with it
 	calls       []string
 }
 
@@ -44,7 +46,11 @@ func newFakeReferences() *fakeReferences {
 func (f *fakeReferences) call(format string, args ...any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fmt.Sprintf(format, args...))
+	c := fmt.Sprintf(format, args...)
+	f.calls = append(f.calls, c)
+	if f.failOn != "" && !strings.HasPrefix(c, f.failOn) {
+		return nil
+	}
 	return f.err
 }
 
@@ -410,6 +416,80 @@ func TestResolverStoreFailure(t *testing.T) {
 	}
 	if _, err := e.resolver.Resolve(context.Background(), e.row.Request.RequestID, []string{app.SecretRef(e.challenge)}); !errors.Is(err, app.ErrResolverUnavailable) {
 		t.Errorf("Resolve = %v; want ErrResolverUnavailable", err)
+	}
+}
+
+// TestResolverValueStoreFailure: a store failure on a value, after the row is found, is the
+// call's error, never an omitted reference: the hook neither answers nor audits it, and the
+// in-process resolver says ErrResolverUnavailable, so the send is retried.
+func TestResolverValueStoreFailure(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"secret", "link", "target", "identifier", "display-name"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			e := newResolverEnv(t)
+			c := e.ids.New()
+			e.store.secrets[c] = app.OpenSecret{Value: "tok", Purpose: flow.PurposeInvitation, ClientID: "web"}
+			e.store.targets[c] = "new@example.org"
+			e.store.names[e.account] = "Ada Lovelace"
+			name := "auth1:display-name:" + e.account.String()
+			refs := map[string]string{
+				"secret": app.SecretRef(c), "link": app.LinkRef(c), "target": app.ChallengeTargetRef(c),
+				"identifier": app.IdentifierRef(e.identifier), "display-name": name,
+			}
+			row := e.sent(c.String()+":1", "auth.invitation_link", app.ChallengeTargetRef(c), map[string]any{
+				"to": app.IdentifierRef(e.identifier), "code": app.SecretRef(c), "link": app.LinkRef(c), "display_name": name,
+			})
+			e.store.err = fmt.Errorf("read: %w", &domain.Error{Code: domain.CodeUnavailable})
+			e.store.failOn = map[string]string{"link": "secret"}[kind]
+			if e.store.failOn == "" {
+				e.store.failOn = kind
+			}
+			// The failing reference comes last, so the others resolve before it.
+			all := []string{app.IdentifierRef(e.identifier), name, app.ChallengeTargetRef(c), app.SecretRef(c)}
+			all = append(slices.DeleteFunc(all, func(r string) bool { return r == refs[kind] }), refs[kind])
+			_, err := e.resolver.Hook(context.Background(), app.HookRequest{
+				RequestID: row.Request.RequestID, Type: row.Request.Type, References: all, CallerID: "notifier",
+			})
+			var de *domain.Error
+			if !errors.As(err, &de) || de.Code != domain.CodeUnavailable {
+				t.Errorf("Hook = %v; want UNAVAILABLE", err)
+			}
+			if len(e.audit.entries) != 0 {
+				t.Errorf("a store failure was audited: %+v", e.audit.entries)
+			}
+			if _, err := e.resolver.Resolve(context.Background(), row.Request.RequestID, all); !errors.Is(err, app.ErrResolverUnavailable) {
+				t.Errorf("Resolve = %v; want ErrResolverUnavailable", err)
+			}
+		})
+	}
+}
+
+// TestResolverTypesRedacted: an open secret and a resolution never show a value: not under fmt,
+// slog's text or JSON handler, or json.Marshal.
+func TestResolverTypesRedacted(t *testing.T) {
+	t.Parallel()
+	secret := app.OpenSecret{Value: "sekrit-123456", Purpose: flow.PurposeVerifyIdentifier, ClientID: "web"}
+	res := app.Resolution{
+		Values:   map[string]string{"auth1:secret:x": "sekrit-123456", "auth1:identifier:y": "sekrit@example.org"},
+		Resolved: 2, Result: app.ResolveOK,
+	}
+	for name, v := range map[string]any{"secret": secret, "resolution": res, "pointer": &res} {
+		var text, js bytes.Buffer
+		slog.New(slog.NewTextHandler(&text, nil)).Info("x", "v", v)
+		slog.New(slog.NewJSONHandler(&js, nil)).Info("x", "v", v)
+		nested, err := json.Marshal(struct{ V any }{v})
+		if err != nil {
+			t.Fatalf("%s: json.Marshal: %v", name, err)
+		}
+		for _, out := range []string{fmt.Sprint(v), fmt.Sprintf("%v", v), fmt.Sprintf("%#v", v), fmt.Sprintf("%+v", v), fmt.Sprintf("%s", v), text.String(), js.String(), string(nested)} {
+			if strings.Contains(out, "sekrit") {
+				t.Errorf("%s: %q holds a value", name, out)
+			}
+		}
+	}
+	if got := fmt.Sprint(res); !strings.Contains(got, "ok") || !strings.Contains(got, "2") {
+		t.Errorf("resolution prints %q; want its result and counts", got)
 	}
 }
 
