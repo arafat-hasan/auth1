@@ -1099,7 +1099,8 @@ type RecoveryCodes struct {
 // Reference A reference auth1 resolves at send time:
 // `auth1:identifier:<id>` (an identifier's value), `auth1:challenge-target:<challenge id>`
 // (an address under change), `auth1:secret:<challenge id>` (an OTP),
-// `auth1:link:<challenge id>` (a full link with its token).
+// `auth1:link:<challenge id>` (a full link with its token), `auth1:display-name:<account id>`
+// (the account's display name).
 type Reference = string
 
 // RefreshRequest Only for clients whose refresh transport is the body
