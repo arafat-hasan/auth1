@@ -52,13 +52,12 @@ func (r *DeliveryReferences) Request(ctx context.Context, requestID string) (app
 	if err != nil {
 		return app.DeliveryRow{}, false, failure(ctx, op, err)
 	}
-	req, _, derr := decodeDelivery(body)
-	if derr != nil {
-		r.logger.LogAttrs(ctx, slog.LevelError, "resolver: delivery row body is not a delivery request",
-			slog.String("outbox_id", id.String()))
-		return app.DeliveryRow{}, false, nil
+	if req, _, derr := decodeDelivery(body); derr == nil {
+		return app.DeliveryRow{ID: id, AccountID: subject.UUID, Request: req}, true, nil
 	}
-	return app.DeliveryRow{ID: id, AccountID: subject.UUID, Request: req}, true, nil
+	r.logger.LogAttrs(ctx, slog.LevelError, "resolver: delivery row body is not a delivery request",
+		slog.String("outbox_id", id.String()))
+	return app.DeliveryRow{}, false, nil
 }
 
 // ChallengeSecret implements app.ResolverStore.
