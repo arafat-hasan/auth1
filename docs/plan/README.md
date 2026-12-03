@@ -11,6 +11,7 @@ The plan lives in **GitHub issues**, not in this repository:
 Conventions:
 - **Sub-issues:** each milestone issue is a sub-issue of the roadmap, and each work package is a sub-issue of its milestone.
 - **Step plans:** a work package's step-level plan (files, signatures, tests) is added to its issue under `## Steps` when the work starts.
+- **Test-driven development:** an open work package is an outline, not a design. Its step plan follows the shape of [#30](https://github.com/arafat-hasan/auth1/issues/30): goal, architecture, spec, review focus, then tasks, each naming its tests before its code. Tests are written and seen to fail before the code that makes them pass.
 - **Branches and PRs:** branch `wp-NN-<slug>`; one PR per work package, saying `Closes #<issue>`.
 - **Changing the plan:**
   - Changing scope or order: edit the issue and comment on what changed and why.
