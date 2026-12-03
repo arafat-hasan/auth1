@@ -31,6 +31,7 @@ import (
 // (or link, newResumeEnvLink), the defaults of the challenge rules and L-11 at 10 an hour.
 type resumeEnv struct {
 	reg     *app.Registration
+	db      *bun.DB // auth1_app
 	su      *bun.DB
 	fc      *crypto.FieldCrypto
 	flows   *postgres.Flows
@@ -88,7 +89,7 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &resumeEnv{su: openDB(t, dsn), fc: fc, flows: postgres.NewFlows(db, fc, bidx), limiter: fakes.NewRateLimiter()}
+	e := &resumeEnv{db: db, su: openDB(t, dsn), fc: fc, flows: postgres.NewFlows(db, fc, bidx), limiter: fakes.NewRateLimiter()}
 	rules := map[app.Rule]app.RateLimit{}
 	for _, r := range app.Rules() {
 		rules[r] = app.RateLimit{Limit: 1000, Window: time.Hour}
@@ -202,6 +203,7 @@ type delivery struct {
 	Subject   uuid.UUID
 	RequestID string         `json:"request_id"`
 	Type      string         `json:"type"`
+	Recipient string         `json:"recipient"`
 	Variables map[string]any `json:"variables"`
 }
 
