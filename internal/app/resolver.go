@@ -202,12 +202,8 @@ func (r *Resolver) resolve(ctx context.Context, row DeliveryRow, refs []string) 
 
 // value resolves one reference under rules 2–4.
 func (r *Resolver) value(ctx context.Context, ref string, retiredWithin time.Duration) (string, bool, error) {
-	kind, rawID, ok := strings.Cut(strings.TrimPrefix(ref, refPrefix), ":")
-	if !ok || !strings.HasPrefix(ref, refPrefix) {
-		return "", false, nil
-	}
-	id, err := uuid.Parse(rawID)
-	if err != nil || id.String() != rawID {
+	kind, id, ok := parseRef(ref)
+	if !ok {
 		return "", false, nil
 	}
 	switch kind {
@@ -233,6 +229,22 @@ func (r *Resolver) value(ctx context.Context, ref string, retiredWithin time.Dur
 		return strings.TrimSuffix(base, "/") + path + "#token=" + s.Value, true, nil
 	}
 	return "", false, nil
+}
+
+// parseRef splits ref, auth1:<kind>:<id>, with the id in its canonical form.
+func parseRef(ref string) (kind string, id uuid.UUID, ok bool) {
+	rest, found := strings.CutPrefix(ref, refPrefix)
+	if !found {
+		return "", uuid.Nil, false
+	}
+	kind, rawID, found := strings.Cut(rest, ":")
+	if !found {
+		return "", uuid.Nil, false
+	}
+	if parsed, err := uuid.Parse(rawID); err == nil && parsed.String() == rawID {
+		return kind, parsed, true
+	}
+	return "", uuid.Nil, false
 }
 
 // linkPath is the path under link_base_url of a link for purpose, or "" when the purpose has no

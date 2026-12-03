@@ -111,8 +111,14 @@ func resolveRequest(body string) *http.Request {
 	return r
 }
 
+// answered is the status and headers of a served response.
+type answered struct {
+	StatusCode int
+	Header     http.Header
+}
+
 // resolve posts body and checks the exchange against the contract.
-func (r resolverRig) resolve(t *testing.T, body string) (*http.Response, map[string]any) {
+func (r resolverRig) resolve(t *testing.T, body string) (answered, map[string]any) {
 	t.Helper()
 	resp := apitest.New(t).Serve(t, r.h, resolveRequest(body))
 	defer func() { _ = resp.Body.Close() }()
@@ -124,7 +130,7 @@ func (r resolverRig) resolve(t *testing.T, body string) (*http.Response, map[str
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("body %s: %v", raw, err)
 	}
-	return resp, out
+	return answered{StatusCode: resp.StatusCode, Header: resp.Header}, out
 }
 
 // counts returns auth1_resolver_requests_total by result.

@@ -48,11 +48,10 @@ func (r *DeliveryReferences) Request(ctx context.Context, requestID string) (app
 	if err != nil {
 		return app.DeliveryRow{}, false, failure(ctx, op, err)
 	}
-	req, _, err := decodeDelivery(body)
-	if err != nil {
-		return app.DeliveryRow{}, false, nil
+	if req, _, derr := decodeDelivery(body); derr == nil {
+		return app.DeliveryRow{ID: id, AccountID: subject.UUID, Request: req}, true, nil
 	}
-	return app.DeliveryRow{ID: id, AccountID: subject.UUID, Request: req}, true, nil
+	return app.DeliveryRow{}, false, nil
 }
 
 // ChallengeSecret implements app.ResolverStore.

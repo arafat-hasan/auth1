@@ -69,28 +69,26 @@ func (a *API) ResolveDeliveryReferences(ctx context.Context, req gen.ResolveDeli
 
 // checkResolveRequest refuses a body the contract's ResolveRequest does not allow.
 func checkResolveRequest(b *gen.ResolveRequest) error {
+	if b == nil {
+		b = &gen.ResolveRequest{}
+	}
 	var fields []domain.FieldError
-	switch {
-	case b == nil:
+	if b.RequestId == "" {
 		fields = append(fields, domain.FieldError{Field: "request_id", Code: domain.FieldRequired})
+	}
+	if b.Type == "" {
+		fields = append(fields, domain.FieldError{Field: "type", Code: domain.FieldRequired})
+	}
+	switch n := len(b.References); {
+	case n < minReferences:
+		fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldRequired})
+	case n > maxReferences:
+		fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldNotAllowed})
 	default:
-		if b.RequestId == "" {
-			fields = append(fields, domain.FieldError{Field: "request_id", Code: domain.FieldRequired})
-		}
-		if b.Type == "" {
-			fields = append(fields, domain.FieldError{Field: "type", Code: domain.FieldRequired})
-		}
-		switch n := len(b.References); {
-		case n < minReferences:
-			fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldRequired})
-		case n > maxReferences:
-			fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldNotAllowed})
-		default:
-			for _, ref := range b.References {
-				if !referencePattern.MatchString(ref) {
-					fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldNotAllowed})
-					break
-				}
+		for _, ref := range b.References {
+			if !referencePattern.MatchString(ref) {
+				fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldNotAllowed})
+				break
 			}
 		}
 	}
