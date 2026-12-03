@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/go-chi/chi/v5"
@@ -25,12 +24,4 @@ func newDelivery(cfg *config.Config, resolver app.DeliveryResolver, clock app.Cl
 	}
 	inbox := capture.New(resolver, clock)
 	return inbox, inbox.Routes, nil
-}
-
-// unavailableResolver stands in for the delivery resolver until WP-43 builds it: every call fails
-// with ErrResolverUnavailable, so a send is retried.
-type unavailableResolver struct{}
-
-func (unavailableResolver) Resolve(context.Context, string, []string) (map[string]string, error) {
-	return nil, app.ErrResolverUnavailable
 }

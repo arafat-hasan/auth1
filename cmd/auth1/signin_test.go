@@ -70,7 +70,7 @@ func startSignInServer(t *testing.T, environ ...string) signInServer {
 func (s signInServer) account(t *testing.T, email string) uuid.UUID {
 	t.Helper()
 	flowID, _ := s.register(t, `{"email":"`+email+`"}`)
-	link := variable(t, s.messages(t, email, 1)[0], "link")
+	link := linkToken(t, s.messages(t, email, 1)[0])
 	s.post(t, "/v1/verification-links/confirm", `{"token":"`+link+`"}`).want(t, http.StatusOK, "")
 	var id uuid.UUID
 	if err := s.db.QueryRowContext(t.Context(), "SELECT account_id FROM flows WHERE id = $1", flowID).Scan(&id); err != nil {
