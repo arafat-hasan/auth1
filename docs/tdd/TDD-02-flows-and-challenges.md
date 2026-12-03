@@ -56,6 +56,12 @@ The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) 
 
 A **link token** is found by `secret_mac = sha256(token)` through the unique index, so there is no attempt counter: a wrong token simply matches nothing.
 
+The emailed **link** is `<client.link_base_url><path>#token=<token>`, with the client of the
+challenge's flow and the purpose's path: `/verify` for `verify_identifier`, `resume`,
+`email_change_old` and `email_change_new` (the page posts the token to
+`POST /v1/verification-links/confirm`), `/reset` for `reset_link` and `/invitation` for
+`invitation` (`POST /v1/invitations/accept`). The resolver builds it at send time (TDD-06 §5, §6).
+
 ### 2.3 Challenges
 
 | Purpose | Method | Target | Opened by |
@@ -343,5 +349,4 @@ Answer `204`. No notice is sent: the product decides how to tell the person.
 ## 12. To be detailed
 
 - A registration whose identifier loses the race at verification (`IDENTIFIER_TAKEN`): an endpoint to replace that one value inside the flow (`PUT /v1/registrations/{flowId}/identifiers/{type}`), or start again. Proposal: replace in the flow.
-- The exact link paths per purpose under `link_base_url`.
 - Whether the resume message reuses the verification message type or has its own (`auth.registration_resume_link`).

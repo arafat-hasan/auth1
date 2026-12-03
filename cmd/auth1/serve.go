@@ -59,7 +59,8 @@ type serveDeps struct {
 	drainDelay       time.Duration
 	shutdownTimeout  time.Duration
 	telemetryTimeout time.Duration
-	// resolver resolves delivery references for the adapter; nil until WP-43 builds it.
+	// resolver replaces the delivery adapter's in-process resolver when set; the hook keeps the
+	// real one.
 	resolver app.DeliveryResolver
 	// jobEvery replaces every job's interval when above 0.
 	jobEvery time.Duration
@@ -120,19 +121,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
-	// The delivery relay hands the adapter its rows; the resolver arrives with WP-43.
-	var resolver app.DeliveryResolver = unavailableResolver{}
-	if deps.resolver != nil {
-		resolver = deps.resolver
-	}
-	delivery, devRoutes, err := newDelivery(cfg, resolver, system.Clock{})
-	if err != nil {
-		return err
-	}
-	if delivery == nil {
-		return fmt.Errorf("delivery.adapter: %s has no adapter yet", cfg.Delivery.Adapter)
-	}
-
 	tel, err := telemetry.New(ctx, cfg.Telemetry, telemetry.BuildInfo{Version: info.Version})
 	if err != nil {
 		return err
@@ -213,6 +201,26 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	// The relay hands the adapter its rows; capture (and later direct) resolves them in process.
+	resolver, err := newResolver(cfg, db, crypto.NewFieldCrypto(keys.fields), logger)
+	if err != nil {
+		return err
+	}
+	var inProcess app.DeliveryResolver = resolver
+	if deps.resolver != nil {
+		inProcess = deps.resolver
+	}
+	delivery, devRoutes, err := newDelivery(cfg, inProcess, system.Clock{})
+	if err != nil {
+		return err
+	}
+	if delivery == nil {
+		return fmt.Errorf("delivery.adapter: %s has no adapter yet", cfg.Delivery.Adapter)
+	}
+	resolverRequests, err := metrics.Counter("auth1_resolver_requests_total")
+	if err != nil {
+		return err
+	}
 	deliveries, listener, err := newDeliveryRelay(cfg, db, delivery, metrics, tel.TracerProvider(), logger)
 	if err != nil {
 		return err
@@ -247,6 +255,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	api.WithResolver(resolver, resolverRequests)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {

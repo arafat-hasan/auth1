@@ -35,7 +35,7 @@ func TestNewDeliveryRefusesCaptureOutsideDevelopment(t *testing.T) {
 		cfg := config.Default()
 		cfg.App.Environment = env
 		cfg.Delivery.Adapter = config.DeliveryCapture
-		d, dev, err := newDelivery(&cfg, unavailableResolver{}, system.Clock{})
+		d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{})
 		if err == nil || !strings.Contains(err.Error(), "delivery.adapter") || d != nil || dev != nil {
 			t.Errorf("%s: newDelivery = %v, %v, %v; want an error naming delivery.adapter", env, d, dev != nil, err)
 		}
@@ -44,13 +44,13 @@ func TestNewDeliveryRefusesCaptureOutsideDevelopment(t *testing.T) {
 	cfg := config.Default()
 	cfg.App.Environment = config.EnvDevelopment
 	cfg.Delivery.Adapter = config.DeliveryCapture
-	d, dev, err := newDelivery(&cfg, unavailableResolver{}, system.Clock{})
+	d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{})
 	if _, ok := d.(*capture.Inbox); !ok || dev == nil || err != nil {
 		t.Errorf("development: newDelivery = %T, %v, %v; want the capture inbox and its routes", d, dev != nil, err)
 	}
 
 	cfg.Delivery.Adapter = config.DeliveryNotification
-	if d, dev, err := newDelivery(&cfg, unavailableResolver{}, system.Clock{}); d != nil || dev != nil || err != nil {
+	if d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}); d != nil || dev != nil || err != nil {
 		t.Errorf("notification: newDelivery = %v, %v, %v; want nothing until WP-44", d, dev != nil, err)
 	}
 }

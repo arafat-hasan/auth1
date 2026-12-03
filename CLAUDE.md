@@ -272,7 +272,7 @@ per instance) and on `outbox.poll_interval`, and records `auth1_outbox_age_secon
 `outbox_delivery_pending` and `outbox_parked` (migration `000003`). `serve` runs both in its errgroup and
 refuses a `delivery.adapter` with no adapter yet, so until WP-44 run it with
 `AUTH1_DELIVERY_ADAPTER=capture` (the serve tests use `serveEnv`); `serveDeps.resolver` replaces
-`unavailableResolver` in tests until WP-43.
+the in-process resolver in tests.
 
 Jobs (TDD-08 §7, TDD-02 §2.5): `internal/worker/jobs.Scheduler` (`jobs.New(Options)`, `Run`) runs
 each `jobs.Job{Name, Lock, Every, Run}` (`Lock` above 0) only on the instance that leads its lock:
@@ -334,8 +334,8 @@ A flow, account or identifier gone under the lock is the same `CHALLENGE_CLOSED`
 are `flow.Secret`. Event data types live in `internal/app/events.go` (`AccountActor` builds the
 actor). `handlers.NewAPI` takes the registration (nil keeps its operations at 501);
 `cmd/auth1/registration.go` builds it. API tests in `cmd/auth1/registration_test.go` run `serve`
-(`startServeConfig`, phones under +44 allowed) with `dbResolver`, a test stand-in for the WP-43
-resolver that reads identifier values and open secrets from the database.
+(`startServeConfig`, phones under +44 allowed; `regServer.metrics` is the metrics URL) with the
+real resolver; `linkToken(t, msg)` takes the token from a captured link.
 
 Resume (TDD-02 §4): `Flows.Resumable` (open registration and invitation flows whose account holds
 a current identifier with the value) and `Flows.ResumeCandidates` (open `resume` challenges by
@@ -453,3 +453,24 @@ with the problem writer. `postgres.IdempotencyKeys` seals `{content_type, body}`
 (`bytea`, migration `000004`); rows older than `retention.idempotency_keys` are claimed again.
 Refusal audits stay after `Run`, outside the transaction. `test/idempotency` runs it end to end
 behind a test-only handler (T-26).
+
+Resolver (TDD-06 §5, §6): `app.Resolver` (`NewResolver` refuses a missing store, audit or logger,
+or a `RetiredWindow` not above 0) applies the rules to the delivery row its request id names:
+a reference resolves only if the row carries it (its recipient or a string variable), and only
+while open; a notice (request id = row id) alone reaches an identifier retired within
+`delivery.retired_address_window`. A link is the flow's client's `link_base_url` + `/verify`
+(`verify_identifier`, `resume`, `email_change_old`/`_new`), `/reset` (`reset_link`) or
+`/invitation` (`invitation`) + `#token=`; any other purpose or client is omitted. `Resolve` is the
+in-process `app.DeliveryResolver` of the capture adapter (no type check, audit or count; a store
+failure is `ErrResolverUnavailable`); `Hook` serves `POST /v1/hooks/delivery/resolve`
+(`(*handlers.API).WithResolver`, mounted by `serve` beside `newDelivery`, built in
+`cmd/auth1/resolver.go`): a `type` other than the row's resolves nothing, the answer is
+`ok`/`partial`/`denied` (`auth1_resolver_requests_total{result}`, recorded by the handler, which
+also refuses references outside the contract with `422`), and each call is audited
+`delivery.resolve` with the request id and counts, never a value. The store is
+`postgres.DeliveryReferences` (`app.ResolverStore`): one statement per value, no lock, no write
+(I-15), times from `now()`; the row is found through the unique index `outbox_delivery_request`
+on `body->>'request_id'` (migration `000005`), so a request id names one delivery row. Tests:
+`internal/app/resolver_pg_test.go` (T-12, T-23 by snapshotting the tables) and
+`cmd/auth1/resolver_test.go` (`withResolverCallers`, `regServer.hook`, `sentOf` reads a captured
+message's outbox row).

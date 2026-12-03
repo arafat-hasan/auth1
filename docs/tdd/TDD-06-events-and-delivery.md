@@ -175,6 +175,13 @@ examples are in `api/asyncapi.yaml`, which is the final word.
 | `auth1:display-name:<account id>` | The account's display name |
 
 - **`request_id`** is `<challenge id>:<send number>` for a challenge, and `<outbox id>` for a notice.
+  It is unique among delivery rows (the index `outbox_delivery_request`, TDD-01 §4), which is how
+  the resolver finds the row.
+- **Links.** The base is the `link_base_url` of the flow's client, and the path is the purpose's:
+  `/verify` for `verify_identifier`, `resume`, `email_change_old` and `email_change_new` (the
+  page posts the token to `POST /v1/verification-links/confirm`), `/reset` for `reset_link`, and
+  `/invitation` for `invitation` (`POST /v1/invitations/accept`). A purpose not listed has no
+  link, and a link reference to it is omitted.
 - **`deadline`** is the challenge's expiry, so the notification service can drop late messages itself.
 - **Plain variables** (for notices) are non-secret values only, for example `remaining_codes`, `client_id`, `occurred_at`. Personal values, such as a display name, are references: an outbox row is kept 7 days.
 - **`traceparent`** is added by the outbox from the writer's trace. **`resolver`** is not stored in
@@ -182,8 +189,10 @@ examples are in `api/asyncapi.yaml`, which is the final word.
 
 ## 6. The resolver hook
 
-`POST /v1/hooks/delivery/resolve` (`delivery:resolve`), body `{request_id, references[]}`, answer
-`{values: {<reference>: <value>}}`, headers `Cache-Control: no-store`.
+`POST /v1/hooks/delivery/resolve` (`delivery:resolve`), body `{request_id, type, references[]}`
+(1 to 10 references), answer `{values: {<reference>: <value>}}`, headers `Cache-Control:
+no-store`. A `type` other than the row's means the request is not the one auth1 sent: every
+reference is omitted.
 
 Rules, checked for each reference:
 
@@ -194,8 +203,14 @@ Rules, checked for each reference:
 5. **Anything else** is omitted from `values`, which means "do not send".
 
 Resolving reads only. It changes no counter or row (I-15), so a retry by the notification service
-is harmless. Each call is audited (request id, number resolved, number omitted) and counted in
-`auth1_resolver_requests_total`. Values are never logged.
+is harmless. Each call is audited (action `delivery.resolve`; request id, number resolved, number
+omitted; outcome `failure` when nothing resolved) and counted in `auth1_resolver_requests_total`
+with `result` `ok` (every reference resolved), `partial` (some) or `denied` (none). Values are
+never logged.
+
+The in-process resolution of the `capture` and `direct` adapters (§8) applies the same rules to
+the row being sent, without the `type` check, the audit or the count: the relay records the
+send's outcome.
 
 ## 7. Message types
 
@@ -262,5 +277,4 @@ the resolver (§6).
 ## 10. To be detailed
 
 - The exact `DeliveryRequest` JSON schema, aligned with the notification service (SDD O-1).
-- The link paths per purpose under `link_base_url`.
 - Dead-lettering on the broker side (the product's concern), and whether auth1 declares the exchange or expects it to exist.

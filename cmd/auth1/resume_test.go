@@ -117,7 +117,7 @@ func TestResumeLinkThroughAPI(t *testing.T) {
 	if len(resumes) != 1 {
 		t.Fatalf("%d resume messages; want 1", len(resumes))
 	}
-	a := s.post(t, "/v1/verification-links/confirm", `{"token":"`+variable(t, resumes[0], "link")+`"}`)
+	a := s.post(t, "/v1/verification-links/confirm", `{"token":"`+linkToken(t, resumes[0])+`"}`)
 	a.want(t, http.StatusOK, "")
 	newHandle, _ := a.body["handle"].(string)
 	if a.body["purpose"] != "resume" || a.body["flow_id"] != flowID || a.body["complete"] != true || newHandle == "" {

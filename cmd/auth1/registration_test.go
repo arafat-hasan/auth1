@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,67 +16,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
-	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 	"github.com/arafat-hasan/auth1/internal/testing/redistest"
 )
 
-// dbResolver resolves delivery references from the database, as the resolver hook will (TDD-06 §6),
-// for the tests until WP-43: an identifier's value, and an open challenge's code or link token.
-// It answers only references that are open; a link resolves to its bare token.
-type dbResolver struct {
-	db *sql.DB
-	fc *crypto.FieldCrypto
-}
-
-func (r dbResolver) Resolve(ctx context.Context, _ string, refs []string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, ref := range refs {
-		kind, rawID, _ := strings.Cut(strings.TrimPrefix(ref, "auth1:"), ":")
-		id, err := uuid.Parse(rawID)
-		if err != nil {
-			continue
-		}
-		var (
-			query string
-			place app.Place
-		)
-		switch kind {
-		case "identifier":
-			query, place = "SELECT value FROM identifiers WHERE id = $1 AND retired_at IS NULL", app.NewPlace("identifiers", "value", id)
-		case "secret", "link":
-			query, place = "SELECT secret FROM challenges WHERE id = $1 AND closed_at IS NULL", app.NewPlace("challenges", "secret", id)
-		default:
-			continue
-		}
-		var sealed []byte
-		if err := r.db.QueryRowContext(ctx, query, id).Scan(&sealed); errors.Is(err, sql.ErrNoRows) || sealed == nil {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-		v, err := r.fc.Open(place, sealed)
-		if err != nil {
-			return nil, err
-		}
-		out[ref] = string(v)
-	}
-	return out, nil
-}
-
 // regServer is serve with the capture adapter on a fresh database, with phones under +44 allowed.
 type regServer struct {
-	api string
-	db  *sql.DB             // superuser
-	fc  *crypto.FieldCrypto // the example's field keyring, to seal rows a test writes
+	api     string
+	metrics string              // the metrics server's base URL
+	db      *sql.DB             // superuser
+	fc      *crypto.FieldCrypto // the example's field keyring, to seal rows a test writes
 }
 
-// startRegServer starts serve on the example configuration with phones allowed for +44, and the
-// test resolver, with environ added.
+// startRegServer starts serve on the example configuration with phones allowed for +44, with
+// environ added.
 func startRegServer(t *testing.T, environ ...string) regServer {
 	t.Helper()
 	return startRegServerWith(t, nil, environ...)
@@ -131,10 +85,8 @@ func startRegServerFull(t *testing.T, edit func(t *testing.T, cfg string) string
 		t.Fatal(err)
 	}
 	fc := crypto.NewFieldCrypto(keys)
-	resolver := dbResolver{db: db, fc: fc}
-	api, _ := startServeConfig(t, path, append(append(dsnEnv(t, dsn), promoteAtOnce), environ...),
-		append([]func(*serveDeps){func(d *serveDeps) { d.resolver = resolver }}, opts...)...)
-	return regServer{api: api, db: db, fc: fc}
+	api, metrics := startServeConfig(t, path, append(append(dsnEnv(t, dsn), promoteAtOnce), environ...), opts...)
+	return regServer{api: api, metrics: metrics, db: db, fc: fc}
 }
 
 // answer is a served response, its body read.
@@ -207,6 +159,18 @@ func (s regServer) messages(t *testing.T, to string, n int) []map[string]any {
 	}
 }
 
+// linkToken returns the token of the message m's link: the link is the client's link_base_url,
+// the purpose's path and the token in the fragment (TDD-06 §5).
+func linkToken(t *testing.T, m map[string]any) string {
+	t.Helper()
+	link := variable(t, m, "link")
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || !strings.HasPrefix(u.Fragment, "token=") {
+		t.Fatalf("link %q is not <base><path>#token=<token>", link)
+	}
+	return strings.TrimPrefix(u.Fragment, "token=")
+}
+
 // variable returns the variable name of the message m.
 func variable(t *testing.T, m map[string]any, name string) string {
 	t.Helper()
@@ -250,7 +214,7 @@ func TestRegistrationThroughAPI(t *testing.T) {
 	flowID, handle := s.register(t, `{"email":"Ada@Example.org","phone":"+44 7400 123456"}`)
 
 	code := variable(t, s.messages(t, regPhone, 1)[0], "code")
-	link := variable(t, s.messages(t, "ada@example.org", 1)[0], "link")
+	link := linkToken(t, s.messages(t, "ada@example.org", 1)[0])
 
 	// Within 60 s of the send: RESEND_TOO_SOON with retry_after and Retry-After.
 	a := s.resend(t, flowID, handle, "phone")
@@ -416,7 +380,7 @@ func TestRegistrationErrorRows(t *testing.T) {
 
 	// A verified email, for IDENTIFIER_TAKEN.
 	flowID, handle := s.register(t, `{"email":"taken@example.org","phone":"`+regPhone+`"}`)
-	link := variable(t, s.messages(t, "taken@example.org", 1)[0], "link")
+	link := linkToken(t, s.messages(t, "taken@example.org", 1)[0])
 	s.post(t, "/v1/verification-links/confirm", `{"token":"`+link+`"}`).want(t, http.StatusOK, "")
 
 	registrations := []struct {

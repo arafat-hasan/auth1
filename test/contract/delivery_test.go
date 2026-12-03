@@ -65,8 +65,11 @@ func TestDeliveryRowsMatchContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	link, err := msgs.ChallengeLink(message.EmailChangeConfirmNew, challenge, "en-GB",
-		app.ToChallengeTarget(challenge.ID, message.Email))
+	// Another challenge: a request id names one delivery row (outbox_delivery_request).
+	linkChallenge := app.Challenge{ID: uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7a8d"), Send: 1,
+		ExpiresAt: challenge.ExpiresAt}
+	link, err := msgs.ChallengeLink(message.EmailChangeConfirmNew, linkChallenge, "en-GB",
+		app.ToChallengeTarget(linkChallenge.ID, message.Email))
 	if err != nil {
 		t.Fatal(err)
 	}
