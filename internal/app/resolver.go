@@ -157,7 +157,8 @@ func NewResolver(o ResolverOptions) (*Resolver, error) {
 
 // Resolve implements DeliveryResolver, for the adapters that resolve in process (TDD-06 §8): the
 // rules of the hook without its type check, audit or count. A store failure is
-// ErrResolverUnavailable, so the send is retried.
+// ErrResolverUnavailable, so the send is retried; so is a value that cannot be opened, which is
+// logged, since a key restored to the keyring lets a later attempt succeed before the deadline.
 func (r *Resolver) Resolve(ctx context.Context, requestID string, refs []string) (map[string]string, error) {
 	row, found, err := r.o.Store.Request(ctx, requestID)
 	if err != nil {
@@ -166,7 +167,7 @@ func (r *Resolver) Resolve(ctx context.Context, requestID string, refs []string)
 	if !found {
 		return map[string]string{}, nil
 	}
-	values, _, err := r.resolve(ctx, row, refs)
+	values, err := r.resolve(ctx, row, unique(refs))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResolverUnavailable, err)
 	}
@@ -174,20 +175,22 @@ func (r *Resolver) Resolve(ctx context.Context, requestID string, refs []string)
 }
 
 // Hook answers a call to the resolver hook and audits it, outside any transaction. A type other
-// than the row's resolves nothing. A store failure is returned as it is (UNAVAILABLE when the
-// store could not be reached) and not audited; a lost audit entry is logged, and the answer stands.
+// than the row's resolves nothing. A store failure is returned as it is and not audited:
+// UNAVAILABLE when the store could not be reached, and a server fault when a stored value cannot
+// be opened (which resolve logs). A lost audit entry is logged, and the answer stands.
 func (r *Resolver) Hook(ctx context.Context, req HookRequest) (Resolution, error) {
 	row, found, err := r.o.Store.Request(ctx, req.RequestID)
 	if err != nil {
 		return Resolution{}, fmt.Errorf("resolve: %w", err)
 	}
-	values, distinct := map[string]string{}, len(unique(req.References))
+	refs := unique(req.References)
+	values := map[string]string{}
 	if found && row.Request.Type == req.Type {
-		if values, distinct, err = r.resolve(ctx, row, req.References); err != nil {
+		if values, err = r.resolve(ctx, row, refs); err != nil {
 			return Resolution{}, fmt.Errorf("resolve: %w", err)
 		}
 	}
-	res := Resolution{Values: values, Resolved: len(values), Omitted: distinct - len(values)}
+	res := Resolution{Values: values, Resolved: len(values), Omitted: len(refs) - len(values)}
 	switch {
 	case res.Resolved == 0:
 		res.Result = ResolveDenied
@@ -211,16 +214,15 @@ func (r *Resolver) Hook(ctx context.Context, req HookRequest) (Resolution, error
 	return res, nil
 }
 
-// resolve returns the values of refs that the row carries and that are open, and how many
-// distinct references refs holds.
-func (r *Resolver) resolve(ctx context.Context, row DeliveryRow, refs []string) (map[string]string, int, error) {
+// resolve returns the values of refs, which hold no repeats, that the row carries and that are
+// open. A value that cannot be opened is logged with its reference, never the value.
+func (r *Resolver) resolve(ctx context.Context, row DeliveryRow, refs []string) (map[string]string, error) {
 	carried := carriedRefs(row.Request)
 	// A notice's request id is its row id (TDD-06 §5); only a notice reaches a retired address.
 	var within time.Duration
 	if row.Request.RequestID == row.ID.String() {
 		within = r.o.RetiredWindow
 	}
-	refs = unique(refs)
 	values := make(map[string]string, len(refs))
 	for _, ref := range refs {
 		if !carried[ref] {
@@ -228,13 +230,18 @@ func (r *Resolver) resolve(ctx context.Context, row DeliveryRow, refs []string) 
 		}
 		v, ok, err := r.value(ctx, ref, within)
 		if err != nil {
-			return nil, 0, err
+			if errors.Is(err, ErrUnknownKey) || errors.Is(err, ErrCiphertextInvalid) || errors.Is(err, ErrPlaceInvalid) {
+				// A reference holds an id, never a value, so the log may name it.
+				r.o.Logger.LogAttrs(ctx, slog.LevelError, "resolver: stored value cannot be opened",
+					slog.String("reference", ref), slog.String("error", err.Error()))
+			}
+			return nil, err
 		}
 		if ok {
 			values[ref] = v
 		}
 	}
-	return values, len(refs), nil
+	return values, nil
 }
 
 // value resolves one reference under rules 2–4.
@@ -250,13 +257,13 @@ func (r *Resolver) value(ctx context.Context, ref string, retiredWithin time.Dur
 		return r.o.Store.ChallengeTarget(ctx, id)
 	case "display-name":
 		return r.o.Store.DisplayName(ctx, id)
-	case "secret", "link":
+	case "secret":
+		s, ok, err := r.o.Store.ChallengeSecret(ctx, id)
+		return s.Value, ok, err
+	case "link":
 		s, ok, err := r.o.Store.ChallengeSecret(ctx, id)
 		if err != nil || !ok {
 			return "", false, err
-		}
-		if kind == "secret" {
-			return s.Value, true, nil
 		}
 		base, known := r.o.Links[s.ClientID]
 		path := linkPath(s.Purpose)

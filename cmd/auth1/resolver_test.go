@@ -152,6 +152,18 @@ func TestResolverHook(t *testing.T) {
 	if got := s.hook(t, testNotifier, resolveJSON(phone.requestID, mail.typ, phone.vars["code"])).values(t); len(got) != 0 {
 		t.Errorf("a wrong type resolved: %v", got)
 	}
+	unknown := flowID + ":9"
+	if got := s.hook(t, testNotifier, resolveJSON(unknown, phone.typ, phone.vars["code"])).values(t); len(got) != 0 {
+		t.Errorf("a request id auth1 did not send resolved: %v", got)
+	}
+	var unknownAudits int
+	if err := s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM auth_audit WHERE action = 'delivery.resolve'
+		AND account_id IS NULL AND outcome = 'failure' AND details->>'request_id' = $1`, unknown).Scan(&unknownAudits); err != nil {
+		t.Fatal(err)
+	}
+	if unknownAudits != 1 {
+		t.Errorf("%d failure audits with no account for the unknown request id; want 1", unknownAudits)
+	}
 
 	s.verify(t, flowID, handle, code).want(t, http.StatusOK, "")
 	got = s.hook(t, testNotifier, body).values(t)
@@ -187,8 +199,8 @@ func TestResolverHook(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if n != 6 {
-		t.Errorf("%d delivery.resolve audit rows; want 6, one per answered call", n)
+	if n != 7 {
+		t.Errorf("%d delivery.resolve audit rows; want 7, one per answered call", n)
 	}
 
 	_, metrics := get(t, s.metrics+"/metrics")

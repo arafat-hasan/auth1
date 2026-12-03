@@ -25,7 +25,7 @@ func newResolverPG(t *testing.T) *resolverPG {
 	t.Helper()
 	e := newResumeEnv(t)
 	r, err := app.NewResolver(app.ResolverOptions{
-		Store: postgres.NewDeliveryReferences(e.db, e.fc), Audit: postgres.NewAudit(e.db),
+		Store: postgres.NewDeliveryReferences(e.db, e.fc, slog.New(slog.DiscardHandler)), Audit: postgres.NewAudit(e.db),
 		Links: map[string]string{"web": "https://app.example.com/account"}, RetiredWindow: 7 * 24 * time.Hour,
 		Logger: slog.New(slog.DiscardHandler),
 	})

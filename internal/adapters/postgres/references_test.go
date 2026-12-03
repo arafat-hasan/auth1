@@ -1,7 +1,10 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 type referencesEnv struct {
 	*flowsEnv
 	refs       *postgres.DeliveryReferences
+	logs       *bytes.Buffer
 	account    uuid.UUID
 	identifier uuid.UUID
 	value      string
@@ -29,9 +33,10 @@ func referencesDB(t *testing.T) *referencesEnv {
 	id, value := e.identifierOf(t, acc)
 	f := e.newFlow(acc, flow.KindRegistration, handle("references"))
 	e.open(t, f)
+	logs := &bytes.Buffer{}
 	return &referencesEnv{
-		flowsEnv: e, refs: postgres.NewDeliveryReferences(e.app, e.fc),
-		account: acc, identifier: id, value: value, flow: f,
+		flowsEnv: e, refs: postgres.NewDeliveryReferences(e.app, e.fc, slog.New(slog.NewTextHandler(logs, nil))),
+		logs: logs, account: acc, identifier: id, value: value, flow: f,
 	}
 }
 
@@ -225,5 +230,17 @@ func TestReferencesRequest(t *testing.T) {
 	e.exec(t, `UPDATE outbox SET body = jsonb_set(body, '{request_id}', '"event-row"') WHERE destination = 'event'`)
 	if _, ok, err := e.refs.Request(ctx, "event-row"); err != nil || ok {
 		t.Errorf("an event row's request_id: %v %v; want not found", ok, err)
+	}
+
+	// A delivery row whose body is not a delivery request (here, without its recipient) is not
+	// found, and logged by its row id, never its body.
+	e.exec(t, `UPDATE outbox SET body = body - 'recipient' WHERE id = '`+noticeID.String()+`'`)
+	if got, ok, err := e.refs.Request(ctx, noticeID.String()); err != nil || ok || got.ID != uuid.Nil {
+		t.Errorf("a bad body: %+v %v %v; want not found", got, ok, err)
+	}
+	logs := e.logs.String()
+	if !strings.Contains(logs, "level=ERROR") || !strings.Contains(logs, noticeID.String()) ||
+		strings.Contains(logs, "occurred_at") || strings.Contains(logs, "sessions_revoked") {
+		t.Errorf("logs %q; want the row id logged, without the body", logs)
 	}
 }

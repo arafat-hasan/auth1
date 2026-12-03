@@ -230,6 +230,19 @@ func TestResolverUnknownRequest(t *testing.T) {
 	if len(e.store.calls) != 1 {
 		t.Errorf("store calls = %q; want the request lookup only", e.store.calls)
 	}
+	checkDeniedAudit(t, e, uuid.Nil)
+}
+
+// checkDeniedAudit checks that the one audit entry is a failed delivery.resolve on account.
+func checkDeniedAudit(t *testing.T, e *resolverEnv, account uuid.UUID) {
+	t.Helper()
+	if len(e.audit.entries) != 1 {
+		t.Fatalf("audit entries = %d; want 1", len(e.audit.entries))
+	}
+	if a := e.audit.entries[0]; a.Action != app.AuditDeliveryResolve || a.Outcome != app.OutcomeFailure ||
+		a.AccountID != account || a.ActorID != "notifier" || a.Details["resolved"] != 0 || a.Details["omitted"] != 1 {
+		t.Errorf("entry = %+v; want a failure on account %s", a, account)
+	}
 }
 
 // TestResolverTypeMismatch: a type other than the row's is not the request auth1 sent.
@@ -246,6 +259,7 @@ func TestResolverTypeMismatch(t *testing.T) {
 	if len(got.Values) != 0 || got.Result != app.ResolveDenied {
 		t.Errorf("resolution = %+v; want denied", got)
 	}
+	checkDeniedAudit(t, e, e.account)
 }
 
 // TestResolverClosed: a closed reference in the row is omitted; none open is denied.
@@ -460,6 +474,32 @@ func TestResolverValueStoreFailure(t *testing.T) {
 			}
 			if _, err := e.resolver.Resolve(context.Background(), row.Request.RequestID, all); !errors.Is(err, app.ErrResolverUnavailable) {
 				t.Errorf("Resolve = %v; want ErrResolverUnavailable", err)
+			}
+		})
+	}
+}
+
+// TestResolverUnopenable: a stored value that cannot be opened (a key gone from the keyring, a
+// corrupt row) is the call's error, not UNAVAILABLE, and is logged with the reference, never a
+// value.
+func TestResolverUnopenable(t *testing.T) {
+	t.Parallel()
+	for _, cause := range []error{app.ErrUnknownKey, app.ErrCiphertextInvalid, app.ErrPlaceInvalid} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			t.Parallel()
+			e := newResolverEnv(t)
+			e.store.err, e.store.failOn = fmt.Errorf("read challenge secret: %w", cause), "secret"
+			code := app.SecretRef(e.challenge)
+			_, err := e.resolver.Hook(context.Background(), app.HookRequest{
+				RequestID: e.row.Request.RequestID, Type: e.row.Request.Type, References: []string{code}, CallerID: "notifier",
+			})
+			var de *domain.Error
+			if !errors.Is(err, cause) || errors.As(err, &de) {
+				t.Errorf("Hook = %v; want %v, not a domain error", err, cause)
+			}
+			logs := e.logs.String()
+			if !strings.Contains(logs, "level=ERROR") || !strings.Contains(logs, code) || strings.Contains(logs, "123456") {
+				t.Errorf("logs %q; want an error naming %s, without values", logs, code)
 			}
 		})
 	}

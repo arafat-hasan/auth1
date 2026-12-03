@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,17 +22,20 @@ const challengeOpen = `c.closed_at IS NULL AND c.expires_at > now() AND c.attemp
 // decides whether the value is open and returns it together, so it takes no lock and writes
 // nothing (I-15), and cannot conflict with the lock order of the flows (G-5).
 type DeliveryReferences struct {
-	db *bun.DB
-	fc app.FieldCrypto
+	db     *bun.DB
+	fc     app.FieldCrypto
+	logger *slog.Logger
 }
 
-// NewDeliveryReferences returns the resolver's store on db, opening values with fc.
-func NewDeliveryReferences(db *bun.DB, fc app.FieldCrypto) *DeliveryReferences {
-	return &DeliveryReferences{db: db, fc: fc}
+// NewDeliveryReferences returns the resolver's store on db, opening values with fc and logging to
+// logger.
+func NewDeliveryReferences(db *bun.DB, fc app.FieldCrypto, logger *slog.Logger) *DeliveryReferences {
+	return &DeliveryReferences{db: db, fc: fc, logger: logger}
 }
 
 // Request implements app.ResolverStore through the index outbox_delivery_request. A row whose body
-// is not a delivery request is not found: auth1 cannot have sent it.
+// is not a delivery request is not found, since auth1 cannot have sent it, and is logged by its row
+// id, never its body.
 func (r *DeliveryReferences) Request(ctx context.Context, requestID string) (app.DeliveryRow, bool, error) {
 	const op = "find delivery request"
 	var (
@@ -48,10 +52,13 @@ func (r *DeliveryReferences) Request(ctx context.Context, requestID string) (app
 	if err != nil {
 		return app.DeliveryRow{}, false, failure(ctx, op, err)
 	}
-	if req, _, derr := decodeDelivery(body); derr == nil {
-		return app.DeliveryRow{ID: id, AccountID: subject.UUID, Request: req}, true, nil
+	req, _, derr := decodeDelivery(body)
+	if derr != nil {
+		r.logger.LogAttrs(ctx, slog.LevelError, "resolver: delivery row body is not a delivery request",
+			slog.String("outbox_id", id.String()))
+		return app.DeliveryRow{}, false, nil
 	}
-	return app.DeliveryRow{}, false, nil
+	return app.DeliveryRow{ID: id, AccountID: subject.UUID, Request: req}, true, nil
 }
 
 // ChallengeSecret implements app.ResolverStore.

@@ -58,6 +58,12 @@ type resolverRig struct {
 
 func newResolverRig(t *testing.T, hook handlers.Resolver) resolverRig {
 	t.Helper()
+	return buildResolverRig(t, hook, true)
+}
+
+// buildResolverRig is newResolverRig, mounting the hook with no counter unless counted.
+func buildResolverRig(t *testing.T, hook handlers.Resolver, counted bool) resolverRig {
+	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	hist, err := noop.NewMeterProvider().Meter("test").Float64Histogram("d")
 	if err != nil {
@@ -77,8 +83,10 @@ func newResolverRig(t *testing.T, hook handlers.Resolver) resolverRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hook != nil {
+	if hook != nil && counted {
 		api = api.WithResolver(hook, requests)
+	} else if hook != nil {
+		api = api.WithResolver(hook, nil)
 	}
 	pw := problem.New(logger)
 	callers, err := caller.New(caller.Options{
@@ -258,6 +266,20 @@ func TestResolveUnavailable(t *testing.T) {
 	}
 	if got := rig.counts(t); len(got) != 0 {
 		t.Errorf("counted %v", got)
+	}
+}
+
+// TestResolveWithoutCounter: a hook mounted without a counter still answers; it counts nothing.
+func TestResolveWithoutCounter(t *testing.T) {
+	t.Parallel()
+	hook := &fakeHook{res: app.Resolution{Values: map[string]string{codeRef: "123456"}, Resolved: 1, Result: app.ResolveOK}}
+	rig := buildResolverRig(t, hook, false)
+	resp, body := rig.resolve(t, resolveBody(codeRef))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d; want 200", resp.StatusCode)
+	}
+	if v := body["values"].(map[string]any); v[codeRef] != "123456" {
+		t.Errorf("values = %v", v)
 	}
 }
 

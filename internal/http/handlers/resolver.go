@@ -6,6 +6,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
@@ -19,9 +20,12 @@ type Resolver interface {
 }
 
 // WithResolver returns a with r serving POST /v1/hooks/delivery/resolve, counting each answered
-// call in requests (auth1_resolver_requests_total) by its result. Without it the operation answers
-// 501.
+// call in requests (auth1_resolver_requests_total) by its result; a nil requests counts nothing.
+// Without it the operation answers 501.
 func (a *API) WithResolver(r Resolver, requests metric.Int64Counter) *API {
+	if requests == nil {
+		requests = noop.Int64Counter{}
+	}
 	a.resolver, a.resolverRequests = r, requests
 	return a
 }
