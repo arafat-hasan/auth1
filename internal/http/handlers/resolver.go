@@ -35,6 +35,9 @@ const (
 // referencePattern is the contract's Reference pattern.
 var referencePattern = regexp.MustCompile(`^auth1:(identifier|challenge-target|secret|link|display-name):[0-9a-f-]{36}$`)
 
+// errNoCaller refuses a call that reached the hook without a resolved service caller.
+var errNoCaller = &domain.Error{Code: domain.CodeTokenInvalid, Detail: "No valid service credential."}
+
 // noStore is the resolver's Cache-Control: values must not be kept.
 var noStore = "no-store"
 
@@ -48,7 +51,11 @@ func (a *API) ResolveDeliveryReferences(ctx context.Context, req gen.ResolveDeli
 	if err := checkResolveRequest(req.Body); err != nil {
 		return nil, err
 	}
-	c, _ := caller.From(ctx)
+	c, ok := caller.From(ctx)
+	if !ok {
+		// The caller middleware resolves every service operation; without it, resolve nothing.
+		return nil, errNoCaller
+	}
 	res, err := a.resolver.Hook(ctx, app.HookRequest{
 		RequestID: req.Body.RequestId, Type: req.Body.Type, References: req.Body.References,
 		CallerID: c.ID, OnBehalf: c.Actor,

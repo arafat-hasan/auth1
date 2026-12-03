@@ -270,3 +270,39 @@ func TestResolveWithoutResolver(t *testing.T) {
 		t.Errorf("status %d; want 501", w.Code)
 	}
 }
+
+// TestResolveWithoutCaller: mounted without the caller middleware, the hook resolves nothing for
+// an unidentified caller.
+func TestResolveWithoutCaller(t *testing.T) {
+	t.Parallel()
+	logger := slog.New(slog.DiscardHandler)
+	hist, err := noop.NewMeterProvider().Meter("test").Float64Histogram("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := noop.NewMeterProvider().Meter("test").Int64Counter("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := handlers.NewAPI(keySet{}, handlers.MetadataOptions{Issuer: "https://id.example.com"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := &fakeHook{res: app.Resolution{Values: map[string]string{codeRef: "123456"}, Result: app.ResolveOK}}
+	api = api.WithResolver(hook, requests)
+	ips, err := clientip.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw := problem.New(logger)
+	h := server.NewRouter(server.Options{
+		Logger: logger, Problems: pw, ClientIP: ips,
+		TracerProvider: tracenoop.NewTracerProvider(), Propagator: propagation.TraceContext{},
+		RequestDuration: hist, Health: health.New(logger), Routes: gen.Routes(api, pw),
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, resolveRequest(resolveBody(codeRef)))
+	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "123456") || hook.req.RequestID != "" {
+		t.Errorf("status %d %s, hook called %v; want 401 without resolving", w.Code, w.Body, hook.req.RequestID != "")
+	}
+}
