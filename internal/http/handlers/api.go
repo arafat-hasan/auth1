@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
 )
@@ -19,6 +21,9 @@ type API struct {
 	basePath     string // http.base_path, for the refresh cookie's path
 
 	clientCredentials ClientCredentials // nil: client credentials are off
+
+	resolver         Resolver // nil: the resolver hook answers 501
+	resolverRequests metric.Int64Counter
 }
 
 // NewAPI returns the API serving keys as the JWKS, the metadata m describes, the registration
