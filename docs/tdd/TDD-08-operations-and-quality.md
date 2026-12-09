@@ -283,9 +283,10 @@ telemetry:
 - outside `development`, a `database.dsn_file` DSN that allows a connection without TLS: `sslmode`
   `disable`, `allow` or `prefer`, or no `sslmode` (which means `prefer`). `serve` and `migrate`
   check this when they open the pool; the DSN itself never appears in an error or a log line.
-- outside `development`, an `amqp.url_file` that is empty or whose URL is not `amqps://`. `serve`
-  and `config check` read the file; the URL never appears in an error or a log line. In
-  `development` an empty file turns the event relay off with a warning: events wait in the outbox.
+- outside `development`, an `amqp.url_file` that is empty or whose URL is not `amqps://`. As for
+  the DSN, `serve` checks this when it builds the publisher; the URL never appears in an error or
+  a log line. In `development` an empty file turns the event relay off with a warning: events wait
+  in the outbox.
 - a `telemetry.metrics_listen` that is not `host:port` with a port from 1 to 65535, or that equals
   `http.listen`; a `telemetry.otlp_endpoint` that is not an absolute `http` or `https` URL, or that
   has a query or fragment; an empty `telemetry.service_name`. These apply in every environment.
