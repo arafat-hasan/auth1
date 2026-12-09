@@ -81,8 +81,9 @@ SDD R-2).
 
 **Broker down.** While the publisher is not connected to the broker, the relay claims no event, so
 an outage spends no attempts and parks nothing: events wait in the outbox and go out in order when
-the connection is back (SDD §13). Only failures while connected (a nack, no confirm in time, the
-channel lost mid-publish) count as attempts.
+the connection is back (SDD §13). A publish that loses the connection or gets no confirm in time
+(a broker that blocks publishers under a resource alarm) is the same outage: the row is retried with
+the backoff but never parked for it. Only a nack, or an event the broker cannot take, parks.
 
 **Operator commands:**
 - `auth1 outbox list --parked`
