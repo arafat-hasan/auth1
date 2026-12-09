@@ -45,9 +45,13 @@ var (
 //	func TestMain(m *testing.M) { rabbitmqtest.Main(m) }
 //
 // A failure to remove the container fails the run, so a leak is not missed.
-func Main(m *testing.M) {
+func Main(m *testing.M) { os.Exit(Run(m.Run)) }
+
+// Run is Main for a TestMain that combines helpers, as pgtest.Run: it runs run, removes the shared
+// container and returns the exit code.
+func Run(run func() int) int {
 	inMain.Store(true)
-	code := m.Run()
+	code := run()
 	if sharedCtr != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 		err := sharedCtr.Terminate(ctx)
@@ -59,7 +63,7 @@ func Main(m *testing.M) {
 			}
 		}
 	}
-	os.Exit(code)
+	return code
 }
 
 // URL returns the AMQP URL of the package's shared container.
