@@ -130,3 +130,31 @@ type EventPublisher interface {
 	// nothing while it does not, so an outage spends no attempts (TDD-06 §3.1).
 	Connected() bool
 }
+
+// ErrNotParked is returned by ParkedOutbox.Retry and Skip for a row that is not parked: pending,
+// leased, published or unknown. Operators act only on parked rows (TDD-08 §1).
+var ErrNotParked = errors.New("outbox row not parked")
+
+// ParkedRow is a parked outbox row as operators see it: no body, which may name personal
+// references (G-6).
+type ParkedRow struct {
+	ID          uuid.UUID
+	Destination string // event or delivery
+	Type        string
+	// Subject is the account, for an event; zero for a delivery with none.
+	Subject   uuid.UUID
+	Attempts  int
+	ParkedAt  time.Time
+	LastError string
+}
+
+// ParkedOutbox is the operator's view of the parked outbox rows (TDD-06 §3.1, TDD-08 §1).
+type ParkedOutbox interface {
+	// ListParked returns up to limit parked rows, oldest parked first.
+	ListParked(ctx context.Context, limit int) ([]ParkedRow, error)
+	// Retry makes a parked row due again now, with its attempts reset, and returns it as it was.
+	Retry(ctx context.Context, id uuid.UUID) (ParkedRow, error)
+	// Skip marks a parked row published, unsent, with last_error 'skipped by operator', and
+	// returns it as it was. A skipped event no longer holds back its account's later events.
+	Skip(ctx context.Context, id uuid.UUID) (ParkedRow, error)
+}

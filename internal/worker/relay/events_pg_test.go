@@ -30,6 +30,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/ops"
 	"github.com/arafat-hasan/auth1/internal/testing/eventtest"
 	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 	"github.com/arafat-hasan/auth1/internal/testing/rabbitmqtest"
@@ -323,7 +324,20 @@ func TestT29TwoRelaysOrder(t *testing.T) {
 	}
 
 	// The operator retries the parked event: the account's events follow, complete and in order.
-	e.exec(t, "UPDATE outbox SET parked_at = NULL, attempts = 0, next_attempt_at = now() WHERE subject = ? AND parked_at IS NOT NULL", parkedAccount)
+	var parkedID uuid.UUID
+	if err := e.su.QueryRowContext(t.Context(), "SELECT id FROM outbox WHERE subject = ? AND parked_at IS NOT NULL", parkedAccount).
+		Scan(&parkedID); err != nil {
+		t.Fatal(err)
+	}
+	appDB := open(t, e.appDSN)
+	operator, err := ops.NewOutbox(postgres.NewParkedOutbox(appDB),
+		postgres.NewUnitOfWork(appDB, 5*time.Second, noop.NewTracerProvider()), postgres.NewAudit(appDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operator.Retry(t.Context(), "alice", parkedID); err != nil {
+		t.Fatal(err)
+	}
 	want = map[uuid.UUID][]int64{parkedAccount: e.versions(t, parkedAccount)}
 	c.waitFor(t, time.Minute, want)
 	if got := c.byAccount()[parkedAccount]; !slices.Equal(want[parkedAccount], got) {
