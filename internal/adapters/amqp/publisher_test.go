@@ -30,8 +30,6 @@ func urlFile(t *testing.T, url string) config.SecretFile {
 	return config.NewSecretFile(path)
 }
 
-var errAny = errors.New("any error")
-
 func TestNewPublisherURL(t *testing.T) {
 	t.Parallel()
 	const password = "s3cret-pw"
@@ -39,15 +37,16 @@ func TestNewPublisherURL(t *testing.T) {
 		name    string
 		url     string
 		env     config.Environment
-		wantErr error // nil: accepted; errAny: any error
+		anyErr  bool  // refused, with any error
+		wantErr error // refused with this error, when set
 	}{
-		{"amqps in production", "amqps://auth1:" + password + "@broker:5671/", config.EnvProduction, nil},
-		{"amqp in development", "amqp://auth1:" + password + "@broker:5672/", config.EnvDevelopment, nil},
-		{"amqp in production", "amqp://auth1:" + password + "@broker:5672/", config.EnvProduction, errAny},
-		{"not amqp", "https://auth1:" + password + "@broker/", config.EnvDevelopment, errAny},
-		{"not a URL", "amqps://auth1:" + password + "@bro ker:%zz/", config.EnvProduction, errAny},
-		{"empty", "  ", config.EnvProduction, amqp.ErrNoURL},
-		{"empty in development", "", config.EnvDevelopment, amqp.ErrNoURL},
+		{"amqps in production", "amqps://auth1:" + password + "@broker:5671/", config.EnvProduction, false, nil},
+		{"amqp in development", "amqp://auth1:" + password + "@broker:5672/", config.EnvDevelopment, false, nil},
+		{"amqp in production", "amqp://auth1:" + password + "@broker:5672/", config.EnvProduction, true, nil},
+		{"not amqp", "https://auth1:" + password + "@broker/", config.EnvDevelopment, true, nil},
+		{"not a URL", "amqps://auth1:" + password + "@bro ker:%zz/", config.EnvProduction, true, nil},
+		{"empty", "  ", config.EnvProduction, false, amqp.ErrNoURL},
+		{"empty in development", "", config.EnvDevelopment, false, amqp.ErrNoURL},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,12 +55,13 @@ func TestNewPublisherURL(t *testing.T) {
 				URLFile: urlFile(t, tc.url), Env: tc.env, Exchange: "auth1.events", Source: "/auth1",
 				PublishTimeout: time.Second,
 			})
+			refused := tc.anyErr || tc.wantErr != nil
 			switch {
-			case tc.wantErr == nil && err != nil:
+			case !refused && err != nil:
 				t.Fatalf("NewPublisher = %v, want nil", err)
-			case tc.wantErr == errAny && err == nil:
+			case refused && err == nil:
 				t.Fatal("NewPublisher accepted the URL")
-			case tc.wantErr != nil && tc.wantErr != errAny && !errors.Is(err, tc.wantErr):
+			case tc.wantErr != nil && !errors.Is(err, tc.wantErr):
 				t.Fatalf("NewPublisher = %v, want %v", err, tc.wantErr)
 			}
 			if err != nil && strings.Contains(err.Error(), password) {

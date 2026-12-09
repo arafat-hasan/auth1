@@ -87,7 +87,7 @@ func (e *evEnv) account(t *testing.T) uuid.UUID {
 	n := e.n.Add(1)
 	a := account.NewAccount{
 		ID: uuid.Must(uuid.NewV7()), DisplayName: "Ada", Locale: "en", RegisteredVia: "web",
-		Password: account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "1"},
+		Password:    account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "1"},
 		Identifiers: []account.NewIdentifier{{ID: uuid.Must(uuid.NewV7()), Type: "email", Value: fmt.Sprintf("a%d@example.org", n)}},
 	}
 	if err := e.uow.Do(t.Context(), func(ctx context.Context) error { return e.accounts.Create(ctx, a) }); err != nil {
@@ -543,4 +543,3 @@ func TestEventsNoTransactionDuringPublish(t *testing.T) {
 		t.Errorf("%d transactions open during the publish", open)
 	}
 }
-

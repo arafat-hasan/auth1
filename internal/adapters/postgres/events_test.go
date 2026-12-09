@@ -44,10 +44,10 @@ func (e *eventsEnv) newAccount(t *testing.T) uuid.UUID {
 // emit writes one event about the account in a transaction of its own and returns the row id.
 func (e *eventsEnv) emit(t *testing.T, accountID uuid.UUID) uuid.UUID {
 	t.Helper()
-	return e.emitCtx(t, t.Context(), accountID)
+	return e.emitCtx(t.Context(), t, accountID)
 }
 
-func (e *eventsEnv) emitCtx(t *testing.T, ctx context.Context, accountID uuid.UUID) uuid.UUID {
+func (e *eventsEnv) emitCtx(ctx context.Context, t *testing.T, accountID uuid.UUID) uuid.UUID {
 	t.Helper()
 	if err := e.uow.Do(ctx, func(ctx context.Context) error {
 		if err := e.lock(ctx, accountID); err != nil {
@@ -59,7 +59,7 @@ func (e *eventsEnv) emitCtx(t *testing.T, ctx context.Context, accountID uuid.UU
 		t.Fatal(err)
 	}
 	var id uuid.UUID
-	if err := e.su.QueryRowContext(t.Context(), `
+	if err := e.su.QueryRowContext(ctx, `
 		SELECT id FROM outbox WHERE subject = ? AND destination = 'event' ORDER BY account_version DESC LIMIT 1`,
 		accountID).Scan(&id); err != nil {
 		t.Fatal(err)
@@ -361,7 +361,7 @@ func TestEventRowFields(t *testing.T) {
 	sc := trace.NewSpanContext(trace.SpanContextConfig{
 		TraceID: trace.TraceID{1, 2, 3}, SpanID: trace.SpanID{4, 5, 6}, TraceFlags: trace.FlagsSampled,
 	})
-	traced := e.emitCtx(t, trace.ContextWithSpanContext(t.Context(), sc), a)
+	traced := e.emitCtx(trace.ContextWithSpanContext(t.Context(), sc), t, a)
 	plain := e.emit(t, b)
 
 	got := map[uuid.UUID]app.EventRow{}

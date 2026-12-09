@@ -38,8 +38,8 @@ func TestEventPublisher(t *testing.T) {
 	go func() { done <- p.Publish(ctx, app.EventRow{Type: "d"}, 2) }()
 	<-p.Entered()
 	select {
-	case <-done:
-		t.Fatal("a blocked Publish returned")
+	case err := <-done:
+		t.Fatalf("a blocked Publish returned %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	release()
