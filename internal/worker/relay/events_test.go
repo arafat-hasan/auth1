@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
@@ -233,6 +234,32 @@ func TestEventsParkAtMaxAttempts(t *testing.T) {
 	}
 }
 
+// TestEventsOutageNeverParks checks TDD-06 §3.1: a publish that loses the broker, at or past
+// max_attempts, is retried with the backoff and never parked.
+func TestEventsOutageNeverParks(t *testing.T) {
+	t.Parallel()
+	o, p := newFakeEventOutbox(claimedEvent(1, 7, app.EventDeleted)), fakes.NewEventPublisher()
+	p.FailNext(fmt.Errorf("%w: no confirm within 5s", app.ErrBrokerUnavailable))
+	startEvents(t, eventOptions(o, p))
+	got := o.waitCalls(t, 1)
+	if got[0].Op != "retry" || got[0].Delay != relay.Backoff(7, 0.5) {
+		t.Errorf("outcome = %+v, want retried after Backoff(7)", got[0])
+	}
+}
+
+// TestEventsLastErrorBounded checks that the reason stored as last_error is cut to 512 bytes on a
+// rune boundary: broker reason text is not ours to bound.
+func TestEventsLastErrorBounded(t *testing.T) {
+	t.Parallel()
+	o, p := newFakeEventOutbox(claimedEvent(1, 1, app.EventDeleted)), fakes.NewEventPublisher()
+	p.FailNext(fmt.Errorf("%w: %s", app.ErrPublishRejected, strings.Repeat("é", 600)))
+	startEvents(t, eventOptions(o, p))
+	got := o.waitCalls(t, 1)
+	if n := len(got[0].Text); n > 512 || !utf8.ValidString(got[0].Text) {
+		t.Errorf("last error is %d bytes, valid UTF-8 %v", n, utf8.ValidString(got[0].Text))
+	}
+}
+
 // TestEventsUnknownTypeParked checks that a type not in the catalogue is parked unpublished:
 // its dataversion is unknown, so no consumer could read it.
 func TestEventsUnknownTypeParked(t *testing.T) {
@@ -315,8 +342,8 @@ func TestEventsStopWaitsForInFlight(t *testing.T) {
 	stopped := make(chan error, 1)
 	go func() { stopped <- stop() }()
 	select {
-	case <-stopped:
-		t.Fatal("Run returned with a publish in flight")
+	case err := <-stopped:
+		t.Fatalf("Run returned with a publish in flight: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	release()

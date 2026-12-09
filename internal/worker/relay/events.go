@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -196,13 +197,17 @@ func (e *Events) publish(ctx context.Context, c app.ClaimedEvent) {
 		err = e.park(wctx, c, errUnknownType)
 	case perr == nil:
 		err = e.o.Outbox.Publish(wctx, c)
-	case !errors.Is(perr, app.ErrBrokerUnavailable) && !errors.Is(perr, app.ErrPublishRejected):
+	case errors.Is(perr, app.ErrBrokerUnavailable):
+		// An outage, never parked for (TDD-06 §3.1): the account's later events would wait on an
+		// operator for a broker that comes back.
+		err = e.o.Outbox.Retry(wctx, c, Backoff(c.Attempt, e.o.Jitter()), lastError(perr.Error()))
+	case !errors.Is(perr, app.ErrPublishRejected):
 		// The event itself cannot be published; retrying cannot help.
-		err = e.park(wctx, c, "parked: "+perr.Error())
+		err = e.park(wctx, c, lastError("parked: "+perr.Error()))
 	case c.Attempt >= e.o.MaxAttempts:
-		err = e.park(wctx, c, "parked: attempts exhausted: "+perr.Error())
+		err = e.park(wctx, c, lastError("parked: attempts exhausted: "+perr.Error()))
 	default:
-		err = e.o.Outbox.Retry(wctx, c, Backoff(c.Attempt, e.o.Jitter()), perr.Error())
+		err = e.o.Outbox.Retry(wctx, c, Backoff(c.Attempt, e.o.Jitter()), lastError(perr.Error()))
 	}
 	switch {
 	case errors.Is(err, app.ErrClaimLost):
@@ -211,6 +216,21 @@ func (e *Events) publish(ctx context.Context, c app.ClaimedEvent) {
 		// The row stays leased, and is published again when the lease ends.
 		e.o.Logger.Error("record event outcome", slog.String("row", c.Row.ID.String()), slog.Any("error", err))
 	}
+}
+
+// maxLastError bounds last_error: a failure can carry the broker's reason text.
+const maxLastError = 512
+
+// lastError cuts s to maxLastError bytes on a rune boundary.
+func lastError(s string) string {
+	if len(s) <= maxLastError {
+		return s
+	}
+	cut := maxLastError
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // park parks the event and logs it with its id, type and reason, never its data (G-6): a parked

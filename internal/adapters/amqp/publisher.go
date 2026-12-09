@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"sync"
@@ -230,7 +232,7 @@ func (p *Publisher) Publish(ctx context.Context, row app.EventRow, dataVersion i
 	defer cancel()
 	dc, err := ch.PublishWithDeferredConfirmWithContext(ctx, p.o.Exchange, row.Type, false, false, msg)
 	if err != nil {
-		return fmt.Errorf("%w: %w", app.ErrBrokerUnavailable, err)
+		return sendError(err)
 	}
 	select {
 	case <-dc.Done():
@@ -249,6 +251,23 @@ func (p *Publisher) Publish(ctx context.Context, row app.EventRow, dataVersion i
 		if ch.IsClosed() {
 			return fmt.Errorf("%w: channel closed before the confirm", app.ErrBrokerUnavailable)
 		}
-		return fmt.Errorf("%w: no confirm within %v", app.ErrPublishRejected, p.o.PublishTimeout)
+		// A broker that holds the connection but confirms nothing (a resource alarm blocks
+		// publishers) is an outage, not a refusal of this event (TDD-06 §3.1).
+		return fmt.Errorf("%w: no confirm within %v", app.ErrBrokerUnavailable, p.o.PublishTimeout)
+	}
+}
+
+// sendError classifies a failure to send the publish: a closed channel or connection, an I/O
+// error or the timeout is the broker's (ErrBrokerUnavailable); anything else is the event's own
+// and is returned as it is, so the relay parks it rather than retrying it for ever.
+func sendError(err error) error {
+	var nerr net.Error
+	switch {
+	case errors.Is(err, amqp091.ErrClosed), errors.As(err, &nerr),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return fmt.Errorf("%w: %w", app.ErrBrokerUnavailable, err)
+	default:
+		return fmt.Errorf("publish: %w", err)
 	}
 }

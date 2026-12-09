@@ -485,7 +485,9 @@ unpublished event of the account, leased or parked) with `FOR UPDATE OF o SKIP L
 outside development; the URL never in an error), declares `events.exchange` (topic, durable),
 publishes with confirms (`app.ErrBrokerUnavailable`, `app.ErrPublishRejected`) and reconnects
 itself (1 s to 30 s). `relay.Events` claims nothing while `Connected()` is false, so an outage
-spends no attempts; an unknown type or unpublishable data parks at once. `serve` runs both (the
+spends no attempts; `ErrBrokerUnavailable` (connection lost, no confirm in time) retries but
+never parks, a nack parks at `max_attempts`, and an unknown type or unpublishable data parks at
+once. `serve` runs both (the
 publisher stops after the relay), registers `broker` as a non-critical readiness check, and in
 development turns the relay off, with a warning, when `amqp.url_file` is empty (the example's
 is). `auth1 outbox list --parked | retry <id> | skip <id> --actor <name>` is `ops.Outbox` over

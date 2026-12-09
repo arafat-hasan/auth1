@@ -113,10 +113,10 @@ type EventOutbox interface {
 
 // The EventPublisher failures.
 var (
-	// ErrBrokerUnavailable: the publisher is not connected, or lost the connection before the
-	// broker confirmed.
+	// ErrBrokerUnavailable: the publisher is not connected, lost the connection before the
+	// broker confirmed, or got no confirm in time. An outage: the relay never parks for it.
 	ErrBrokerUnavailable = errors.New("broker unavailable")
-	// ErrPublishRejected: the broker refused the event (a nack), or did not confirm it in time.
+	// ErrPublishRejected: the broker refused the event (a nack).
 	ErrPublishRejected = errors.New("broker rejected the event")
 )
 
