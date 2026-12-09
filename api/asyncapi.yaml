@@ -595,7 +595,7 @@ components:
         time:
           type: string
           format: date-time
-          description: When the change committed
+          description: When the change was made (its transaction's time)
         datacontenttype:
           type: string
           const: application/json

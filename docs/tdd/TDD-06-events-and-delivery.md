@@ -59,14 +59,30 @@ FOR UPDATE SKIP LOCKED;
 
 A row is claimable only if no earlier unpublished event of its account exists, **including a parked
 one** (I-8). Two replicas never publish one account's events out of order: the earlier row is
-either locked by the other replica, which makes the later row unclaimable, or already published.
+either leased to the other replica, which makes the later row unclaimable, or already published.
 
-For each claimed row, in its own small transaction:
-1. Publish with publisher confirms (timeout 5 s *(cfg)*).
-2. **On confirm:** set `published_at`.
-3. **On failure:** `attempts + 1`, `next_attempt_at = now() + backoff(attempts)`, and `last_error`.
-   - The backoff is exponential with ±20% jitter, from 1 s to 5 min.
-   - At `outbox.max_attempts` (20 *(cfg)*), set `parked_at` and alert.
+As for deliveries (§3.2), the claim is a lease and no transaction is open during the publish (SDD
+§6.3):
+- **Claim**, in one short transaction: the query above, then `attempts = attempts + 1` and
+  `next_attempt_at = now() + lease` on the claimed rows, and commit. A leased row is still
+  unpublished, so the later rows of its account stay unclaimable until it is published.
+- **Publish** outside any transaction, with publisher confirms (timeout `outbox.publish_timeout`,
+  5 s *(cfg)*).
+- **Record** the outcome in a second short transaction, only if `attempts` is still the claimed
+  value:
+  1. **On confirm:** set `published_at`.
+  2. **On failure:** `next_attempt_at = now() + backoff(attempts)`, and `last_error`.
+     - The backoff is exponential with ±20% jitter, from 1 s to 5 min.
+     - At `outbox.max_attempts` (20 *(cfg)*), set `parked_at` and alert.
+
+A relay that dies after the broker confirmed, before it recorded the outcome, leaves the row
+leased; when the lease ends another replica publishes it again with the same `id` (at least once,
+SDD R-2).
+
+**Broker down.** While the publisher is not connected to the broker, the relay claims no event, so
+an outage spends no attempts and parks nothing: events wait in the outbox and go out in order when
+the connection is back (SDD §13). Only failures while connected (a nack, no confirm in time, the
+channel lost mid-publish) count as attempts.
 
 **Operator commands:**
 - `auth1 outbox list --parked`
@@ -109,7 +125,9 @@ remains as the safety net.
 - `message_id` = the event id;
 - persistent delivery mode;
 - routing key = `type`;
-- the exchange is `events.exchange` (topic, durable).
+- the exchange is `events.exchange` (topic, durable). auth1 declares it (topic, durable, not
+  auto-delete) when it connects; an existing exchange of another kind or durability fails the
+  connection, naming the exchange.
 
 | Attribute | Value |
 |---|---|
@@ -118,7 +136,7 @@ remains as the safety net.
 | `source` | `events.source` (default `/auth1`) |
 | `type` | Below |
 | `subject` | The account id |
-| `time` | The transaction's commit time, RFC 3339 UTC |
+| `time` | The writing transaction's time (the row's `created_at`), RFC 3339 UTC |
 | `datacontenttype` | `application/json` |
 | `dataversion` | Extension. Integer version of `data`'s schema, from 1 |
 | `accountversion` | Extension. The row's `account_version` |
@@ -277,4 +295,4 @@ the resolver (§6).
 ## 10. To be detailed
 
 - The exact `DeliveryRequest` JSON schema, aligned with the notification service (SDD O-1).
-- Dead-lettering on the broker side (the product's concern), and whether auth1 declares the exchange or expects it to exist.
+- Dead-lettering on the broker side (the product's concern).
