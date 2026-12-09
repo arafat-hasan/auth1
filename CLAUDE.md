@@ -381,6 +381,22 @@ The device cookie is `app.DeviceCookies` over `app.DeviceMAC` (`crypto.DeviceMAC
 `startSignInServer` (the `secure` client with `mfa: required`, a Redis of its own, the notice on)
 and `account`, which activates a registered account and grants `user` in SQL until WP-54.
 
+Second factor (TDD-03 §3, TDD-07 §3): `internal/domain/mfa` is RFC 6238 (`Step`, `Code`, `Match`:
+exactly six ASCII digits, every step within the skew compared in constant time, the highest
+match returned; `FuzzMatch`) and `NormaliseRecoveryCode`. `app.SecondFactor` (`NewSecondFactor`;
+`newSecondFactor` in `cmd/auth1/signin.go` from `mfa.*` and `rate_limits.factor_failures`; also
+for WP-54/60/61) has `Limited` (L-11, checked on an unlocked read and again under the lock),
+`Verify` (in the caller's transaction under the account lock: `AcceptTOTPStep`, I-19, or
+`UseRecoveryCode`, I-18, plus the `notice_recovery_codes` notice), `Fail` and `Answer`. A wrong
+code rolls the verifying transaction back; `Fail` then counts `Accounts.FailFactor` (a
+transaction, no account lock, no `version` move) and `Flows.FailAttempt` (one conditional
+statement; at `mfa.attempts_per_flow` it cancels the flow `attempts`, erasing secrets; L-10).
+`SignIn.SecondFactor` serves `POST /v1/sessions/mfa` (`completeSignIn`, which declares
+`User-Agent`); the handler refuses a `second_factor` outside the `oneOf` with `422` itself.
+Tests: `internal/app/secondfactor_env_pg_test.go` (`newMFAEnv`: real repositories, a fake clock,
+`lockCounter`, `replica` for R-3) and `cmd/auth1/signin_mfa_test.go` (`totpCode`,
+`recoveryCodes`, `mfaHandle`, `complete`).
+
 Service callers (TDD-05 §1, §3): `internal/http/middleware/caller.Resolver` is in
 `server.Options.APIMiddleware` after `middleware.RateLimit`. It finds the operation before dispatch
 with `gen.Match(basePath)` (by route pattern; `gen.ServiceRoute` is built on it; the schemes are
