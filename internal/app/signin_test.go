@@ -343,7 +343,13 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 	}
 	notices := app.NewNotices(e.accounts, e.outbox, app.NewMessages(types), registry, clock,
 		app.NoticeOptions{RetiredAddressWindow: window, NewSignIn: newSignIn})
+	factors, err := app.NewSecondFactor(app.SecondFactorDeps{UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows,
+		MAC: fakeMAC{}, Notices: notices, Clock: clock}, secondFactorOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.deps = app.SignInDeps{
+		Factors:    factors,
 		UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Throttles: e.throttles,
 		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30),
 		Access: e.access, Devices: e.devices, IDs: ids, Clock: clock,
