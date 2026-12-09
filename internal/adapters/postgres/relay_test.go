@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/app"
@@ -94,9 +95,15 @@ type deliveryState struct {
 
 func (e *relayEnv) state(t *testing.T, id uuid.UUID) deliveryState {
 	t.Helper()
+	return outboxState(t, e.su, id)
+}
+
+// outboxState reads the part of an outbox row the relays change, as superuser.
+func outboxState(t *testing.T, su *bun.DB, id uuid.UUID) deliveryState {
+	t.Helper()
 	var s deliveryState
 	var due float64
-	err := e.su.QueryRowContext(t.Context(), `
+	err := su.QueryRowContext(t.Context(), `
 		SELECT attempts, published_at IS NOT NULL, parked_at IS NOT NULL, coalesce(last_error, ''),
 		       extract(epoch FROM next_attempt_at - now())
 		FROM outbox WHERE id = ?`, id).Scan(&s.Attempts, &s.Published, &s.Parked, &s.LastError, &due)
