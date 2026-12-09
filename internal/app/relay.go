@@ -2,13 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// ErrClaimLost is returned by a DeliveryOutbox outcome write when the row is no longer leased to
+// ErrClaimLost is returned by a DeliveryOutbox or EventOutbox outcome write when the row is no longer leased to
 // the caller: its lease ran out and another relay claimed it, or it was finished.
 var ErrClaimLost = errors.New("delivery claim lost")
 
@@ -31,7 +32,7 @@ type DeliveryClaim struct {
 	Invalid []uuid.UUID
 }
 
-// OutboxStats is the delivery backlog the relay reports (TDD-08 §5.2).
+// OutboxStats is the backlog of one destination that the relay reports (TDD-08 §5.2).
 type OutboxStats struct {
 	// OldestAge is the age of the oldest row neither published nor parked; zero when none.
 	OldestAge time.Duration
@@ -57,4 +58,75 @@ type DeliveryOutbox interface {
 	Park(ctx context.Context, c ClaimedDelivery, reason string) error
 	// Stats reads the delivery backlog.
 	Stats(ctx context.Context) (OutboxStats, error)
+}
+
+// EventRow is a committed event as the relay publishes it (TDD-06 §1, §4).
+type EventRow struct {
+	// ID is the outbox row's id, the CloudEvent's id; consumers deduplicate on it.
+	ID uuid.UUID
+	// Type is the event type, also the routing key.
+	Type string
+	// AccountID is the account the event is about, the CloudEvent's subject.
+	AccountID uuid.UUID
+	// AccountVersion orders the account's events (I-8).
+	AccountVersion int64
+	// Time is the row's created_at: the writing transaction's time.
+	Time time.Time
+	// Data is the CloudEvent's data, as stored.
+	Data json.RawMessage
+	// TraceParent and TraceState are the writer's trace context; empty when none.
+	TraceParent, TraceState string
+}
+
+// ClaimedEvent is an event row leased to one relay (TDD-06 §3.1).
+type ClaimedEvent struct {
+	Row EventRow
+	// Attempt is the row's attempts after the claim, which fences the outcome write.
+	Attempt int
+}
+
+// EventClaim is what one EventOutbox.Claim did.
+type EventClaim struct {
+	// Rows are the rows leased to the caller, at most one per account.
+	Rows []ClaimedEvent
+	// Locked counts the rows the claim locked. Fewer than asked means no other row is due.
+	Locked int
+}
+
+// EventOutbox is the event relay's view of the outbox (TDD-06 §3.1). Each method is one short
+// transaction of its own; none is open while the relay publishes (G-4).
+type EventOutbox interface {
+	// Claim locks up to n due rows, each with no earlier unpublished event of its account, parked
+	// or leased, and leases them for lease: their attempts grow by one and they are not due
+	// again until the lease ends. A leased row is unpublished, so the later rows of its account
+	// stay unclaimable until it is published (I-8).
+	Claim(ctx context.Context, n int, lease time.Duration) (EventClaim, error)
+	// Publish marks the row published.
+	Publish(ctx context.Context, c ClaimedEvent) error
+	// Retry makes the row due after delay, with reason as its last error.
+	Retry(ctx context.Context, c ClaimedEvent, delay time.Duration, reason string) error
+	// Park parks the row with reason as its last error.
+	Park(ctx context.Context, c ClaimedEvent, reason string) error
+	// Stats reads the event backlog.
+	Stats(ctx context.Context) (OutboxStats, error)
+}
+
+// The EventPublisher failures.
+var (
+	// ErrBrokerUnavailable: the publisher is not connected, or lost the connection before the
+	// broker confirmed.
+	ErrBrokerUnavailable = errors.New("broker unavailable")
+	// ErrPublishRejected: the broker refused the event (a nack), or did not confirm it in time.
+	ErrPublishRejected = errors.New("broker rejected the event")
+)
+
+// EventPublisher publishes events to the broker (TDD-06 §4). The adapter builds the CloudEvent.
+type EventPublisher interface {
+	// Publish publishes row as a CloudEvent with dataVersion and returns nil only once the broker
+	// confirmed it. A failure matches ErrBrokerUnavailable or ErrPublishRejected, or is an
+	// error of the row itself (data that cannot be published).
+	Publish(ctx context.Context, row EventRow, dataVersion int) error
+	// Connected reports whether the publisher holds a connection to the broker. The relay claims
+	// nothing while it does not, so an outage spends no attempts (TDD-06 §3.1).
+	Connected() bool
 }

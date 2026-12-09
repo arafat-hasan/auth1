@@ -1,12 +1,65 @@
 package app
 
-import "github.com/google/uuid"
+import (
+	"slices"
+
+	"github.com/google/uuid"
+)
 
 // The lifecycle event types (api/asyncapi.yaml, TDD-06 §4).
 const (
+	EventRegistered          = "account.registered"
 	EventIdentifierVerified  = "account.identifier_verified"
+	EventIdentifierChanged   = "account.identifier_changed"
+	EventProfileUpdated      = "account.profile_updated"
+	EventPasswordChanged     = "account.password_changed"
+	EventPasswordReset       = "account.password_reset"
+	EventMFAEnrolled         = "account.mfa_enrolled"
+	EventMFARemoved          = "account.mfa_removed"
+	EventMFAReset            = "account.mfa_reset"
+	EventStatusChanged       = "account.status_changed"
+	EventRolesChanged        = "account.roles_changed"
+	EventSessionsRevoked     = "account.sessions_revoked"
 	EventRegistrationExpired = "account.registration_expired"
+	EventDeleted             = "account.deleted"
 )
+
+// eventCatalogue is the data version of each event type's data, the CloudEvent's dataversion
+// (TDD-06 §4). A type's data changes incompatibly only under a new version, with its own message
+// in api/asyncapi.yaml (test/contract keeps the two in step).
+var eventCatalogue = map[string]int{
+	EventRegistered:          1,
+	EventIdentifierVerified:  1,
+	EventIdentifierChanged:   1,
+	EventProfileUpdated:      1,
+	EventPasswordChanged:     1,
+	EventPasswordReset:       1,
+	EventMFAEnrolled:         1,
+	EventMFARemoved:          1,
+	EventMFAReset:            1,
+	EventStatusChanged:       1,
+	EventRolesChanged:        1,
+	EventSessionsRevoked:     1,
+	EventRegistrationExpired: 1,
+	EventDeleted:             1,
+}
+
+// EventDataVersion returns the data version of eventType; false when the type is not in the
+// catalogue.
+func EventDataVersion(eventType string) (int, bool) {
+	v, ok := eventCatalogue[eventType]
+	return v, ok
+}
+
+// EventTypes returns every event type of the catalogue, sorted.
+func EventTypes() []string {
+	out := make([]string, 0, len(eventCatalogue))
+	for t := range eventCatalogue {
+		out = append(out, t)
+	}
+	slices.Sort(out)
+	return out
+}
 
 // EventActor is who caused a change, as the contract's Actor. Its kind is account, service,
 // operator or system, never anonymous: build it with AccountActor (and its siblings as they come).
