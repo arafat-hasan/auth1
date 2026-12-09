@@ -130,14 +130,13 @@ func (r *Accounts) Activate(ctx context.Context, accountID uuid.UUID) error {
 }
 
 // FailFactor implements app.Accounts with TDD-07 §3's statement, the window configured: it starts
-// again at factor_failures_since + window exactly, as account.FactorLimit.Reached reads it.
+// again at factor_failures_since + window exactly, as account.FactorLimit.Reached reads it. It
+// takes no lock first: the statement's own row lock serialises concurrent failures, and an
+// account not locked through GetForUpdate keeps its version.
 func (r *Accounts) FailFactor(ctx context.Context, accountID uuid.UUID, window time.Duration) (int, error) {
 	t := txFrom(ctx)
 	if t == nil {
 		return 0, fmt.Errorf("count factor failure: %w", ErrNoTransaction)
-	}
-	if t.account(accountID) == nil {
-		return 0, fmt.Errorf("count factor failure: %w", ErrLockOrder)
 	}
 	var n int
 	err := t.tx.QueryRowContext(ctx, `

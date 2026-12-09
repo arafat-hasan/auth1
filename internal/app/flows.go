@@ -54,6 +54,14 @@ type Flows interface {
 	Complete(ctx context.Context, id uuid.UUID) error
 	// Cancel is Complete for a flow cancelled with reason.
 	Cancel(ctx context.Context, id uuid.UUID, reason flow.CloseReason) error
+	// FailAttempt counts a wrong second-factor code on f, as a finder returned it (L-10,
+	// TDD-07 §3): attempts + 1 while the flow is open, before expires_at, of the same account and
+	// under the same handle, and below maxAttempts. The attempt that reaches maxAttempts cancels
+	// the flow as "attempts" in the same statement, erasing its pending secret and closing its
+	// challenges with theirs (I-5), and reports closed. It returns false, changing nothing, when
+	// the flow is not there to count on. It runs in a transaction but needs no lock, so it moves
+	// no version; after Accounts.FailFactor, the lock order holds.
+	FailAttempt(ctx context.Context, f flow.Flow, maxAttempts int) (attempts int, closed, ok bool, err error)
 
 	// LockChallenges returns every challenge of the flow, open or closed, oldest first, locking
 	// their rows. It decrypts nothing. The flow must be locked.
