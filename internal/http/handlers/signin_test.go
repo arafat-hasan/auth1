@@ -24,9 +24,11 @@ import (
 
 // fakeSignIn records the command and answers with res.
 type fakeSignIn struct {
-	cmd app.SignInPassword
-	res app.SignInResult
-	err error
+	cmd         app.SignInPassword
+	second      app.SignInSecondFactor
+	secondCalls int
+	res         app.SignInResult
+	err         error
 }
 
 func (f *fakeSignIn) Password(_ context.Context, c app.SignInPassword) (app.SignInResult, error) {

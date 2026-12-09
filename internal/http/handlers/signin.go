@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
+	"unicode/utf8"
 
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
@@ -15,6 +18,7 @@ import (
 // SignIn is the sign-in the handlers call (TDD-02 §5): app.SignIn.
 type SignIn interface {
 	Password(ctx context.Context, cmd app.SignInPassword) (app.SignInResult, error)
+	SecondFactor(ctx context.Context, cmd app.SignInSecondFactor) (app.SignedIn, error)
 }
 
 // refreshCookieName is the refresh token's cookie (TDD-04 §4.1).
@@ -43,6 +47,66 @@ func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.Sign
 			ExpiresAt: s.ExpiresAt}}, nil
 	}
 	return a.tokens(res.Tokens), nil
+}
+
+// CompleteSignIn serves POST /v1/sessions/mfa: the second step of a sign-in, with a TOTP code or
+// a recovery code (TDD-03 §3.3).
+func (a *API) CompleteSignIn(ctx context.Context, req gen.CompleteSignInRequestObject) (gen.CompleteSignInResponseObject, error) {
+	if a.signIn == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	v, err := secondFactorValue(req.Body.SecondFactor)
+	if err != nil {
+		return nil, err
+	}
+	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, IP: clientip.From(ctx)}
+	if p := req.Params.UserAgent; p != nil {
+		cmd.UserAgent = *p
+	}
+	signed, err := a.signIn.SecondFactor(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	return a.tokens(&signed), nil
+}
+
+// totpPattern is the contract's TotpCode.
+var totpPattern = regexp.MustCompile(`^[0-9]{6}$`)
+
+// The contract's lengths of a RecoveryCode, in characters.
+const (
+	recoveryCodeMin = 10
+	recoveryCodeMax = 16
+)
+
+// secondFactorValue reads the contract's SecondFactor, a oneOf the generated binding does not
+// check: exactly one of totp, six digits, and recovery_code, 10 to 16 characters, and nothing
+// else; otherwise 422 VALIDATION_FAILED, before the use case counts anything.
+func secondFactorValue(u gen.SecondFactor) (app.SecondFactorValue, error) {
+	invalid := &domain.Error{Code: domain.CodeValidationFailed, Detail: "The second factor is not valid.",
+		Fields: []domain.FieldError{{Field: "second_factor", Code: domain.FieldNotAllowed}}}
+	raw, err := u.MarshalJSON()
+	if err != nil {
+		return app.SecondFactorValue{}, invalid
+	}
+	var b struct {
+		TOTP         *string `json:"totp"`
+		RecoveryCode *string `json:"recovery_code"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
+		return app.SecondFactorValue{}, invalid
+	}
+	switch {
+	case b.TOTP != nil && b.RecoveryCode == nil && totpPattern.MatchString(*b.TOTP):
+		return app.SecondFactorValue{TOTP: flow.Secret(*b.TOTP)}, nil
+	case b.RecoveryCode != nil && b.TOTP == nil:
+		if n := utf8.RuneCountInString(*b.RecoveryCode); n >= recoveryCodeMin && n <= recoveryCodeMax {
+			return app.SecondFactorValue{RecoveryCode: flow.Secret(*b.RecoveryCode)}, nil
+		}
+	}
+	return app.SecondFactorValue{}, invalid
 }
 
 // tokens is the token response of a completed sign-in (TDD-04 §1) with its cookies: the refresh
@@ -80,6 +144,11 @@ type signInTokens struct {
 
 // VisitSignInResponse writes the answer.
 func (t signInTokens) VisitSignInResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusOK, t.body, t.cookies)
+}
+
+// VisitCompleteSignInResponse writes the answer.
+func (t signInTokens) VisitCompleteSignInResponse(w http.ResponseWriter) error {
 	return writeJSON(w, http.StatusOK, t.body, t.cookies)
 }
 
