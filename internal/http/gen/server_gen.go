@@ -1557,6 +1557,12 @@ type SignInParams struct {
 	UnderscoreUnderscoreHostAuth1Dev *DeviceCookie `form:"__Host-auth1_dev,omitempty" json:"__Host-auth1_dev,omitempty"`
 }
 
+// CompleteSignInParams defines parameters for CompleteSignIn.
+type CompleteSignInParams struct {
+	// UserAgent Recorded on the session, in the audit and in the new-sign-in notice, cut to 512 bytes
+	UserAgent *UserAgent `json:"User-Agent,omitempty"`
+}
+
 // StartSupportIdentifierChangeJSONRequestBody defines body for StartSupportIdentifierChange for application/json ContentType.
 type StartSupportIdentifierChangeJSONRequestBody = SupportIdentifierChange
 
@@ -1999,7 +2005,7 @@ type ServerInterface interface {
 	SignOut(w http.ResponseWriter, r *http.Request)
 	// CompleteSignIn Second step of a sign-in, with a TOTP code or a recovery code
 	// (POST /v1/sessions/mfa)
-	CompleteSignIn(w http.ResponseWriter, r *http.Request)
+	CompleteSignIn(w http.ResponseWriter, r *http.Request, params CompleteSignInParams)
 	// StartEnrolment Start forced TOTP enrolment (a client that requires MFA)
 	// (POST /v1/sessions/mfa/enrolment)
 	StartEnrolment(w http.ResponseWriter, r *http.Request)
@@ -2284,7 +2290,7 @@ func (_ Unimplemented) SignOut(w http.ResponseWriter, r *http.Request) {
 
 // CompleteSignIn Second step of a sign-in, with a TOTP code or a recovery code
 // (POST /v1/sessions/mfa)
-func (_ Unimplemented) CompleteSignIn(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) CompleteSignIn(w http.ResponseWriter, r *http.Request, params CompleteSignInParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3588,8 +3594,35 @@ func (siw *ServerInterfaceWrapper) SignOut(w http.ResponseWriter, r *http.Reques
 // CompleteSignIn operation middleware
 func (siw *ServerInterfaceWrapper) CompleteSignIn(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteSignInParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "User-Agent" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("User-Agent")]; found {
+		var UserAgent UserAgent
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "User-Agent", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "User-Agent", valueList[0], &UserAgent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "User-Agent", Err: err})
+			return
+		}
+
+		params.UserAgent = &UserAgent
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CompleteSignIn(w, r)
+		siw.Handler.CompleteSignIn(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8500,7 +8533,8 @@ func (response SignOut429ApplicationProblemPlusJSONResponse) VisitSignOutRespons
 }
 
 type CompleteSignInRequestObject struct {
-	Body *CompleteSignInJSONRequestBody
+	Params CompleteSignInParams
+	Body   *CompleteSignInJSONRequestBody
 }
 
 type CompleteSignInResponseObject interface {
@@ -10801,8 +10835,10 @@ func (sh *strictHandler) SignOut(w http.ResponseWriter, r *http.Request) {
 }
 
 // CompleteSignIn operation middleware
-func (sh *strictHandler) CompleteSignIn(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) CompleteSignIn(w http.ResponseWriter, r *http.Request, params CompleteSignInParams) {
 	var request CompleteSignInRequestObject
+
+	request.Params = params
 
 	var body CompleteSignInJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
