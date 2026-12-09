@@ -134,8 +134,10 @@ func (f *SecondFactor) Limited(a account.Account) error {
 	if !f.o.Limit.Reached(a, now) {
 		return nil
 	}
+	// The window starts at the database's now(); a replica's clock ahead of it must not ask for
+	// more than the window.
 	return &domain.Error{Code: domain.CodeRateLimited, Detail: "too many wrong codes; try again later",
-		RetryAfter: ceilSecond(a.FactorFailuresSince.Add(f.o.Limit.Window).Sub(now))}
+		RetryAfter: min(ceilSecond(a.FactorFailuresSince.Add(f.o.Limit.Window).Sub(now)), f.o.Limit.Window)}
 }
 
 // Verify checks v against account a's factors, in the caller's transaction under its lock on a,
@@ -229,7 +231,7 @@ func (f *SecondFactor) Fail(ctx context.Context, accountID uuid.UUID, fl *flow.F
 func (f *SecondFactor) Answer(failure FactorFailure, inFlow bool) error {
 	switch {
 	case inFlow && (failure.Closed || failure.FlowGone):
-		return &domain.Error{Code: domain.CodeChallengeClosed, Detail: "the challenge is closed"}
+		return challengeClosed()
 	case failure.Count > f.o.Limit.Limit:
 		return &domain.Error{Code: domain.CodeRateLimited, Detail: "too many wrong codes; try again later",
 			RetryAfter: f.o.Limit.Window}
