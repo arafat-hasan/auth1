@@ -145,6 +145,13 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
+	publisher, err := loadPublisher(cfg, logger)
+	if err != nil {
+		return err
+	}
+	if publisher == nil {
+		logger.Warn("amqp.url_file is empty: the event relay is off, and events wait in the outbox")
+	}
 
 	// The pools connect on first use, so serve starts while PostgreSQL is down; /readyz reports it
 	// through a probe pool of its own, so busy request connections do not fail readiness. They
@@ -225,6 +232,12 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	var events *relay.Events
+	if publisher != nil {
+		if events, err = newEventRelay(cfg, db, listener, publisher, metrics, tel.TracerProvider(), logger); err != nil {
+			return err
+		}
+	}
 	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics,
 		tracing: tel.TracerProvider(), logger: logger, every: deps.jobEvery})
 	if err != nil {
@@ -276,6 +289,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	checks.Register("keyring", kr.Ready, true)
 	// Redis is reported but never fails readiness: its limits fail open (SDD D-19, TDD-07 §8).
 	checks.Register("redis", redis.Ping(rds, pingTimeout), false)
+	// The broker is reported but never fails readiness: events wait in the outbox (SDD D-19, §13).
+	if publisher != nil {
+		checks.Register("broker", publisher.Ready, false)
+	}
 
 	listeners, err := bind(deps.listen, cfg.HTTP.Listen, cfg.Telemetry.MetricsListen)
 	if err != nil {
@@ -323,6 +340,15 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	g.Go(func() error { return kr.Run(gctx) })
 	g.Go(func() error { return listener.Run(gctx) })
 	g.Go(func() error { return deliveries.Run(gctx) })
+	if events != nil {
+		// The publisher outlives the relay, so the publishes in flight at a stop are confirmed.
+		pubCtx, stopPublisher := context.WithCancel(context.WithoutCancel(gctx))
+		g.Go(func() error { return publisher.Run(pubCtx) })
+		g.Go(func() error {
+			defer stopPublisher()
+			return events.Run(gctx)
+		})
+	}
 	g.Go(func() error { return scheduler.Run(gctx) })
 	if clientKeys != nil {
 		g.Go(func() error { return clientKeys.Run(gctx) })

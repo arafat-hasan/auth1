@@ -474,3 +474,24 @@ on `body->>'request_id'` (migration `000005`), so a request id names one deliver
 `internal/app/resolver_pg_test.go` (T-12, T-23 by snapshotting the tables) and
 `cmd/auth1/resolver_test.go` (`withResolverCallers`, `regServer.hook`, `sentOf` reads a captured
 message's outbox row).
+
+Events (TDD-06 §3.1, §4): `app.EventTypes` / `app.EventDataVersion` are the catalogue of the 14
+types (`test/contract` keeps it equal to `api/asyncapi.yaml`'s messages). `postgres.EventOutbox`
+(`app.EventOutbox`) claims as a lease, like the delivery outbox: the §3.1 query (no earlier
+unpublished event of the account, leased or parked) with `FOR UPDATE OF o SKIP LOCKED`, then
+`attempts + 1` and `next_attempt_at = now() + lease`; outcomes are fenced on `attempts`
+(`app.ErrClaimLost`). `internal/adapters/amqp`: `Envelope` is the CloudEvent (`time` is
+`created_at`, microseconds, UTC); `Publisher` (`app.EventPublisher`) reads `amqp.url_file` (amqps
+outside development; the URL never in an error), declares `events.exchange` (topic, durable),
+publishes with confirms (`app.ErrBrokerUnavailable`, `app.ErrPublishRejected`) and reconnects
+itself (1 s to 30 s). `relay.Events` claims nothing while `Connected()` is false, so an outage
+spends no attempts; an unknown type or unpublishable data parks at once. `serve` runs both (the
+publisher stops after the relay), registers `broker` as a non-critical readiness check, and in
+development turns the relay off, with a warning, when `amqp.url_file` is empty (the example's
+is). `auth1 outbox list --parked | retry <id> | skip <id> --actor <name>` is `ops.Outbox` over
+`postgres.ParkedOutbox` (only parked rows, else `app.ErrNotParked`), audited as the operator. Tests
+validate bodies with `internal/testing/eventtest` (`New(t).Check(t, body)`) and use
+`internal/testing/rabbitmqtest` (`URL`, `Exchange` per test, `Consume`, `NewServer` with
+`Stop`/`Start`); a package using both containers has `TestMain` call
+`os.Exit(pgtest.Run(func() int { return rabbitmqtest.Run(m.Run) }))`. `fakes.NewEventPublisher`
+records, fails (`FailNext`), disconnects and blocks.
