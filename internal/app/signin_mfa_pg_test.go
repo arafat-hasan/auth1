@@ -141,7 +141,7 @@ func TestSignInSecondFactorTOTP(t *testing.T) {
 	checkDomainCode(t, "completed flow", err, domain.CodeChallengeClosed)
 }
 
-// TestSignInSecondFactorRecoveryCode is T-31's second half through the sign-in: a recovery code
+// TestSignInSecondFactorOnce is T-31's second half through the sign-in: a recovery code
 // completes it with amr pwd, rcode, mfa, once (I-18). T-31's first half: the TOTP code of a step
 // already accepted is refused on a new flow (I-19).
 func TestSignInSecondFactorOnce(t *testing.T) {
@@ -284,9 +284,13 @@ func TestSignInSecondFactorNotThisStep(t *testing.T) {
 	for name, handle := range map[string]flow.Secret{
 		"unknown": flow.Secret(strings.Repeat("u", 43)), "enrolment": res.Step.Handle, "other kind": other,
 	} {
+		hits := e.limiter.Hits(app.RuleVerifyIP, mfaIP.String())
 		_, err := e.second(t, handle, totpValue(e.totpNow()))
 		de := domainError(t, name, err, domain.CodeChallengeClosed)
 		details = append(details, de.Detail)
+		if n := e.limiter.Hits(app.RuleVerifyIP, mfaIP.String()); n != hits+1 {
+			t.Errorf("%s: verify_ip hits %d, want %d (L-12 counts before the flow is found)", name, n, hits+1)
+		}
 	}
 	slices.Sort(details)
 	if len(slices.Compact(details)) != 1 {
@@ -334,6 +338,8 @@ func TestSignInSecondFactorVerifyIP(t *testing.T) {
 	if n := e.accounts.count(); n != locks {
 		t.Error("the refused request locked the account")
 	}
+	_, err = e.second(t, flow.Secret(strings.Repeat("u", 43)), totpValue(e.wrongTOTP()))
+	checkDomainCode(t, "unknown handle over L-12", err, domain.CodeRateLimited)
 }
 
 // TestSignInSecondFactorAudit: a wrong code is audited sign_in.second_factor with its code, kind
@@ -380,5 +386,39 @@ func TestSignInSecondFactorAudit(t *testing.T) {
 		if strings.Contains(logs, s) {
 			t.Errorf("logs hold %q", s)
 		}
+	}
+}
+
+// TestSignInSecondFactorRefusedUnderLock: an account whose sign-in is refused since the first
+// step (here back to pending) is refused under the lock before any code is checked: the refusal
+// is audited sign_in.second_factor, nothing is counted and the code stays unused.
+func TestSignInSecondFactorRefusedUnderLock(t *testing.T) {
+	t.Parallel()
+	e := newMFAEnv(t)
+	step := e.password(t, "web", "")
+	e.exec(t, "UPDATE accounts SET status = 'pending' WHERE id = ?", e.accountID)
+	code := e.totpNow()
+	_, err := e.second(t, step.Handle, totpValue(code))
+	checkDomainCode(t, "pending account", err, domain.CodeRegistrationIncomplete)
+
+	var n int
+	if err := e.su.QueryRowContext(t.Context(), `
+		SELECT count(*) FROM auth_audit WHERE action = 'sign_in.second_factor' AND outcome = 'failure'
+		  AND details->>'code' = ? AND details->>'flow_id' = ?`,
+		string(domain.CodeRegistrationIncomplete), step.FlowID.String()).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("%d audit rows for the refusal, want 1", n)
+	}
+	if a, _ := e.repo.Get(t.Context(), e.accountID); a.FactorFailures != 0 {
+		t.Errorf("%d failures counted", a.FactorFailures)
+	}
+	if completed, cancelled, _, attempts := e.flowState(t, step.FlowID); completed || cancelled || attempts != 0 {
+		t.Errorf("flow completed %v, cancelled %v, attempts %d", completed, cancelled, attempts)
+	}
+	e.exec(t, "UPDATE accounts SET status = 'active' WHERE id = ?", e.accountID)
+	if _, err := e.second(t, step.Handle, totpValue(code)); err != nil {
+		t.Errorf("the code was used by the refused request: %v", err)
 	}
 }

@@ -43,11 +43,12 @@ func (c SignInSecondFactor) Format(s fmt.State, _ rune) { _, _ = io.WriteString(
 // LogValue implements slog.LogValuer with String.
 func (c SignInSecondFactor) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
-// SecondFactor completes a sign-in waiting at its second factor (TDD-02 §5.1, TDD-03 §3.3). In
-// order: L-12, counted first; the flow by its handle, which must be an open sign_in flow at
+// SecondFactor completes a sign-in waiting at its second factor (TDD-02 §5.1, TDD-03 §3.3, §3.4).
+// In order: L-12, counted first; the flow by its handle, which must be an open sign_in flow at
 // second_factor, else the same CHALLENGE_CLOSED (I-20); L-11 on an unlocked read, refusing before
 // any code is checked. Then one transaction locks the account and the flow (G-5), checks L-11
-// again, verifies the code and completes the sign-in. A wrong code rolls that back; its failure
+// again, decides the sign-in again on the account's status and roles, verifies the code and
+// completes the sign-in. A wrong code rolls that back; its failure
 // is counted without the account lock (TDD-07 §3), and the answer is CODE_INVALID with the
 // attempts left, CHALLENGE_CLOSED once the flow has closed, or RATE_LIMITED when the failure
 // took the account past L-11. Refusals are audited outside any transaction, without a value.
@@ -111,6 +112,11 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 		if answer = s.d.Factors.Limited(la); answer != nil {
 			return nil //nolint:nilerr // a refusal under the lock: answered after the transaction
 		}
+		// The status or roles may have changed since the first step: refuse before any code is
+		// checked, so the refusal is audited and nothing is counted or used.
+		if answer, err = s.decide(ctx, la, c); err != nil || answer != nil {
+			return err
+		}
 		second, passed, err := s.d.Factors.Verify(ctx, la, cmd.Value)
 		if err != nil {
 			return err
@@ -122,7 +128,7 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 			Second: second, DeviceID: st.DeviceID, UserAgent: cmd.UserAgent, IP: cmd.IP})
 		return err
 	})
-	if errors.Is(err, errWrongCode) {
+	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
 		failure, ferr := s.d.Factors.Fail(ctx, f.AccountID, &f)
 		if ferr != nil {
 			return SignedIn{}, fmt.Errorf("%s: %w", op, ferr)
