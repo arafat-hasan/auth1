@@ -516,7 +516,8 @@ func TestEventsBrokerOutage(t *testing.T) {
 }
 
 // TestEventsNoTransactionDuringPublish checks G-4: while a publish waits on the broker, the relay
-// holds no transaction open.
+// holds no transaction open, and so no lock on the claimed row. The relay has one publisher and no
+// stats tick, so it touches the database not at all while that publisher is busy.
 func TestEventsNoTransactionDuringPublish(t *testing.T) {
 	t.Parallel()
 	e := newEvEnv(t)
@@ -527,7 +528,9 @@ func TestEventsNoTransactionDuringPublish(t *testing.T) {
 	p := fakes.NewEventPublisher()
 	release := p.Block()
 	defer release()
-	runRelay(t, relayOpts(e.eventOutbox(t), p))
+	o := relayOpts(e.eventOutbox(t), p)
+	o.Publishers, o.StatsInterval = 1, time.Hour
+	runRelay(t, o)
 	select {
 	case <-p.Entered():
 	case <-time.After(30 * time.Second):
@@ -536,10 +539,21 @@ func TestEventsNoTransactionDuringPublish(t *testing.T) {
 	var open int
 	if err := e.su.QueryRowContext(t.Context(), `
 		SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND xact_start IS NOT NULL AND pid <> pg_backend_pid()`).Scan(&open); err != nil {
+		WHERE datname = current_database() AND backend_type = 'client backend'
+		  AND state LIKE 'idle in transaction%'`).Scan(&open); err != nil {
 		t.Fatal(err)
 	}
 	if open != 0 {
-		t.Errorf("%d transactions open during the publish", open)
+		t.Errorf("%d transactions idle during the publish", open)
+	}
+	// The claimed row is not locked: a transaction that holds it would make NOWAIT fail.
+	tx, err := e.su.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(t.Context(),
+		"SELECT id FROM outbox WHERE destination = 'event' AND subject = ? FOR UPDATE NOWAIT", a); err != nil {
+		t.Errorf("the claimed row is locked during the publish: %v", err)
 	}
 }

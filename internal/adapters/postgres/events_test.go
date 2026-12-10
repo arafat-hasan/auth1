@@ -221,8 +221,10 @@ func TestEventClaimConcurrent(t *testing.T) {
 					}
 					return
 				}
+				// Every row of the claim is in flight at once, so two events of one account in one
+				// claim are caught as surely as two in different claims.
+				mu.Lock()
 				for _, r := range c.Rows {
-					mu.Lock()
 					if inFlight[r.Row.AccountID] {
 						errs = append(errs, fmt.Errorf("account %v has two events leased", r.Row.AccountID))
 					}
@@ -233,7 +235,9 @@ func TestEventClaimConcurrent(t *testing.T) {
 					claimed[r.Row.ID] = true
 					published[r.Row.AccountID] = append(published[r.Row.AccountID], r.Row.AccountVersion)
 					total++
-					mu.Unlock()
+				}
+				mu.Unlock()
+				for _, r := range c.Rows {
 					time.Sleep(time.Millisecond) // the publish, while other claimers run
 					// Cleared before the publish commits: until then the account's next event is
 					// not claimable.
