@@ -129,6 +129,7 @@ func TestValidateRequired(t *testing.T) {
 		{name: "direct delivery SMTP password missing", change: func(c *Config, dir string) {
 			c.Delivery.Adapter = DeliveryDirect
 			c.Delivery.Direct.TemplatesDir = dir
+			c.Delivery.Direct.SMTP.Username = "mailer"
 			c.Delivery.Direct.SMTP.PasswordFile = NewSecretFile(missing(dir))
 		}, want: []string{"delivery.direct.smtp.password_file"}},
 		{name: "direct delivery SMS token missing", change: func(c *Config, dir string) {
@@ -601,6 +602,39 @@ func TestValidateRules(t *testing.T) {
 		{name: "https otlp endpoint", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "https://c.example.test:4318" }},
 		{name: "empty service name", change: func(c *Config) { c.Telemetry.ServiceName = "" },
 			want: []string{"telemetry.service_name"}},
+
+		// The direct adapter (TDD-08 §3.1): only checked with delivery.adapter direct.
+		{name: "direct with SMTP and SMS", change: direct(func(d *Direct) {
+			d.SMTP.Host, d.SMTP.From = "smtp.example.test", "Example <no-reply@example.test>"
+			d.SMS.URL = "https://sms.example.test/send"
+		})},
+		{name: "direct SMTP port 0", change: direct(func(d *Direct) { d.SMTP.Host, d.SMTP.From, d.SMTP.Port = "h", "a@example.test", 0 }),
+			want: []string{"delivery.direct.smtp.port"}},
+		{name: "direct SMTP port too high", change: direct(func(d *Direct) { d.SMTP.Host, d.SMTP.From, d.SMTP.Port = "h", "a@example.test", 65536 }),
+			want: []string{"delivery.direct.smtp.port"}},
+		{name: "direct SMTP without from", change: direct(func(d *Direct) { d.SMTP.Host = "h" }),
+			want: []string{"delivery.direct.smtp.from"}},
+		{name: "direct SMTP from not an address", change: direct(func(d *Direct) { d.SMTP.Host, d.SMTP.From = "h", "no-reply" }),
+			want: []string{"delivery.direct.smtp.from"}},
+		{name: "direct SMTP from with a line break", change: direct(func(d *Direct) { d.SMTP.Host, d.SMTP.From = "h", "a@example.test\r\nBcc: b@example.test" }),
+			want: []string{"delivery.direct.smtp.from"}},
+		{name: "direct SMTP username without password", change: direct(func(d *Direct) {
+			d.SMTP.Host, d.SMTP.From, d.SMTP.Username = "h", "a@example.test", "mailer"
+		}), want: []string{"delivery.direct.smtp.password_file"}},
+		{name: "direct SMTP password without username", change: func(c *Config) {
+			direct(func(d *Direct) { d.SMTP.Host, d.SMTP.From = "h", "a@example.test" })(c)
+			c.Delivery.Direct.SMTP.PasswordFile = c.Encryption.MACKeyFile
+		}, want: []string{"delivery.direct.smtp.username"}},
+		{name: "direct SMS over http", change: direct(func(d *Direct) { d.SMS.URL = "http://sms.example.test/send" }),
+			want: []string{"delivery.direct.sms.url"}, devRelaxed: true},
+		{name: "direct SMS relative URL", change: direct(func(d *Direct) { d.SMS.URL = "/send" }),
+			want: []string{"delivery.direct.sms.url"}},
+		{name: "direct SMS URL with user information", change: direct(func(d *Direct) { d.SMS.URL = "https://u:p@sms.example.test/send" }),
+			want: []string{"delivery.direct.sms.url"}},
+		{name: "direct rules ignored without direct delivery", change: func(c *Config) {
+			c.Delivery.Direct.SMTP = SMTP{Host: "h", Port: 0, Username: "u"}
+			c.Delivery.Direct.SMS.URL = "/send"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -660,5 +694,15 @@ func TestT17Production(t *testing.T) {
 				t.Errorf("development with a bad %s: Validate = %v, want nil", path, err)
 			}
 		}
+	}
+}
+
+// direct switches the configuration to the direct adapter, with an existing templates directory,
+// and applies edit to its settings.
+func direct(edit func(d *Direct)) func(c *Config) {
+	return func(c *Config) {
+		c.Delivery.Adapter = DeliveryDirect
+		c.Delivery.Direct.TemplatesDir = filepath.Dir(c.Passwords.DenyListFile)
+		edit(&c.Delivery.Direct)
 	}
 }

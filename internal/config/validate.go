@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -160,12 +161,41 @@ func (v *validator) files() {
 		} else if err := checkDir(d.TemplatesDir); err != nil {
 			v.add("delivery.direct.templates_dir", "%v", err)
 		}
+		v.direct(d)
 	}
 	if c.ServiceAuth.Mesh.Source == MeshSourcePeerCert {
 		v.requiredFile("service_auth.mesh.ca_file", c.ServiceAuth.Mesh.CAFile)
 	}
 	for i, sc := range c.ServiceAuth.ClientCredentials.Clients {
 		v.optionalFile(index("service_auth.client_credentials.clients", i)+".jwks_file", sc.JWKSFile)
+	}
+}
+
+// direct applies the direct adapter's rules (TDD-08 §3.1). Whether a channel in use has its
+// transport depends on the identifier types, so cmd/auth1 checks that.
+func (v *validator) direct(d Direct) {
+	if d.SMTP.Port < 1 || d.SMTP.Port > 65535 {
+		v.add("delivery.direct.smtp.port", "%d is outside 1 to 65535", d.SMTP.Port)
+	}
+	if d.SMTP.Host != "" {
+		if a, err := mail.ParseAddress(d.SMTP.From); err != nil || strings.ContainsAny(d.SMTP.From, "\r\n") || a.Address == "" {
+			v.add("delivery.direct.smtp.from", "an address is required with smtp.host")
+		}
+	}
+	switch hasUser, hasPassword := d.SMTP.Username != "", d.SMTP.PasswordFile.Path() != ""; {
+	case hasUser && !hasPassword:
+		v.add("delivery.direct.smtp.password_file", "required with smtp.username")
+	case hasPassword && !hasUser:
+		v.add("delivery.direct.smtp.username", "required with smtp.password_file")
+	}
+	if d.SMS.URL != "" {
+		u, ok := webURL(d.SMS.URL)
+		switch {
+		case !ok:
+			v.add("delivery.direct.sms.url", "not an absolute http or https URL without user information")
+		case u.Scheme != "https" && !v.dev:
+			v.add("delivery.direct.sms.url", "not an https URL")
+		}
 	}
 }
 
