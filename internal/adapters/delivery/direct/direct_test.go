@@ -17,7 +17,7 @@ import (
 
 const (
 	refTarget = "auth1:challenge-target:0192a7f0-0000-7000-8000-000000000001"
-	refSecret = "auth1:secret:0192a7f0-0000-7000-8000-000000000001"
+	refSecret = "auth1:secret:0192a7f0-0000-7000-8000-000000000001" //nolint:gosec // a reference, not a secret
 	refEmail  = "auth1:identifier:0192a7f0-0000-7000-8000-000000000002"
 	refLink   = "auth1:link:0192a7f0-0000-7000-8000-000000000001"
 	marker    = "VALUE-MARKER"

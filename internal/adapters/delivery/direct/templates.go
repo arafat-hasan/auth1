@@ -196,7 +196,8 @@ func (r Rendered) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
 // Render renders typ for ch with vars, from locale's templates, else the default locale's. It is
 // ErrNoTemplate when neither has them, and ErrRender, naming the file but no value, when a
-// template fails (a missing variable) or the subject is not one line.
+// template fails (a missing variable) or the subject is not one line. The final line breaks of
+// the subject and of an SMS, which an editor adds to the file, are dropped.
 func (t *Templates) Render(typ, locale string, ch message.Channel, vars map[string]any) (Rendered, error) {
 	s, used := t.sets[typ][locale], locale
 	if s == nil || !s.has(ch) {
@@ -211,13 +212,14 @@ func (t *Templates) Render(typ, locale string, ch message.Channel, vars map[stri
 		if err != nil {
 			return Rendered{}, where(fileSMS)
 		}
-		return Rendered{Text: text}, nil
+		return Rendered{Text: strings.TrimRight(text, "\r\n")}, nil
 	}
 	var r Rendered
 	var err error
 	if r.Subject, err = execute(s.subject, vars); err != nil {
 		return Rendered{}, where(fileSubject)
 	}
+	r.Subject = strings.TrimRight(r.Subject, "\r\n")
 	if strings.ContainsAny(r.Subject, "\r\n") {
 		return Rendered{}, fmt.Errorf("%w: %s/%s/%s: the subject is not one line", ErrRender, typ, used, fileSubject)
 	}

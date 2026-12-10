@@ -121,7 +121,7 @@ func (m *Mail) Send(ctx context.Context, requestID, to string, r Rendered) app.D
 	// The context bounds every read and write: a hanging server cannot hold the sender.
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
@@ -136,7 +136,7 @@ func (m *Mail) Send(ctx context.Context, requestID, to string, r Rendered) app.D
 	if err != nil {
 		return failed(ctx, "greeting", err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if !m.implicit {
 		if err := c.Hello("localhost"); err != nil {
 			return failed(ctx, "ehlo", err)

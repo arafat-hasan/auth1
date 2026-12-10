@@ -189,7 +189,7 @@ func TestRenderErrorHoldsNoValue(t *testing.T) {
 	tm := load(t, tmplFS())
 	const marker = "SECRET-MARKER-123"
 	_, err := tm.Render("auth.email_verification_link", "en", message.Email,
-		map[string]any{"address": marker + "\n", "link": marker, "name": marker})
+		map[string]any{"address": marker + "\nBcc: " + marker, "link": marker, "name": marker})
 	if err == nil || strings.Contains(err.Error(), marker) {
 		t.Errorf("error %v: want one without the value", err)
 	}
@@ -207,5 +207,27 @@ func TestRenderedRedacted(t *testing.T) {
 		if strings.Contains(s, "MARK") {
 			t.Errorf("rendered text printed: %s", s)
 		}
+	}
+}
+
+// TestRenderDropsFinalLineBreak: an editor saves subject.txt and sms.txt with a final line break,
+// which is not part of the subject or the SMS; a line break inside the subject is still refused.
+func TestRenderDropsFinalLineBreak(t *testing.T) {
+	f := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	tm := load(t, fstest.MapFS{
+		"t/en/subject.txt": f("Hello {{.name}}\r\n"),
+		"t/en/body.txt":    f("Body\n"),
+		"t/en/body.html":   f("<p>Body</p>\n"),
+		"t/en/sms.txt":     f("Code {{.name}}\n\n"),
+	})
+	r, err := tm.Render("t", "en", message.Email, map[string]any{"name": "Ann"})
+	if err != nil || r.Subject != "Hello Ann" || r.Text != "Body\n" {
+		t.Errorf("email: %q / %q, %v; want the subject without its line break, the body as it is", r.Subject, r.Text, err)
+	}
+	if r, err := tm.Render("t", "en", message.SMS, map[string]any{"name": "1"}); err != nil || r.Text != "Code 1" {
+		t.Errorf("SMS: %q, %v; want no final line break", r.Text, err)
+	}
+	if _, err := tm.Render("t", "en", message.Email, map[string]any{"name": "Ann\nBcc: x"}); err == nil {
+		t.Error("a line break inside the subject rendered")
 	}
 }

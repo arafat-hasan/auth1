@@ -137,7 +137,7 @@ func TestSMSNetworkFailure(t *testing.T) {
 
 func TestSMSHangBounded(t *testing.T) {
 	release := make(chan struct{})
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
 	s := newSMS(t, srv)
@@ -155,7 +155,7 @@ func TestNewSMSRefuses(t *testing.T) {
 		"no URL":       {},
 		"relative URL": {URL: "/send"},
 		"ftp URL":      {URL: "ftp://example.com/send"},
-		"with user":    {URL: "https://u:p@example.com/send"},
+		"with user":    {URL: "https://u:p@example.com/send"}, //nolint:gosec // refused for holding user information
 	} {
 		if _, err := direct.NewSMS(o); err == nil {
 			t.Errorf("%s: NewSMS succeeded", name)

@@ -258,7 +258,7 @@ the resolver (§6).
   - `templates_dir/<type>/<locale>/` holds `subject.txt`, `body.txt` and `body.html` for email, and `sms.txt` for SMS. All of a channel's files are required.
   - They are rendered with `text/template`, `html/template` for `body.html`, and a missing key is an error.
   - A template sees the request's variables by name, resolved: `{{.code}}`, `{{.link}}`.
-  - A missing locale falls back to `locales.default`. A rendered subject must be one line.
+  - A missing locale falls back to `locales.default`. A rendered subject must be one line; the final line breaks of a subject and of an SMS (an editor's, at the end of the file) are dropped.
   - The directory is read once at start-up: a locale directory with a file missing, or a template that does not parse, refuses start-up. A configured message type with no template in `locales.default` is a warning, and its sends are parked.
 - **Email:**
   - SMTP over TLS 1.2 or later, with the certificate checked for `smtp.host`: STARTTLS on any port but 465, and implicit TLS on 465.

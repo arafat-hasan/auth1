@@ -223,7 +223,7 @@ func TestMailConnectionRefused(t *testing.T) {
 
 func TestMailHangBounded(t *testing.T) {
 	for _, hangAfterGreeting := range []bool{false, true} {
-		s := smtptest.New(t, smtptest.Options{TLS: smtptest.StartTLS, Reply: func(cmd string) (int, string) {
+		s := smtptest.New(t, smtptest.Options{TLS: smtptest.StartTLS, Reply: func(string) (int, string) {
 			return 0, ""
 		}})
 		if !hangAfterGreeting {
