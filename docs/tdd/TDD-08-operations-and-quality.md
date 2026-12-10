@@ -257,6 +257,9 @@ telemetry:
 - zero for the `limit` or `window` of a `rate_limits` window (every key but `sign_in_failures` and
   `sms_budget_per_hour`), where a zero limit would refuse every request and a zero window would
   count none. This applies in every environment;
+- zero for `outbox.poll_interval`, `batch_size`, `max_attempts` or `publish_timeout`, or a
+  `publish_timeout` above 20 s, which with the outcome write would outlast the event relay's 30 s
+  lease (TDD-06 §3.1). This applies in every environment;
 - `passwords.min_length` above `passwords.max_length`, which would refuse every password. This
   applies in every environment;
 - `passwords.argon2` beyond what a stored hash may carry (TDD-03 §1.3): `memory` above 1GiB or

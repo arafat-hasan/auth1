@@ -52,3 +52,16 @@ func TestEventPublisher(t *testing.T) {
 		t.Fatalf("Published() = %v %v", rows, versions)
 	}
 }
+
+// TestEventPublisherBlockedTimeout checks that a blocked Publish whose context ends fails as the
+// real publisher's does when no confirm comes in time: unavailable, not rejected.
+func TestEventPublisherBlockedTimeout(t *testing.T) {
+	t.Parallel()
+	p := fakes.NewEventPublisher()
+	defer p.Block()()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := p.Publish(ctx, app.EventRow{Type: "a"}, 1); !errors.Is(err, app.ErrBrokerUnavailable) {
+		t.Fatalf("Publish blocked past its context = %v, want ErrBrokerUnavailable", err)
+	}
+}

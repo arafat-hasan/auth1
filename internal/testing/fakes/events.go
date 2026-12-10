@@ -18,7 +18,7 @@ type EventPublisher struct {
 	connected bool
 	fail      []error
 	block     chan struct{} // non-nil: Publish waits for it to close
-	entered   chan struct{} // signalled when a blocked Publish starts waiting
+	entered   chan struct{} // signalled when a blocked Publish starts waiting; holds 64
 }
 
 // NewEventPublisher returns a connected publisher that has published nothing.
@@ -39,7 +39,8 @@ func (p *EventPublisher) Publish(ctx context.Context, row app.EventRow, dataVers
 		select {
 		case <-block:
 		case <-ctx.Done():
-			return app.ErrPublishRejected
+			// As the real publisher: no confirm in time is an outage.
+			return app.ErrBrokerUnavailable
 		}
 	}
 	p.mu.Lock()
@@ -101,7 +102,8 @@ func (p *EventPublisher) Block() (release func()) {
 	}
 }
 
-// Entered is signalled when a blocked Publish starts waiting.
+// Entered is signalled when a blocked Publish starts waiting. It holds 64 signals; later ones are
+// dropped until it is read.
 func (p *EventPublisher) Entered() <-chan struct{} { return p.entered }
 
 // Published returns the rows published, in order, with the data version of each.

@@ -174,3 +174,46 @@ func TestConfigCheckDenyList(t *testing.T) {
 		})
 	}
 }
+
+// TestConfigCheckAMQP checks that config check reads amqp.url_file but never prints the URL or its
+// password, whatever the file holds; the amqps rule is serve's (TDD-08 §3.1). It runs from the
+// repository root, like TestConfigCheckExample.
+func TestConfigCheckAMQP(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+
+	const password = "s3cret-amqp-pw"
+	dir := t.TempDir()
+	amqps := filepath.Join(dir, "amqps")
+	writeFile(t, amqps, "amqps://auth1:"+password+"@broker:5671/\n")
+	plain := filepath.Join(dir, "amqp")
+	writeFile(t, plain, "amqp://auth1:"+password+"@broker:5672/\n")
+	tests := []struct {
+		name    string
+		file    string
+		invalid bool
+		want    string
+	}{
+		{"amqps", amqps, false, "configuration OK\n"},
+		{"amqp", plain, false, "configuration OK\n"},
+		{"missing", filepath.Join(dir, "missing"), true, "  - amqp.url_file: "},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newConfigCmd(func() []string { return []string{"AUTH1_AMQP_URL_FILE=" + tc.file} })
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs([]string{"check", "--config", "config.example.yaml"})
+			err := cmd.Execute()
+			if tc.invalid != errors.Is(err, errConfigInvalid) || (!tc.invalid && err != nil) {
+				t.Fatalf("config check error = %v, want invalid %v\n%s", err, tc.invalid, &out)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("output does not contain %q:\n%s", tc.want, &out)
+			}
+			if strings.Contains(out.String(), password) || strings.Contains(out.String(), "broker:") {
+				t.Errorf("output holds the URL:\n%s", &out)
+			}
+		})
+	}
+}
