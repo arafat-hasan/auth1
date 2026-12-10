@@ -30,26 +30,25 @@ import (
 	"github.com/arafat-hasan/auth1/internal/testing/smtptest"
 )
 
-// smsGateway is an HTTP SMS gateway that keeps the bodies it accepts. failFirst requests are
-// answered 503 first.
+// smsGateway is an HTTP SMS gateway that keeps the bodies it accepts, or answers 503 while
+// refusing.
 type smsGateway struct {
 	url string
 
-	mu        sync.Mutex
-	failFirst int
-	bodies    []map[string]string
+	mu       sync.Mutex
+	refusing bool
+	bodies   []map[string]string
 }
 
-func newSMSGateway(t *testing.T, failFirst int) *smsGateway {
+func newSMSGateway(t *testing.T, refusing bool) *smsGateway {
 	t.Helper()
-	g := &smsGateway{failFirst: failFirst}
+	g := &smsGateway{refusing: refusing}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if g.failFirst > 0 {
-			g.failFirst--
+		if g.refusing {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -59,6 +58,13 @@ func newSMSGateway(t *testing.T, failFirst int) *smsGateway {
 	t.Cleanup(srv.Close)
 	g.url = srv.URL + "/send"
 	return g
+}
+
+// accept makes the gateway accept from now on.
+func (g *smsGateway) accept() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refusing = false
 }
 
 func (g *smsGateway) sent() []map[string]string {
@@ -155,7 +161,7 @@ var (
 // verifying with it succeeds.
 func TestDirectRegistrationSMSCode(t *testing.T) {
 	mailer := smtptest.New(t, smtptest.Options{TLS: smtptest.StartTLS})
-	gateway := newSMSGateway(t, 0)
+	gateway := newSMSGateway(t, false)
 	s := startRegServerWith(t, []func(*serveDeps){withRoots(mailer)}, directEnv(t, mailer, gateway)...)
 	flowID, handle := s.register(t, `{"email":"ada@example.org","phone":"`+regPhone+`"}`)
 
@@ -172,7 +178,7 @@ func TestDirectRegistrationSMSCode(t *testing.T) {
 // multipart/alternative with the link in the text and in the HTML.
 func TestDirectEmailLink(t *testing.T) {
 	mailer := smtptest.New(t, smtptest.Options{TLS: smtptest.StartTLS})
-	s := startRegServerWith(t, []func(*serveDeps){withRoots(mailer)}, directEnv(t, mailer, newSMSGateway(t, 0))...)
+	s := startRegServerWith(t, []func(*serveDeps){withRoots(mailer)}, directEnv(t, mailer, newSMSGateway(t, false))...)
 	s.register(t, `{"email":"ada@example.org"}`)
 
 	subject, text, html := mailTo(t, mailer, "ada@example.org")
@@ -275,22 +281,23 @@ func captureStdout(t *testing.T) func() string {
 	}
 }
 
-// TestDirectNothingResolvedLogged: after a registration by SMS and email, whose first SMS the
-// gateway refuses, neither the logs nor any outbox row's last_error holds the code, the link,
+// TestDirectNothingResolvedLogged: after a registration by SMS and email, whose SMS the gateway
+// refuses until its last_error is seen, neither the logs nor any outbox row's last_error holds the code, the link,
 // the address, the number or the rendered text (G-6).
 func TestDirectNothingResolvedLogged(t *testing.T) {
 	logs := captureStdout(t)
 	mailer := smtptest.New(t, smtptest.Options{TLS: smtptest.StartTLS})
-	gateway := newSMSGateway(t, 1)
+	gateway := newSMSGateway(t, true)
 	s := startRegServerWith(t, []func(*serveDeps){withRoots(mailer)}, directEnv(t, mailer, gateway)...)
 	s.register(t, `{"email":"ada@example.org","phone":"`+regPhone+`"}`)
 
-	// The refusal's last_error stands until the retry, a second later, succeeds and clears it.
+	// A refusal's last_error stands until a retry succeeds and clears it.
 	var lastErrors []string
 	waitFor(t, "the refused SMS's last_error", func() bool {
 		lastErrors = deliveryLastErrors(t, s)
 		return strings.Contains(strings.Join(lastErrors, "\n"), "sms: gateway answered 503")
 	})
+	gateway.accept()
 	waitFor(t, "an SMS after a refused one", func() bool { return len(gateway.sent()) > 0 })
 	sms := gateway.sent()[0]["text"]
 	subject, text, _ := mailTo(t, mailer, "ada@example.org")
