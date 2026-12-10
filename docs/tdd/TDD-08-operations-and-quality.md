@@ -280,9 +280,10 @@ telemetry:
   - no `templates_dir`, or a directory whose templates do not load (TDD-06 §8.2);
   - `smtp.port` outside 1 to 65535;
   - `smtp.username` without `smtp.password_file`, or the reverse;
-  - an `smtp.from` that is not an address;
+  - with `smtp.host` set, an `smtp.from` that is not an address;
   - outside `development`, an `sms.url` that is not `https`;
-  - no transport (`smtp.host`, or `sms.url` with `token_file`) for a channel that an identifier type uses.
+  - no transport (`smtp.host` for email, `sms.url` for SMS) for a channel that an identifier type uses; a phone type with an empty `calling_codes` uses none;
+  - a configured `password_file` or `token_file` that cannot be read or is empty.
 
   These apply in every environment unless stated. Secret files and the URL's credentials never appear in an error or a log line;
 - a keyring with zero or several `active` keys;
