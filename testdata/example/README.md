@@ -20,6 +20,9 @@ example and the tests only; never use them anywhere else.
 `secrets/mac/device.key` holds the device-cookie MAC key (WP-52, TDD-07 §4), a public
 development key generated for this repository; never use it anywhere else.
 
+`templates/` holds the direct adapter's message templates (WP-45, TDD-06 §8.2): every default
+message type in `en`, by each channel it can go by. They are plain examples to copy and restyle.
+
 The other files are empty placeholders: `config check` only checks that each exists and is
 readable.
 

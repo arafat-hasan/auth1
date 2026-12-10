@@ -56,9 +56,15 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 		return err
 	}
 	if len(problems) == 0 {
-		_, problems = loadIdentifiers(cfg)
-		_, typeProblems := loadMessageTypes(cfg)
+		var registry *identifier.Registry
+		registry, problems = loadIdentifiers(cfg)
+		types, typeProblems := loadMessageTypes(cfg)
 		problems = append(problems, typeProblems...)
+		if registry != nil && types != nil {
+			// Warnings, a template missing for a type, are serve's to log.
+			_, directProblems := loadDirect(cfg, registry, types, nil, slog.New(slog.DiscardHandler))
+			problems = append(problems, directProblems...)
+		}
 		_, passwordProblems := loadPasswordPolicy(cfg)
 		problems = append(problems, passwordProblems...)
 		_, serviceProblems := loadServiceAuth(cfg)

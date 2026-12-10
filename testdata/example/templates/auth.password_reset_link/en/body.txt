@@ -1,0 +1,5 @@
+Open this link to choose a new password:
+
+{{.link}}
+
+If you did not ask for this, you can ignore this message.
