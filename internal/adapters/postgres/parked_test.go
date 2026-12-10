@@ -140,3 +140,41 @@ func TestParkedRefusesNotParked(t *testing.T) {
 		}
 	}
 }
+
+// TestParkedRetryKeepsStaleClaimsFenced checks that an operator's retry, which resets attempts,
+// does not let a relay whose lease ran out before the row was parked write an outcome over the
+// claim after the retry, though both claims have the same attempt.
+func TestParkedRetryKeepsStaleClaimsFenced(t *testing.T) {
+	t.Parallel()
+	e := parkedDB(t)
+	v1 := e.emit(t, e.newAccount(t))
+	stale := e.claim(t, 0)[0]
+	fresh := e.claim(t, time.Minute)[0]
+	if err := e.events.Park(t.Context(), fresh, "parked: x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.parked.Retry(t.Context(), v1); err != nil {
+		t.Fatal(err)
+	}
+	current := e.claim(t, time.Minute)[0]
+	if current.Attempt != stale.Attempt {
+		t.Fatalf("attempt after the retry = %d, want %d as the stale claim's", current.Attempt, stale.Attempt)
+	}
+	before := e.state(t, v1)
+	for name, write := range map[string]func() error{
+		"publish": func() error { return e.events.Publish(t.Context(), stale) },
+		"retry":   func() error { return e.events.Retry(t.Context(), stale, time.Second, "x") },
+		"park":    func() error { return e.events.Park(t.Context(), stale, "x") },
+		"defer":   func() error { return e.events.Defer(t.Context(), stale, time.Second, "x") },
+	} {
+		if err := write(); !errors.Is(err, app.ErrClaimLost) {
+			t.Errorf("%s with the stale claim = %v, want ErrClaimLost", name, err)
+		}
+	}
+	if after := e.state(t, v1); after != before {
+		t.Errorf("row changed by stale writes: %+v -> %+v", before, after)
+	}
+	if err := e.events.Publish(t.Context(), current); err != nil {
+		t.Errorf("publish with the current claim: %v", err)
+	}
+}

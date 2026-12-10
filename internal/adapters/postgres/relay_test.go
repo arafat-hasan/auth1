@@ -133,6 +133,14 @@ func TestDeliveryClaimLeases(t *testing.T) {
 		Recipient: app.IdentifierRef(identifierID),
 		Variables: map[string]any{"occurred_at": "2026-11-02T10:00:00Z", "how": "reset"},
 	}}}
+	var due time.Time
+	if err := e.su.QueryRowContext(t.Context(), "SELECT next_attempt_at FROM outbox WHERE id = ?", id).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Lease.Equal(due) {
+		t.Errorf("lease = %v, want the row's next_attempt_at %v", c.Lease, due)
+	}
+	want.Lease = c.Lease
 	if diff := cmp.Diff(want, c); diff != "" {
 		t.Errorf("claimed (-want +got):\n%s", diff)
 	}
@@ -344,6 +352,38 @@ func TestDeliveryStaleClaimIgnored(t *testing.T) {
 	}
 	if err := e.relay.Publish(t.Context(), fresh, ""); !errors.Is(err, app.ErrClaimLost) {
 		t.Errorf("publish twice = %v, want ErrClaimLost", err)
+	}
+}
+
+// TestDeliveryStaleClaimFencedAfterOperatorRetry checks that an operator's retry, which resets
+// attempts, does not let a stale claim with the same attempt write over the current one.
+func TestDeliveryStaleClaimFencedAfterOperatorRetry(t *testing.T) {
+	t.Parallel()
+	e := relayDB(t)
+	id := e.notice(t, e.flowAccount(t))
+	stale := e.claim(t, 0)[id]
+	fresh := e.claim(t, time.Minute)[id]
+	if err := e.relay.Park(t.Context(), fresh, "parked: x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postgres.NewParkedOutbox(e.app).Retry(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	current := e.claim(t, time.Minute)[id]
+	if current.Attempt != stale.Attempt {
+		t.Fatalf("attempt after the retry = %d, want %d as the stale claim's", current.Attempt, stale.Attempt)
+	}
+	for name, write := range map[string]func(app.ClaimedDelivery) error{
+		"publish": func(c app.ClaimedDelivery) error { return e.relay.Publish(t.Context(), c, "") },
+		"retry":   func(c app.ClaimedDelivery) error { return e.relay.Retry(t.Context(), c, time.Second, "x") },
+		"park":    func(c app.ClaimedDelivery) error { return e.relay.Park(t.Context(), c, "x") },
+	} {
+		if err := write(stale); !errors.Is(err, app.ErrClaimLost) {
+			t.Errorf("%s with the stale claim = %v, want ErrClaimLost", name, err)
+		}
+	}
+	if err := e.relay.Publish(t.Context(), current, ""); err != nil {
+		t.Errorf("publish with the current claim: %v", err)
 	}
 }
 

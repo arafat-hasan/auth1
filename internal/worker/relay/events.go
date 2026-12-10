@@ -27,7 +27,7 @@ const (
 	DefaultEventLease = 30 * time.Second
 )
 
-// The last_error of events the relay parks without counting attempts.
+// The last_error of an event whose type is not in the catalogue, parked at its first claim.
 const errUnknownType = "parked: unknown type"
 
 // eventDestination labels the event relay's gauges (TDD-08 §5.2).
@@ -198,9 +198,9 @@ func (e *Events) publish(ctx context.Context, c app.ClaimedEvent) {
 	case perr == nil:
 		err = e.o.Outbox.Publish(wctx, c)
 	case errors.Is(perr, app.ErrBrokerUnavailable):
-		// An outage, never parked for (TDD-06 §3.1): the account's later events would wait on an
-		// operator for a broker that comes back.
-		err = e.o.Outbox.Retry(wctx, c, Backoff(c.Attempt, e.o.Jitter()), lastError(perr.Error()))
+		// An outage, never parked for and not counted (TDD-06 §3.1): the account's later events
+		// would wait on an operator for a broker that comes back.
+		err = e.o.Outbox.Defer(wctx, c, Backoff(c.Attempt, e.o.Jitter()), lastError(perr.Error()))
 	case !errors.Is(perr, app.ErrPublishRejected):
 		// The event itself cannot be published; retrying cannot help.
 		err = e.park(wctx, c, lastError("parked: "+perr.Error()))

@@ -67,6 +67,10 @@ func (f *fakeEventOutbox) Park(_ context.Context, c app.ClaimedEvent, reason str
 	return f.record(call{Op: "park", ID: c.Row.ID, Text: reason, Attempt: c.Attempt})
 }
 
+func (f *fakeEventOutbox) Defer(_ context.Context, c app.ClaimedEvent, delay time.Duration, reason string) error {
+	return f.record(call{Op: "defer", ID: c.Row.ID, Text: reason, Delay: delay, Attempt: c.Attempt})
+}
+
 func (f *fakeEventOutbox) Stats(context.Context) (app.OutboxStats, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -205,16 +209,17 @@ func TestEventsNoClaimWhileDisconnected(t *testing.T) {
 	}
 }
 
-// TestEventsRetryBackoff checks that a failed publish below max_attempts is retried after
-// Backoff, with the failure as its last error.
+// TestEventsRetryBackoff checks that a failed publish below max_attempts is made due again after
+// Backoff, with the failure as its last error: a rejection is retried, an outage deferred with its
+// attempt given back.
 func TestEventsRetryBackoff(t *testing.T) {
 	t.Parallel()
-	for _, failure := range []error{app.ErrPublishRejected, app.ErrBrokerUnavailable} {
+	for failure, op := range map[error]string{app.ErrPublishRejected: "retry", app.ErrBrokerUnavailable: "defer"} {
 		o, p := newFakeEventOutbox(claimedEvent(1, 2, app.EventDeleted)), fakes.NewEventPublisher()
 		p.FailNext(fmt.Errorf("%w: nack", failure))
 		startEvents(t, eventOptions(o, p))
 		got := o.waitCalls(t, 1)
-		want := call{Op: "retry", ID: claimedEvent(1, 2, "").Row.ID, Delay: relay.Backoff(2, 0.5), Attempt: 2,
+		want := call{Op: op, ID: claimedEvent(1, 2, "").Row.ID, Delay: relay.Backoff(2, 0.5), Attempt: 2,
 			Text: fmt.Sprintf("%v: nack", failure)}
 		if diff := cmp.Diff(want, got[0]); diff != "" {
 			t.Errorf("%v: outcome (-want +got):\n%s", failure, diff)
@@ -235,15 +240,15 @@ func TestEventsParkAtMaxAttempts(t *testing.T) {
 }
 
 // TestEventsOutageNeverParks checks TDD-06 §3.1: a publish that loses the broker, at or past
-// max_attempts, is retried with the backoff and never parked.
+// max_attempts, is deferred with the backoff, giving its attempt back, and never parked.
 func TestEventsOutageNeverParks(t *testing.T) {
 	t.Parallel()
 	o, p := newFakeEventOutbox(claimedEvent(1, 7, app.EventDeleted)), fakes.NewEventPublisher()
 	p.FailNext(fmt.Errorf("%w: no confirm within 5s", app.ErrBrokerUnavailable))
 	startEvents(t, eventOptions(o, p))
 	got := o.waitCalls(t, 1)
-	if got[0].Op != "retry" || got[0].Delay != relay.Backoff(7, 0.5) {
-		t.Errorf("outcome = %+v, want retried after Backoff(7)", got[0])
+	if got[0].Op != "defer" || got[0].Delay != relay.Backoff(7, 0.5) {
+		t.Errorf("outcome = %+v, want deferred after Backoff(7), its attempt given back", got[0])
 	}
 }
 

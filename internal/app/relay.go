@@ -9,16 +9,19 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrClaimLost is returned by a DeliveryOutbox or EventOutbox outcome write when the row is no longer leased to
-// the caller: its lease ran out and another relay claimed it, or it was finished.
-var ErrClaimLost = errors.New("delivery claim lost")
+// ErrClaimLost is returned by a DeliveryOutbox or EventOutbox outcome write when the row is no
+// longer leased to the caller: its lease ran out and another relay claimed it, or it was finished.
+var ErrClaimLost = errors.New("outbox claim lost")
 
 // ClaimedDelivery is a delivery row leased to one relay (TDD-06 §3.2).
 type ClaimedDelivery struct {
 	Row DeliveryRow
-	// Attempt is the row's attempts after the claim. It fences the outcome write: a relay whose
-	// lease ran out, and whose row was claimed again, writes nothing.
+	// Attempt is the row's attempts after the claim.
 	Attempt int
+	// Lease is when the claim's lease ends, as the claim set it. With Attempt it fences the outcome
+	// write: a relay whose lease ran out, and whose row was claimed again, writes nothing, even when
+	// an operator's retry has reset attempts since.
+	Lease time.Time
 }
 
 // DeliveryClaim is what one DeliveryOutbox.Claim did.
@@ -81,8 +84,11 @@ type EventRow struct {
 // ClaimedEvent is an event row leased to one relay (TDD-06 §3.1).
 type ClaimedEvent struct {
 	Row EventRow
-	// Attempt is the row's attempts after the claim, which fences the outcome write.
+	// Attempt is the row's attempts after the claim.
 	Attempt int
+	// Lease is when the claim's lease ends; with Attempt it fences the outcome write, as
+	// ClaimedDelivery's does.
+	Lease time.Time
 }
 
 // EventClaim is what one EventOutbox.Claim did.
@@ -105,6 +111,9 @@ type EventOutbox interface {
 	Publish(ctx context.Context, c ClaimedEvent) error
 	// Retry makes the row due after delay, with reason as its last error.
 	Retry(ctx context.Context, c ClaimedEvent, delay time.Duration, reason string) error
+	// Defer is Retry for an outage: it also gives the claim's attempt back, so an outage never
+	// counts toward max_attempts (TDD-06 §3.1).
+	Defer(ctx context.Context, c ClaimedEvent, delay time.Duration, reason string) error
 	// Park parks the row with reason as its last error.
 	Park(ctx context.Context, c ClaimedEvent, reason string) error
 	// Stats reads the event backlog.

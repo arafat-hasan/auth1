@@ -59,7 +59,7 @@ const eventClaimQuery = `
 	FOR UPDATE OF o SKIP LOCKED`
 
 // Claim implements app.EventOutbox.
-func (o *EventOutbox) Claim(ctx context.Context, n int, lease time.Duration) (app.EventClaim, error) {
+func (o *EventOutbox) Claim(ctx context.Context, n int, leaseFor time.Duration) (app.EventClaim, error) {
 	var out app.EventClaim
 	err := o.uow.Do(ctx, func(ctx context.Context) error {
 		out = app.EventClaim{}
@@ -71,6 +71,10 @@ func (o *EventOutbox) Claim(ctx context.Context, n int, lease time.Duration) (ap
 		out.Locked = len(rows)
 		if len(rows) == 0 {
 			return nil
+		}
+		var lease time.Time
+		if err := db.NewRaw("SELECT now() + ? * interval '1 microsecond'", leaseFor.Microseconds()).Scan(ctx, &lease); err != nil {
+			return fmt.Errorf("lease events: %w", err)
 		}
 		leased := make([]uuid.UUID, 0, len(rows))
 		for _, r := range rows {
@@ -89,11 +93,11 @@ func (o *EventOutbox) Claim(ctx context.Context, n int, lease time.Duration) (ap
 				}
 			}
 			leased = append(leased, r.ID)
-			out.Rows = append(out.Rows, app.ClaimedEvent{Row: row, Attempt: r.Attempts + 1})
+			out.Rows = append(out.Rows, app.ClaimedEvent{Row: row, Attempt: r.Attempts + 1, Lease: lease})
 		}
 		if _, err := db.NewRaw(`
-			UPDATE outbox SET attempts = attempts + 1, next_attempt_at = now() + ? * interval '1 microsecond'
-			WHERE id = ANY(?)`, lease.Microseconds(), pgdialect.Array(leased)).Exec(ctx); err != nil {
+			UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ?
+			WHERE id = ANY(?)`, lease, pgdialect.Array(leased)).Exec(ctx); err != nil {
 			return fmt.Errorf("lease events: %w", err)
 		}
 		return nil
@@ -115,6 +119,12 @@ func (o *EventOutbox) Retry(ctx context.Context, c app.ClaimedEvent, delay time.
 		delay.Microseconds(), reason)
 }
 
+// Defer implements app.EventOutbox: the claim's attempt is given back.
+func (o *EventOutbox) Defer(ctx context.Context, c app.ClaimedEvent, delay time.Duration, reason string) error {
+	return o.finish(ctx, c, "attempts = attempts - 1, next_attempt_at = now() + ? * interval '1 microsecond', last_error = ?",
+		delay.Microseconds(), reason)
+}
+
 // Park implements app.EventOutbox.
 func (o *EventOutbox) Park(ctx context.Context, c app.ClaimedEvent, reason string) error {
 	return o.finish(ctx, c, "parked_at = now(), last_error = ?", reason)
@@ -123,21 +133,7 @@ func (o *EventOutbox) Park(ctx context.Context, c app.ClaimedEvent, reason strin
 // finish applies set to the claimed row while it is still leased to c, or returns
 // app.ErrClaimLost.
 func (o *EventOutbox) finish(ctx context.Context, c app.ClaimedEvent, set string, args ...any) error {
-	args = append(args, c.Row.ID, c.Attempt)
-	res, err := Conn(ctx, o.db).NewRaw(`UPDATE outbox SET `+set+`
-		WHERE id = ? AND destination = 'event' AND attempts = ? AND published_at IS NULL AND parked_at IS NULL`,
-		args...).Exec(ctx)
-	if err != nil {
-		return fmt.Errorf("record event outcome: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("record event outcome: %w", err)
-	}
-	if n == 0 {
-		return app.ErrClaimLost
-	}
-	return nil
+	return finishLeased(ctx, Conn(ctx, o.db), "event", c.Row.ID, c.Attempt, c.Lease, set, args...)
 }
 
 // The event backlog queries. Each reads one partial index (outbox_event_pending, outbox_parked):

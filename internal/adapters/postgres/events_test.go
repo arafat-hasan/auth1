@@ -295,6 +295,7 @@ func TestEventOutcomeFenced(t *testing.T) {
 		"publish": func() error { return e.events.Publish(t.Context(), stale) },
 		"retry":   func() error { return e.events.Retry(t.Context(), stale, time.Second, "x") },
 		"park":    func() error { return e.events.Park(t.Context(), stale, "x") },
+		"defer":   func() error { return e.events.Defer(t.Context(), stale, time.Second, "x") },
 	} {
 		if err := write(); !errors.Is(err, app.ErrClaimLost) {
 			t.Errorf("%s with a stale claim = %v, want ErrClaimLost", name, err)
@@ -326,6 +327,10 @@ func TestEventOutcomes(t *testing.T) {
 			deliveryState{Attempts: 1, LastError: "nack", DueIn: 10 * time.Second}},
 		{"park", func(c app.ClaimedEvent) error { return e.events.Park(t.Context(), c, "parked: x") },
 			deliveryState{Attempts: 1, Parked: true, LastError: "parked: x", DueIn: time.Minute}},
+		// An outage gives the claim's attempt back (TDD-06 §3.1).
+		{"defer", func(c app.ClaimedEvent) error {
+			return e.events.Defer(t.Context(), c, 10*time.Second, "broker unavailable")
+		}, deliveryState{Attempts: 0, LastError: "broker unavailable", DueIn: 10 * time.Second}},
 	}
 	for _, tc := range tests {
 		a := e.newAccount(t)
