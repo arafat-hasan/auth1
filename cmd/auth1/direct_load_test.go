@@ -246,9 +246,10 @@ func TestConfigCheckDirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write := func(smtp string) string {
+	write := func(smtp string, replace ...string) string {
 		s := strings.Replace(string(example), "  adapter: notification ", "  adapter: direct ", 1)
 		s = strings.Replace(s, `    smtp: { host: "", port: 587, from: "", username: "", password_file: "" }`, "    smtp: "+smtp, 1)
+		s = strings.NewReplacer(replace...).Replace(s)
 		path := filepath.Join(t.TempDir(), "direct.yaml")
 		writeTestFile(t, path, s)
 		return path
@@ -260,5 +261,16 @@ func TestConfigCheckDirect(t *testing.T) {
 	out, err = runConfigCheck(t, write(`{ host: "", port: 587, from: "" }`))
 	if !errors.Is(err, errConfigInvalid) || !strings.Contains(out, "  - delivery.direct.smtp.host: required: an identifier type is sent by email\n") {
 		t.Errorf("config check = %v, want the missing mail server refused\n%s", err, out)
+	}
+	// A type with no template in the default locale is a warning: config check prints it and
+	// passes, so an operator sees it before serve parks the type's messages.
+	out, err = runConfigCheck(t, write(`{ host: smtp.example.test, port: 465, from: "Example <no-reply@example.test>" }`,
+		"templates_dir: testdata/example/templates", "templates_dir: "+someTemplates(t)))
+	if err != nil || !strings.HasSuffix(out, "configuration OK\n") ||
+		!strings.Contains(out, "level=WARN") || !strings.Contains(out, "type=auth.notice_password_changed") {
+		t.Errorf("config check = %v, want OK with a warning for the missing templates\n%s", err, out)
+	}
+	if strings.Contains(out, "time=") {
+		t.Errorf("config check printed a log time:\n%s", out)
 	}
 }

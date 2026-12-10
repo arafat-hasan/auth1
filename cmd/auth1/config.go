@@ -61,8 +61,8 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 		types, typeProblems := loadMessageTypes(cfg)
 		problems = append(problems, typeProblems...)
 		if registry != nil && types != nil {
-			// Warnings, a template missing for a type, are serve's to log.
-			_, directProblems := loadDirect(cfg, registry, types, nil, slog.New(slog.DiscardHandler))
+			// Its warnings, a type with no template, go to stderr: they do not fail the check.
+			_, directProblems := loadDirect(cfg, registry, types, nil, warnings(cmd.ErrOrStderr()))
 			problems = append(problems, directProblems...)
 		}
 		_, passwordProblems := loadPasswordPolicy(cfg)
@@ -81,6 +81,19 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 		return err
 	}
 	return printProblems(out, problems)
+}
+
+// warnings is config check's logger for warnings that do not fail the check: text lines on w,
+// without a time.
+func warnings(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
 }
 
 // keyringProblems loads and validates the signing keyring, without the database, and returns
