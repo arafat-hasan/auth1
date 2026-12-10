@@ -484,14 +484,15 @@ reply. `LoadTemplates(fs, defaultLocale)` parses `<type>/<locale>/{subject.txt, 
 body.html | sms.txt}` once (`missingkey=error`, `html/template` for `body.html`; dot names
 skipped; a partial email set, an unknown file or a parse error refused); `Render` falls back to
 the default locale and refuses a subject that is not one line; `Rendered` prints without its
-text. `Mail` (`NewMail`) is SMTP with TLS 1.2+: port 465 implicit TLS, any other STARTTLS,
-required (nothing after EHLO otherwise); 4xx, network or TLS failures retry, 5xx parks; the
+text, and `Mail`, `SMS` and their options without the password, the token or the URL's path and query. `Mail` (`NewMail`) is SMTP with TLS 1.2+: port 465 implicit TLS, any other STARTTLS,
+required (nothing after EHLO otherwise); 4xx, network or TLS failures retry, 5xx parks, and a send
+its context ends (or the connection deadline taken from it) is a retry `smtp: timed out`; the
 `Message-ID` comes from the request id. `SMS` (`NewSMS`) POSTs `{to, text, sender}` with a bearer
 token and `Idempotency-Key: <request_id>`, follows no redirect; 2xx sent, 408/429/5xx retry, else
 parked. `loadDirect` in `cmd/auth1/direct.go` (for `config check` and `serve`) loads the templates
 and secret files and refuses a channel in use without its transport (a phone type with empty
 `calling_codes` sends nothing); it warns once per type with no default-locale template (notices
-by email alone when email is in use). `config.Validate` checks `smtp.port`, `smtp.from`,
+by email alone when email is in use), which `config check` prints to stderr without failing. `config.Validate` checks `smtp.port`, `smtp.from`,
 `username`/`password_file` together and `sms.url` (https outside development).
 `serveDeps.smtpRootCAs` trusts a test server; `internal/testing/smtptest` is an in-process SMTP
 server (STARTTLS, implicit or none, AUTH PLAIN, scripted `Reply`, `Hang`). The example templates
