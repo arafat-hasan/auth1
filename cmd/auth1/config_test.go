@@ -181,7 +181,7 @@ func TestConfigCheckDenyList(t *testing.T) {
 func TestConfigCheckAMQP(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
 
-	const password = "s3cret-amqp-pw"
+	const password = "s3cret-amqp-pw" //nolint:gosec // a test value, not a credential
 	dir := t.TempDir()
 	amqps := filepath.Join(dir, "amqps")
 	writeFile(t, amqps, "amqps://auth1:"+password+"@broker:5671/\n")

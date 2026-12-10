@@ -44,7 +44,7 @@ func TestSendError(t *testing.T) {
 // replaced, and any other error is kept.
 func TestRedact(t *testing.T) {
 	t.Parallel()
-	const u = "amqps://auth1:s3cret-pw@broker:5671/vhost"
+	const u = "amqps://auth1:s3cret-pw@broker:5671/vhost" //nolint:gosec // a test value, not a credential
 	for _, text := range []string{
 		"dial " + u + ": refused",
 		"bad credentials auth1:s3cret-pw",
@@ -55,7 +55,7 @@ func TestRedact(t *testing.T) {
 		}
 	}
 	keep := errors.New("dial tcp 10.0.0.1:5671: connection refused")
-	if got := redact(keep, u); got != keep {
+	if got := redact(keep, u); !errors.Is(got, keep) {
 		t.Errorf("redact(%v) = %v, want it kept", keep, got)
 	}
 }

@@ -277,8 +277,10 @@ func TestPublishStalledSend(t *testing.T) {
 	if err := p.Publish(t.Context(), bigEvent(app.EventDeleted), 1); !errors.Is(err, app.ErrBrokerUnavailable) {
 		t.Errorf("Publish with the send stalled = %v, want ErrBrokerUnavailable", err)
 	}
-	if took := time.Since(began); took > timeout+3*time.Second {
-		t.Errorf("Publish with the send stalled took %v, want about %v", took, timeout)
+	// Building and checking the 24 MiB envelope comes before the timeout and takes seconds under
+	// -race; without the bound the send never returns at all.
+	if took := time.Since(began); took > timeout+10*time.Second {
+		t.Errorf("Publish with the send stalled took %v, want about %v plus the envelope", took, timeout)
 	}
 	s.Resume()
 	waitFor(t, "a publish after reconnecting", 60*time.Second, func() bool {
