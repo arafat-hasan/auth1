@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"sync"
 	"time"
-	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -64,10 +62,8 @@ type EventOptions struct {
 // account, the earliest unpublished, and the next is claimable only once it is published, so one
 // account's events go out in version order across every replica (I-8).
 type Events struct {
-	o EventOptions
-	// claimFailing is set while claims fail, so an outage is logged once. Only Run's goroutine
-	// reads and writes it.
-	claimFailing bool
+	o    EventOptions
+	loop leaseLoop
 }
 
 // NewEvents returns the event relay. It refuses a missing outbox or publisher, and a lease that a
@@ -106,76 +102,37 @@ func NewEvents(o EventOptions) (*Events, error) {
 	if o.Parked == nil {
 		o.Parked = noop.Float64Gauge{}
 	}
-	return &Events{o: o}, nil
+	e := &Events{o: o}
+	e.loop = leaseLoop{
+		what: "events", workers: o.Publishers, batch: o.BatchSize, poll: o.PollInterval,
+		stats: o.StatsInterval, wake: o.Wake, logger: o.Logger,
+		// While the publisher has no broker connection, or the broker blocks it, nothing is
+		// claimed: an outage spends no attempts and parks nothing (TDD-06 §3.1, SDD §13).
+		ready: o.Publisher.Connected,
+		claim: e.claim,
+		record: func(ctx context.Context) {
+			recordStats(ctx, o.Outbox.Stats, o.Age, o.Parked, eventDestination, o.Logger, "event")
+		},
+	}
+	return e, nil
 }
 
 // Run relays until ctx ends, then stops claiming and returns nil once the publishes in flight
 // have finished and been recorded. An event published but not recorded, because the process died,
 // is published again by another replica when its lease ends, with the same id (SDD R-2).
-func (e *Events) Run(ctx context.Context) error {
-	busy := make(chan struct{}, e.o.Publishers) // one token per publish in flight
-	freed := make(chan struct{}, 1)             // a publish finished: claim again
-	var wg sync.WaitGroup
-	defer wg.Wait()
+func (e *Events) Run(ctx context.Context) error { return e.loop.run(ctx) }
 
-	poll := time.NewTicker(e.o.PollInterval)
-	defer poll.Stop()
-	stats := time.NewTicker(e.o.StatsInterval)
-	defer stats.Stop()
-	e.recordStats(ctx)
-
-	for {
-		e.claim(ctx, busy, freed, &wg)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-e.o.Wake:
-		case <-poll.C:
-		case <-freed:
-		case <-stats.C:
-			e.recordStats(ctx)
-		}
+// claim leases up to n events, each published on a worker of its own.
+func (e *Events) claim(ctx context.Context, n int) ([]func(), int, error) {
+	claim, err := e.o.Outbox.Claim(ctx, n, e.o.Lease)
+	if err != nil {
+		return nil, 0, err
 	}
-}
-
-// claim claims events for the idle publishers and starts a publish for each, until a claim comes
-// back short or every publisher is busy. While the publisher has no broker connection it claims
-// nothing: an outage spends no attempts and parks nothing (TDD-06 §3.1, SDD §13).
-func (e *Events) claim(ctx context.Context, busy chan struct{}, freed chan struct{}, wg *sync.WaitGroup) {
-	for ctx.Err() == nil && e.o.Publisher.Connected() {
-		n := min(cap(busy)-len(busy), e.o.BatchSize)
-		if n == 0 {
-			return
-		}
-		claim, err := e.o.Outbox.Claim(ctx, n, e.o.Lease)
-		if err != nil {
-			if ctx.Err() == nil && !e.claimFailing {
-				e.claimFailing = true
-				e.o.Logger.Error("claim events", slog.Any("error", err))
-			}
-			return
-		}
-		if e.claimFailing {
-			e.claimFailing = false
-			e.o.Logger.Info("claim events recovered")
-		}
-		for _, c := range claim.Rows {
-			busy <- struct{}{}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				e.publish(ctx, c)
-				<-busy
-				select {
-				case freed <- struct{}{}:
-				default:
-				}
-			}()
-		}
-		if claim.Locked < n {
-			return
-		}
+	work := make([]func(), 0, len(claim.Rows))
+	for _, c := range claim.Rows {
+		work = append(work, func() { e.publish(ctx, c) })
 	}
+	return work, claim.Locked, nil
 }
 
 // publish publishes one event and records the outcome. Both outlive ctx: the publisher bounds the
@@ -209,28 +166,7 @@ func (e *Events) publish(ctx context.Context, c app.ClaimedEvent) {
 	default:
 		err = e.o.Outbox.Retry(wctx, c, Backoff(c.Attempt, e.o.Jitter()), lastError(perr.Error()))
 	}
-	switch {
-	case errors.Is(err, app.ErrClaimLost):
-		e.o.Logger.Info("event claim lost before its outcome was recorded", slog.String("row", c.Row.ID.String()))
-	case err != nil:
-		// The row stays leased, and is published again when the lease ends.
-		e.o.Logger.Error("record event outcome", slog.String("row", c.Row.ID.String()), slog.Any("error", err))
-	}
-}
-
-// maxLastError bounds last_error: a failure can carry the broker's reason text.
-const maxLastError = 512
-
-// lastError cuts s to maxLastError bytes on a rune boundary.
-func lastError(s string) string {
-	if len(s) <= maxLastError {
-		return s
-	}
-	cut := maxLastError
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
+	logOutcome(e.o.Logger, "event", c.Row.ID.String(), err)
 }
 
 // park parks the event and logs it with its id, type and reason, never its data (G-6): a parked
@@ -242,17 +178,4 @@ func (e *Events) park(ctx context.Context, c app.ClaimedEvent, reason string) er
 	e.o.Logger.LogAttrs(ctx, slog.LevelWarn, "event parked",
 		slog.String("row", c.Row.ID.String()), slog.String("type", c.Row.Type), slog.String("reason", reason))
 	return nil
-}
-
-// recordStats refreshes the backlog gauges. A failure is logged and the gauges keep their values.
-func (e *Events) recordStats(ctx context.Context) {
-	st, err := e.o.Outbox.Stats(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			e.o.Logger.Error("read event backlog", slog.Any("error", err))
-		}
-		return
-	}
-	e.o.Age.Record(ctx, st.OldestAge.Seconds(), eventDestination)
-	e.o.Parked.Record(ctx, float64(st.Parked), eventDestination)
 }
