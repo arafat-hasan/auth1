@@ -387,15 +387,18 @@ match returned; `FuzzMatch`) and `NormaliseRecoveryCode`. `app.SecondFactor` (`N
 `newSecondFactor` in `cmd/auth1/signin.go` from `mfa.*` and `rate_limits.factor_failures`; also
 for WP-54/60/61) has `Limited` (L-11, checked on an unlocked read and again under the lock),
 `Verify` (in the caller's transaction under the account lock: `AcceptTOTPStep`, I-19, or
-`UseRecoveryCode`, I-18, plus the `notice_recovery_codes` notice), `Fail` and `Answer`. A wrong
-code rolls the verifying transaction back; `Fail` then counts `Accounts.FailFactor` (a
-transaction, no account lock, no `version` move) and `Flows.FailAttempt` (one conditional
-statement; at `mfa.attempts_per_flow` it cancels the flow `attempts`, erasing secrets; L-10).
+`UseRecoveryCode`, I-18, plus the `notice_recovery_codes` notice), `Fail` and `Answer` (past
+L-11, `Retry-After` is the rest of the window `Fail` reports in `Since`). A wrong code rolls the
+verifying transaction back; `Fail` then counts `Accounts.FailFactor` (a transaction, no account
+lock, no `version` move) and `Flows.FailAttempt` (one conditional statement; at
+`mfa.attempts_per_flow` it cancels the flow `attempts`, erasing secrets; L-10).
 `SignIn.SecondFactor` serves `POST /v1/sessions/mfa` (`completeSignIn`, which declares
-`User-Agent`); the handler refuses a `second_factor` outside the `oneOf` with `422` itself.
-Tests: `internal/app/secondfactor_env_pg_test.go` (`newMFAEnv`: real repositories, a fake clock,
-`lockCounter`, `replica` for R-3) and `cmd/auth1/signin_mfa_test.go` (`totpCode`,
-`recoveryCodes`, `mfaHandle`, `complete`).
+`User-Agent`); under the locks it re-checks L-11 and `decide`s the sign-in before any code is
+verified, so such a refusal is audited and nothing is used or counted. The handler refuses a
+`second_factor` outside the `oneOf` with `422` itself. Tests:
+`internal/app/secondfactor_env_pg_test.go` (`newMFAEnv`: real repositories, a fake clock,
+`lockCounter`), `internal/app/signin_mfa_replicas_pg_test.go` (`replica` for R-3) and
+`cmd/auth1/signin_mfa_test.go` (`totpCode`, `recoveryCodes`, `mfaHandle`, `complete`).
 
 Service callers (TDD-05 §1, §3): `internal/http/middleware/caller.Resolver` is in
 `server.Options.APIMiddleware` after `middleware.RateLimit`. It finds the operation before dispatch

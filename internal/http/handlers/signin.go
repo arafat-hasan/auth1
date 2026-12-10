@@ -50,7 +50,7 @@ func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.Sign
 }
 
 // CompleteSignIn serves POST /v1/sessions/mfa: the second step of a sign-in, with a TOTP code or
-// a recovery code (TDD-03 §3.3).
+// a recovery code (TDD-03 §3.4).
 func (a *API) CompleteSignIn(ctx context.Context, req gen.CompleteSignInRequestObject) (gen.CompleteSignInResponseObject, error) {
 	if a.signIn == nil {
 		return nil, gen.ErrNotImplemented
