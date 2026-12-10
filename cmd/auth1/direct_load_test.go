@@ -94,6 +94,10 @@ func TestLoadDirect(t *testing.T) {
 	if n := strings.Count(log, "type=auth.notice_password_changed"); n != 1 {
 		t.Errorf("%d warnings for auth.notice_password_changed, want 1:\n%s", n, log)
 	}
+	// With an email type, notices go only by email.
+	if !strings.Contains(log, "type=auth.notice_password_changed locale=en channels=email\n") {
+		t.Errorf("no warning for the notice by email alone:\n%s", log)
+	}
 	if strings.Contains(log, "type=auth.sign_in_code") {
 		t.Errorf("warned for a type with templates:\n%s", log)
 	}
