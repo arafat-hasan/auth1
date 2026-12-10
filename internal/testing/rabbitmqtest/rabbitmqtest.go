@@ -3,6 +3,7 @@ package rabbitmqtest
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strconv"
@@ -198,6 +199,33 @@ func (s *Server) Start(t testing.TB) {
 	s.proxy.SetTarget(parsed.Host)
 	if err := waitDial(ctx, s.URL()); err != nil {
 		t.Fatalf("rabbitmqtest: %v", err)
+	}
+}
+
+// Pause stops passing the clients' traffic to the broker, as a broker that stops reading does;
+// its replies still arrive. Resume undoes it; Stop ends it too.
+func (s *Server) Pause() { s.proxy.Pause() }
+
+// Resume undoes Pause.
+func (s *Server) Resume() { s.proxy.Resume() }
+
+// Alarm raises (on) or clears a memory alarm: while it is raised, the broker blocks publishing
+// connections (connection.blocked) and stops reading from them.
+func (s *Server) Alarm(t testing.TB, on bool) {
+	t.Helper()
+	watermark := "0.6"
+	if on {
+		watermark = "0.00001"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	code, out, err := s.ctr.Exec(ctx, []string{"rabbitmqctl", "set_vm_memory_high_watermark", watermark})
+	if err != nil {
+		t.Fatalf("rabbitmqtest: alarm: %v", err)
+	}
+	if code != 0 {
+		b, _ := io.ReadAll(out)
+		t.Fatalf("rabbitmqtest: alarm: exit %d: %s", code, b)
 	}
 }
 

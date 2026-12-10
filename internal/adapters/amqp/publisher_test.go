@@ -252,3 +252,74 @@ func TestPublishBrokerDown(t *testing.T) {
 		t.Errorf("received %q, want %q", d.MessageId, row.ID)
 	}
 }
+
+// bigEvent is an event whose body is larger than the socket buffers between the publisher and the
+// broker, so a broker that stops reading blocks its send.
+func bigEvent(typ string) app.EventRow {
+	row := event(typ)
+	row.Data = []byte(`{"account_id":"` + row.AccountID.String() + `","pad":"` + strings.Repeat("x", 24<<20) + `"}`)
+	return row
+}
+
+// TestPublishStalledSend checks that PublishTimeout bounds the send as well as the confirm: when
+// the broker stops reading, the send blocks, and Publish still returns ErrBrokerUnavailable in
+// time. The publisher then reconnects by itself.
+func TestPublishStalledSend(t *testing.T) {
+	t.Parallel()
+	s := rabbitmqtest.NewServer(t)
+	ex := rabbitmqtest.Exchange(t)
+	const timeout = 2 * time.Second
+	p := start(t, s.URL(), ex, timeout)
+	waitFor(t, "connection", 30*time.Second, p.Connected)
+
+	s.Pause()
+	began := time.Now()
+	if err := p.Publish(t.Context(), bigEvent(app.EventDeleted), 1); !errors.Is(err, app.ErrBrokerUnavailable) {
+		t.Errorf("Publish with the send stalled = %v, want ErrBrokerUnavailable", err)
+	}
+	if took := time.Since(began); took > timeout+3*time.Second {
+		t.Errorf("Publish with the send stalled took %v, want about %v", took, timeout)
+	}
+	s.Resume()
+	waitFor(t, "a publish after reconnecting", 60*time.Second, func() bool {
+		return p.Publish(t.Context(), event(app.EventDeleted), 1) == nil
+	})
+}
+
+// TestPublishBlockedBroker checks a broker that blocks publishers under a resource alarm: the
+// publish in progress fails as unavailable within its timeout, then the publisher reports no
+// connection, so the relay claims nothing, and Ready says why. When the alarm clears it is
+// connected again.
+func TestPublishBlockedBroker(t *testing.T) {
+	t.Parallel()
+	s := rabbitmqtest.NewServer(t)
+	ex := rabbitmqtest.Exchange(t)
+	const timeout = 2 * time.Second
+	p := start(t, s.URL(), ex, timeout)
+	waitFor(t, "connection", 30*time.Second, p.Connected)
+	if err := p.Publish(t.Context(), event(app.EventDeleted), 1); err != nil {
+		t.Fatalf("Publish = %v", err)
+	}
+
+	s.Alarm(t, true)
+	began := time.Now()
+	if err := p.Publish(t.Context(), event(app.EventDeleted), 1); !errors.Is(err, app.ErrBrokerUnavailable) {
+		t.Errorf("Publish under an alarm = %v, want ErrBrokerUnavailable", err)
+	}
+	if took := time.Since(began); took > timeout+3*time.Second {
+		t.Errorf("Publish under an alarm took %v", took)
+	}
+	waitFor(t, "the blocked notice", 30*time.Second, func() bool { return !p.Connected() })
+	if err := p.Ready(t.Context()); err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Errorf("Ready while blocked = %v, want an error saying blocked", err)
+	}
+	if err := p.Publish(t.Context(), event(app.EventDeleted), 1); !errors.Is(err, app.ErrBrokerUnavailable) {
+		t.Errorf("Publish while blocked = %v, want ErrBrokerUnavailable at once", err)
+	}
+
+	s.Alarm(t, false)
+	waitFor(t, "the unblocked notice", 60*time.Second, p.Connected)
+	waitFor(t, "a publish after the alarm", 60*time.Second, func() bool {
+		return p.Publish(t.Context(), event(app.EventDeleted), 1) == nil
+	})
+}

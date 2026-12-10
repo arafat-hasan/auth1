@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	amqp091 "github.com/rabbitmq/amqp091-go"
@@ -31,6 +33,9 @@ const (
 	dialTimeout = 10 * time.Second
 	// heartbeat is the AMQP heartbeat, so a dead peer is noticed within two of them.
 	heartbeat = 10 * time.Second
+	// closeTimeout bounds closing a connection: a broker that stops reading would hold a close
+	// for ever.
+	closeTimeout = 5 * time.Second
 )
 
 // Options configure the publisher.
@@ -56,7 +61,9 @@ type Publisher struct {
 
 	mu      sync.Mutex
 	ch      *amqp091.Channel
+	sock    net.Conn      // ch's socket, closed to end a send the broker stopped reading
 	lost    chan struct{} // closed when ch is lost
+	blocked string        // why the broker blocks publishing (connection.blocked); empty when not
 	lastErr error         // why the last connection attempt failed or ended; nil while connected
 }
 
@@ -96,7 +103,9 @@ func NewPublisher(o Options) (*Publisher, error) {
 }
 
 // Run connects, declares the exchange and keeps the connection until ctx ends, reconnecting
-// after a loss with a backoff from 1 s doubling to 30 s. It returns nil when ctx ends.
+// after a loss with a backoff from 1 s doubling to 30 s. While the broker blocks publishing
+// (connection.blocked, under a resource alarm) the publisher reports no connection, so the relay
+// claims nothing. It returns nil when ctx ends.
 func (p *Publisher) Run(ctx context.Context) error {
 	backoff := minBackoff
 	failing := false
@@ -119,24 +128,39 @@ func (p *Publisher) Run(ctx context.Context) error {
 		failing = false
 		p.o.Logger.Info("connected to the broker", slog.String("exchange", p.o.Exchange))
 
-		connClosed := conn.NotifyClose(make(chan *amqp091.Error, 1))
-		chClosed := ch.NotifyClose(make(chan *amqp091.Error, 1))
-		var cause error
-		select {
-		case <-ctx.Done():
-			cause = errors.New("stopped")
-		case e := <-connClosed:
-			cause = closeError("connection", e)
-		case e := <-chClosed:
-			cause = closeError("channel", e)
-		}
+		cause := p.hold(ctx, conn, ch)
 		p.setLost(cause)
-		_ = conn.Close()
+		// A broker that stops reading would hold a plain Close for ever.
+		_ = conn.CloseDeadline(time.Now().Add(closeTimeout))
 		if ctx.Err() == nil {
 			p.o.Logger.Warn("lost the broker", slog.Any("error", cause))
 		}
 	}
 	return nil
+}
+
+// hold keeps the connection until ctx ends or the connection or channel closes, and returns why,
+// tracking the broker's connection.blocked and connection.unblocked as it goes.
+func (p *Publisher) hold(ctx context.Context, conn *amqp091.Connection, ch *amqp091.Channel) error {
+	connClosed := conn.NotifyClose(make(chan *amqp091.Error, 1))
+	chClosed := ch.NotifyClose(make(chan *amqp091.Error, 1))
+	blocking := conn.NotifyBlocked(make(chan amqp091.Blocking, 1))
+	for {
+		select {
+		case <-ctx.Done():
+			return errors.New("stopped")
+		case e := <-connClosed:
+			return closeError("connection", e)
+		case e := <-chClosed:
+			return closeError("channel", e)
+		case b, ok := <-blocking:
+			if !ok {
+				blocking = nil // closed with the connection, which connClosed reports
+				continue
+			}
+			p.setBlocked(b)
+		}
+	}
 }
 
 // closeError describes a closed connection or channel; e is nil for a normal close.
@@ -150,8 +174,14 @@ func closeError(what string, e *amqp091.Error) error {
 // connect dials, opens a channel in confirm mode and declares the exchange. On success the
 // channel is the one Publish uses.
 func (p *Publisher) connect() (*amqp091.Connection, *amqp091.Channel, error) {
+	var sock net.Conn
+	dial := amqp091.DefaultDial(dialTimeout)
 	conn, err := amqp091.DialConfig(p.url, amqp091.Config{
-		Dial:       amqp091.DefaultDial(dialTimeout),
+		Dial: func(network, addr string) (net.Conn, error) {
+			c, err := dial(network, addr)
+			sock = c
+			return c, err
+		},
 		Heartbeat:  heartbeat,
 		Properties: amqp091.Table{"connection_name": "auth1"},
 	})
@@ -172,15 +202,26 @@ func (p *Publisher) connect() (*amqp091.Connection, *amqp091.Channel, error) {
 		return nil, nil, fmt.Errorf("declare exchange %q (topic, durable): %w", p.o.Exchange, err)
 	}
 	p.mu.Lock()
-	p.ch, p.lost, p.lastErr = ch, make(chan struct{}), nil
+	p.ch, p.sock, p.lost, p.blocked, p.lastErr = ch, sock, make(chan struct{}), "", nil
 	p.mu.Unlock()
 	return conn, ch, nil
 }
 
-// redact keeps err's text from quoting the URL, should a dial error ever do so.
+// redact keeps err's text from quoting the URL, its user information or its password, should a
+// dial error ever do so.
 func redact(err error, u string) error {
-	if bytes.Contains([]byte(err.Error()), []byte(u)) {
-		return errors.New("dial failed")
+	text := err.Error()
+	secrets := []string{u}
+	if parsed, perr := url.Parse(u); perr == nil && parsed.User != nil {
+		secrets = append(secrets, parsed.User.String())
+		if pw, ok := parsed.User.Password(); ok && pw != "" {
+			secrets = append(secrets, pw)
+		}
+	}
+	for _, s := range secrets {
+		if strings.Contains(text, s) {
+			return errors.New("dial failed")
+		}
 	}
 	return err
 }
@@ -191,46 +232,82 @@ func (p *Publisher) setLost(cause error) {
 	defer p.mu.Unlock()
 	if p.ch != nil {
 		close(p.lost)
-		p.ch, p.lost = nil, nil
+		p.ch, p.sock, p.lost = nil, nil, nil
 	}
+	p.blocked = ""
 	p.lastErr = cause
 }
 
-// Connected implements app.EventPublisher.
-func (p *Publisher) Connected() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.ch != nil
-}
-
-// Ready is the broker readiness check (SDD D-19): nil while connected, else why not. It names the
-// exchange, never the URL.
-func (p *Publisher) Ready(context.Context) error {
+// setBlocked records the broker's connection.blocked or connection.unblocked.
+func (p *Publisher) setBlocked(b amqp091.Blocking) {
+	reason := ""
+	if b.Active {
+		reason = b.Reason
+		if reason == "" {
+			reason = "no reason given"
+		}
+		p.o.Logger.Warn("the broker blocks publishing", slog.String("exchange", p.o.Exchange), slog.String("reason", reason))
+	} else {
+		p.o.Logger.Info("the broker unblocked publishing", slog.String("exchange", p.o.Exchange))
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ch != nil {
-		return nil
+		p.blocked = reason
 	}
-	return fmt.Errorf("broker: exchange %q: %w", p.o.Exchange, p.lastErr)
+}
+
+// Connected implements app.EventPublisher: false while the broker blocks publishing.
+func (p *Publisher) Connected() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ch != nil && p.blocked == ""
+}
+
+// Ready is the broker readiness check (SDD D-19): nil while connected and not blocked, else why
+// not. It names the exchange, never the URL.
+func (p *Publisher) Ready(context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.ch == nil:
+		return fmt.Errorf("broker: exchange %q: %w", p.o.Exchange, p.lastErr)
+	case p.blocked != "":
+		return fmt.Errorf("broker: exchange %q: blocked: %s", p.o.Exchange, p.blocked)
+	}
+	return nil
 }
 
 // Publish implements app.EventPublisher: it publishes the row's CloudEvent to the exchange with
 // the type as routing key and waits for the broker's confirm, the channel's loss or
-// PublishTimeout, whichever comes first.
+// PublishTimeout, whichever comes first. PublishTimeout bounds the send too: a send still
+// blocked when it passes (a broker that stopped reading) closes the connection's socket, which
+// ends the send, and the publisher reconnects.
 func (p *Publisher) Publish(ctx context.Context, row app.EventRow, dataVersion int) error {
 	msg, err := Envelope(row, p.o.Source, dataVersion)
 	if err != nil {
 		return err
 	}
 	p.mu.Lock()
-	ch, lost := p.ch, p.lost
+	ch, sock, lost, blocked := p.ch, p.sock, p.lost, p.blocked
 	p.mu.Unlock()
 	if ch == nil {
 		return app.ErrBrokerUnavailable
 	}
+	if blocked != "" {
+		return fmt.Errorf("%w: the broker blocks publishing: %s", app.ErrBrokerUnavailable, blocked)
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.o.PublishTimeout)
 	defer cancel()
+	var sent atomic.Bool
+	stop := context.AfterFunc(ctx, func() {
+		if !sent.Load() && sock != nil {
+			_ = sock.Close()
+		}
+	})
+	defer stop()
 	dc, err := ch.PublishWithDeferredConfirmWithContext(ctx, p.o.Exchange, row.Type, false, false, msg)
+	sent.Store(true)
 	if err != nil {
 		return sendError(err)
 	}
@@ -246,8 +323,15 @@ func (p *Publisher) Publish(ctx context.Context, row app.EventRow, dataVersion i
 			return fmt.Errorf("%w: nack", app.ErrPublishRejected)
 		}
 	case <-lost:
+		if dc.Acked() {
+			// Confirmed just before the loss: publishing it again would only duplicate it.
+			return nil
+		}
 		return fmt.Errorf("%w: connection lost before the confirm", app.ErrBrokerUnavailable)
 	case <-ctx.Done():
+		if dc.Acked() {
+			return nil
+		}
 		if ch.IsClosed() {
 			return fmt.Errorf("%w: channel closed before the confirm", app.ErrBrokerUnavailable)
 		}

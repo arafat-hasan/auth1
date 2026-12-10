@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 
 	amqp091 "github.com/rabbitmq/amqp091-go"
@@ -36,5 +37,25 @@ func TestSendError(t *testing.T) {
 	got := sendError(own)
 	if errors.Is(got, app.ErrBrokerUnavailable) || errors.Is(got, app.ErrPublishRejected) || !errors.Is(got, own) {
 		t.Errorf("sendError(%v) = %v, want the event's own error", own, got)
+	}
+}
+
+// TestRedact checks that an error quoting the URL, its user information or its password is
+// replaced, and any other error is kept.
+func TestRedact(t *testing.T) {
+	t.Parallel()
+	const u = "amqps://auth1:s3cret-pw@broker:5671/vhost"
+	for _, text := range []string{
+		"dial " + u + ": refused",
+		"bad credentials auth1:s3cret-pw",
+		"password s3cret-pw rejected",
+	} {
+		if got := redact(errors.New(text), u).Error(); strings.Contains(got, "s3cret-pw") {
+			t.Errorf("redact(%q) = %q, still holds the password", text, got)
+		}
+	}
+	keep := errors.New("dial tcp 10.0.0.1:5671: connection refused")
+	if got := redact(keep, u); got != keep {
+		t.Errorf("redact(%v) = %v, want it kept", keep, got)
 	}
 }
