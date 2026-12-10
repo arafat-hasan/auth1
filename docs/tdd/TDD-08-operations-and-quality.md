@@ -276,6 +276,15 @@ telemetry:
   `service_auth.callers` entry for its id, which could never be granted a scope; a `jwks_file` that
   is not a JWKS with a usable key (TDD-05 §2). These apply in every environment;
 - an SMS method configured with `sms_budget_per_hour: 0`;
+- with `delivery.adapter: direct`:
+  - no `templates_dir`, or a directory whose templates do not load (TDD-06 §8.2);
+  - `smtp.port` outside 1 to 65535;
+  - `smtp.username` without `smtp.password_file`, or the reverse;
+  - an `smtp.from` that is not an address;
+  - outside `development`, an `sms.url` that is not `https`;
+  - no transport (`smtp.host`, or `sms.url` with `token_file`) for a channel that an identifier type uses.
+
+  These apply in every environment unless stated. Secret files and the URL's credentials never appear in an error or a log line;
 - a keyring with zero or several `active` keys;
 - an `http.listen` that is not `host:port` with a port from 1 to 65535; an `http.base_path` that is
   not empty and not `/segment[/segment…]`, each segment of letters, digits, `-`, `.`, `_` or `~`
