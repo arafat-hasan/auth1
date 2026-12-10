@@ -7,6 +7,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -14,6 +16,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -103,8 +106,8 @@ const (
 
 // Send sends r to the address to, once, under ctx: the dial, the TLS handshake and every command.
 // A reply of 400 to 499, a broken connection or a TLS failure is a retry; a reply of 500 or
-// more, or a server without STARTTLS, is parked (TDD-06 §3.2, §8.2). Nothing is sent before the
-// connection is verified TLS.
+// more, or a server without STARTTLS, is parked (TDD-06 §3.2, §8.2). Only EHLO and STARTTLS go
+// before the connection is verified TLS: no AUTH, MAIL FROM or message data.
 func (m *Mail) Send(ctx context.Context, requestID, to string, r Rendered) app.DeliveryOutcome {
 	if !plainAddress(to) {
 		return parked(reasonMailRecipient)
@@ -118,8 +121,10 @@ func (m *Mail) Send(ctx context.Context, requestID, to string, r Rendered) app.D
 	if err != nil {
 		return failed(ctx, "connect", err)
 	}
-	// The context bounds every read and write: a hanging server cannot hold the sender.
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	// The context bounds every read and write: a hanging server cannot hold the sender. Closing
+	// the raw connection also ends a TLS one over it; conn itself is reassigned below.
+	raw := conn
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
 	defer func() { _ = conn.Close() }()
 	if dl, ok := ctx.Deadline(); ok {
@@ -128,7 +133,7 @@ func (m *Mail) Send(ctx context.Context, requestID, to string, r Rendered) app.D
 	if m.implicit {
 		tc := tls.Client(conn, m.tls)
 		if err := tc.HandshakeContext(ctx); err != nil {
-			return failedTLS(ctx)
+			return failedTLS(ctx, err)
 		}
 		conn = tc
 	}
@@ -149,7 +154,7 @@ func (m *Mail) Send(ctx context.Context, requestID, to string, r Rendered) app.D
 			if errors.As(err, &te) {
 				return failed(ctx, "starttls", err)
 			}
-			return failedTLS(ctx)
+			return failedTLS(ctx, err)
 		}
 	}
 	if m.o.Username != "" {
@@ -183,8 +188,8 @@ func parked(reason string) app.DeliveryOutcome {
 }
 
 // failedTLS is a TLS handshake that failed: a retry, since a certificate may be renewed.
-func failedTLS(ctx context.Context) app.DeliveryOutcome {
-	if ctx.Err() != nil {
+func failedTLS(ctx context.Context, err error) app.DeliveryOutcome {
+	if timedOut(ctx, err) {
 		return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: reasonMailTimeout}
 	}
 	return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: reasonMailTLS}
@@ -199,10 +204,16 @@ func failed(ctx context.Context, stage string, err error) app.DeliveryOutcome {
 		return parked(fmt.Sprintf("smtp: %s refused (%d)", stage, te.Code))
 	case errors.As(err, &te) && te.Code >= 400:
 		return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: fmt.Sprintf("smtp: %s deferred (%d)", stage, te.Code)}
-	case ctx.Err() != nil:
+	case timedOut(ctx, err):
 		return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: reasonMailTimeout}
 	}
 	return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: reasonMailConnect}
+}
+
+// timedOut reports whether ctx ended or err is the connection's deadline, which is ctx's and can
+// pass a moment before ctx reports it.
+func timedOut(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // build writes the message: headers, then multipart/alternative with the text and the HTML,
@@ -257,3 +268,34 @@ func messageIDLeft(requestID string) string {
 		return '.'
 	}, requestID)
 }
+
+// String describes the options without the password.
+func (o MailOptions) String() string {
+	password := ""
+	if o.Password != "" {
+		password = "[redacted]"
+	}
+	return fmt.Sprintf("MailOptions{Host: %s, Port: %d, From: %s, Username: %s, Password: %s}",
+		o.Host, o.Port, o.From.Address, o.Username, password)
+}
+
+// GoString is String.
+func (o MailOptions) GoString() string { return o.String() }
+
+// Format writes String for every verb.
+func (o MailOptions) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, o.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (o MailOptions) LogValue() slog.Value { return slog.StringValue(o.String()) }
+
+// String describes the transport without the password.
+func (m Mail) String() string { return "Mail{" + m.o.String() + "}" }
+
+// GoString is String.
+func (m Mail) GoString() string { return m.String() }
+
+// Format writes String for every verb.
+func (m Mail) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, m.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (m Mail) LogValue() slog.Value { return slog.StringValue(m.String()) }

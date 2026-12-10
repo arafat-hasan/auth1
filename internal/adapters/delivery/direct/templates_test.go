@@ -164,6 +164,9 @@ func TestRenderHTMLEscapes(t *testing.T) {
 	if strings.Contains(r.HTML, "<script>") || strings.Contains(r.HTML, "javascript:") {
 		t.Errorf("HTML not escaped: %s", r.HTML)
 	}
+	if !strings.Contains(r.HTML, "&lt;script&gt;x&lt;/script&gt;") {
+		t.Errorf("HTML %s: want the name escaped, as text", r.HTML)
+	}
 }
 
 func TestRenderMissingVariable(t *testing.T) {

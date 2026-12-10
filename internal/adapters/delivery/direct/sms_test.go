@@ -1,9 +1,12 @@
 package direct_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -160,5 +163,28 @@ func TestNewSMSRefuses(t *testing.T) {
 		if _, err := direct.NewSMS(o); err == nil {
 			t.Errorf("%s: NewSMS succeeded", name)
 		}
+	}
+}
+
+// TestSMSRedacted: the transport and its options print and log without the token or the URL's
+// path and query, where a gateway may take a key.
+func TestSMSRedacted(t *testing.T) {
+	o := direct.SMSOptions{URL: "https://sms.example.com/send?key=KEY-MARK", Sender: "Example", Token: "TOK-MARK"}
+	s, err := direct.NewSMS(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	slog.New(slog.NewTextHandler(&log, nil)).Info("x", "s", s, "o", o)
+	for _, out := range []string{
+		fmt.Sprint(s, o), fmt.Sprintf("%v %+v %#v %s", s, s, s, s), fmt.Sprintf("%v %+v %#v %s", *s, *s, *s, *s),
+		fmt.Sprintf("%v %+v %#v %s", o, o, o, o), fmt.Sprintf("%+v", &o), log.String(),
+	} {
+		if strings.Contains(out, "MARK") {
+			t.Errorf("secret printed: %s", out)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(s), "sms.example.com") {
+		t.Errorf("%v: want the host", s)
 	}
 }

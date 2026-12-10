@@ -1,9 +1,12 @@
 package direct_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -180,6 +183,8 @@ func TestMailReplies(t *testing.T) {
 		{"AUTH", 535, app.DeliveryParked},
 		{"AUTH", 454, app.DeliveryRetry},
 		{"EHLO", 421, app.DeliveryRetry},
+		{"STARTTLS", 454, app.DeliveryRetry},
+		{"STARTTLS", 554, app.DeliveryParked},
 	} {
 		t.Run(c.cmd+" "+strconv.Itoa(c.code), func(t *testing.T) {
 			const marker = "SERVER-TEXT-MARKER ann@example.org"
@@ -199,6 +204,13 @@ func TestMailReplies(t *testing.T) {
 			}
 			if len(s.Messages()) != 0 {
 				t.Error("a message was accepted")
+			}
+			if c.cmd == "STARTTLS" {
+				for _, cmd := range s.Commands() {
+					if strings.HasPrefix(cmd, "MAIL") || strings.HasPrefix(cmd, "AUTH") {
+						t.Errorf("sent %q after STARTTLS was refused", cmd)
+					}
+				}
 			}
 		})
 	}
@@ -221,28 +233,54 @@ func TestMailConnectionRefused(t *testing.T) {
 	}
 }
 
+// TestMailHangBounded: a server that stops answering at any stage holds the sender no longer than
+// its context, and the send is a retry. A hang at a command blocks the server's reply to it; the
+// cases on port 465 hang after the connection has become TLS.
 func TestMailHangBounded(t *testing.T) {
-	for _, hangAfterGreeting := range []bool{false, true} {
-		s := smtptest.New(t, smtptest.Options{TLS: smtptest.StartTLS, Reply: func(string) (int, string) {
-			return 0, ""
-		}})
-		if !hangAfterGreeting {
-			s.Hang()
-		}
-		m := newMail(t, s, 587)
-		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-		start := time.Now()
-		if hangAfterGreeting {
-			go func() { time.Sleep(50 * time.Millisecond); s.Hang() }()
-		}
-		out := m.Send(ctx, "r:1", "ann@example.org", rendered)
-		cancel()
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("Send took %v against a hanging server", d)
-		}
-		if out.Result != app.DeliveryRetry && out.Result != app.DeliverySent {
-			t.Errorf("outcome %+v, want retry", out)
-		}
+	for _, c := range []struct {
+		name string
+		port int
+		at   string // the command whose reply never comes; "" hangs before the greeting
+	}{
+		{"greeting", 587, ""},
+		{"handshake 465", 465, ""},
+		{"EHLO", 587, "EHLO"},
+		{"STARTTLS", 587, "STARTTLS"},
+		{"MAIL", 587, "MAIL"},
+		{"MAIL 465", 465, "MAIL"},
+		{"END-DATA", 587, "END-DATA"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mode := smtptest.StartTLS
+			if c.port == 465 {
+				mode = smtptest.Implicit
+			}
+			release := make(chan struct{})
+			s := smtptest.New(t, smtptest.Options{TLS: mode, Reply: func(cmd string) (int, string) {
+				if c.at != "" && strings.HasPrefix(cmd, c.at) {
+					<-release
+				}
+				return 0, ""
+			}})
+			t.Cleanup(func() { close(release) }) // before the server's own cleanup, which waits for it
+			if c.at == "" {
+				s.Hang()
+			}
+			m := newMail(t, s, c.port)
+			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			out := m.Send(ctx, "r:1", "ann@example.org", rendered)
+			if d := time.Since(start); d > 2*time.Second {
+				t.Errorf("Send took %v against a hanging server", d)
+			}
+			if out.Result != app.DeliveryRetry || out.Reason != "smtp: timed out" {
+				t.Errorf("outcome %+v, want a retry that timed out", out)
+			}
+			if len(s.Messages()) != 0 {
+				t.Error("a message was accepted")
+			}
+		})
 	}
 }
 
@@ -279,5 +317,28 @@ func TestNewMailRefuses(t *testing.T) {
 		if _, err := direct.NewMail(o); err == nil {
 			t.Errorf("%s: NewMail succeeded", name)
 		}
+	}
+}
+
+// TestMailRedacted: the transport and its options print and log without the password.
+func TestMailRedacted(t *testing.T) {
+	o := direct.MailOptions{Host: "smtp.example.com", Port: 587, From: mail.Address{Address: "no-reply@example.com"},
+		Username: "mailer", Password: "PW-MARK"}
+	m, err := direct.NewMail(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	slog.New(slog.NewTextHandler(&log, nil)).Info("x", "m", m, "o", o)
+	for _, s := range []string{
+		fmt.Sprint(m, o), fmt.Sprintf("%v %+v %#v %s", m, m, m, m), fmt.Sprintf("%v %+v %#v %s", *m, *m, *m, *m),
+		fmt.Sprintf("%v %+v %#v %s", o, o, o, o), fmt.Sprintf("%+v", &o), log.String(),
+	} {
+		if strings.Contains(s, "PW-MARK") {
+			t.Errorf("password printed: %s", s)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(m), "smtp.example.com") {
+		t.Errorf("%v: want the host", m)
 	}
 }

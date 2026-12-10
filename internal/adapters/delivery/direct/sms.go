@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 
@@ -99,3 +100,38 @@ func (s *SMS) Send(ctx context.Context, requestID, to string, r Rendered) app.De
 	}
 	return parked(fmt.Sprintf("sms: gateway answered %d", code))
 }
+
+// String describes the options with the URL's scheme and host alone, since a gateway may take a
+// key in its path or query, and without the token.
+func (o SMSOptions) String() string {
+	endpoint := ""
+	if u, err := url.Parse(o.URL); err == nil && u.Host != "" {
+		endpoint = u.Scheme + "://" + u.Host
+	}
+	token := ""
+	if o.Token != "" {
+		token = "[redacted]"
+	}
+	return fmt.Sprintf("SMSOptions{URL: %s, Sender: %s, Token: %s}", endpoint, o.Sender, token)
+}
+
+// GoString is String.
+func (o SMSOptions) GoString() string { return o.String() }
+
+// Format writes String for every verb.
+func (o SMSOptions) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, o.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (o SMSOptions) LogValue() slog.Value { return slog.StringValue(o.String()) }
+
+// String describes the transport as its options' String does.
+func (s SMS) String() string { return "SMS{" + s.o.String() + "}" }
+
+// GoString is String.
+func (s SMS) GoString() string { return s.String() }
+
+// Format writes String for every verb.
+func (s SMS) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (s SMS) LogValue() slog.Value { return slog.StringValue(s.String()) }
