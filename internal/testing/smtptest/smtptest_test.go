@@ -27,7 +27,7 @@ func send(t *testing.T, s *smtptest.Server, implicit bool, auth smtp.Auth) error
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if !implicit {
 		if err := c.StartTLS(tlsConf); err != nil {
 			return err
@@ -123,7 +123,7 @@ func TestServerAuthRequiresTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if ok, _ := c.Extension("AUTH"); ok {
 		t.Error("AUTH offered without TLS")
 	}

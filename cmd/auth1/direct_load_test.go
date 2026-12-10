@@ -25,9 +25,17 @@ func writeTemplates(t *testing.T, files map[string]string) string {
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, p, body)
+		writeTestFile(t, p, body)
 	}
 	return dir
+}
+
+// writeTestFile writes data to path, a file under a test's temporary directory.
+func writeTestFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil { //nolint:gosec // a test file in a temporary directory
+		t.Fatal(err)
+	}
 }
 
 // someTemplates covers sign_in_code by both channels and nothing else.
@@ -51,10 +59,10 @@ func directConfig(t *testing.T, templates string) *config.Config {
 	d.SMTP.Host, d.SMTP.Port, d.SMTP.From, d.SMTP.Username = "smtp.example.test", 587, "Example <no-reply@example.test>", "mailer"
 	dir := t.TempDir()
 	d.SMTP.PasswordFile = config.NewSecretFile(filepath.Join(dir, "smtp-password"))
-	writeFile(t, d.SMTP.PasswordFile.Path(), secretMarker+"-password\n")
+	writeTestFile(t, d.SMTP.PasswordFile.Path(), secretMarker+"-password\n")
 	d.SMS.URL, d.SMS.Sender = "https://sms.example.test/send", "Example"
 	d.SMS.TokenFile = config.NewSecretFile(filepath.Join(dir, "sms-token"))
-	writeFile(t, d.SMS.TokenFile.Path(), secretMarker+"-token\n")
+	writeTestFile(t, d.SMS.TokenFile.Path(), secretMarker+"-token\n")
 	p := cfg.Identifiers["phone"]
 	p.CallingCodes = []string{"44"}
 	cfg.Identifiers["phone"] = p
@@ -132,7 +140,9 @@ func TestLoadDirectRefuses(t *testing.T) {
 		{"password file missing", func(t *testing.T, c *config.Config) {
 			c.Delivery.Direct.SMTP.PasswordFile = config.NewSecretFile(filepath.Join(t.TempDir(), "absent"))
 		}, "delivery.direct.smtp.password_file"},
-		{"password file empty", func(_ *testing.T, c *config.Config) { writeFile(t, c.Delivery.Direct.SMTP.PasswordFile.Path(), "\n") },
+		{"password file empty", func(t *testing.T, c *config.Config) {
+			writeTestFile(t, c.Delivery.Direct.SMTP.PasswordFile.Path(), "\n")
+		},
 			"delivery.direct.smtp.password_file"},
 		{"token file missing", func(t *testing.T, c *config.Config) {
 			c.Delivery.Direct.SMS.TokenFile = config.NewSecretFile(filepath.Join(t.TempDir(), "absent"))
@@ -240,7 +250,7 @@ func TestConfigCheckDirect(t *testing.T) {
 		s := strings.Replace(string(example), "  adapter: notification ", "  adapter: direct ", 1)
 		s = strings.Replace(s, `    smtp: { host: "", port: 587, from: "", username: "", password_file: "" }`, "    smtp: "+smtp, 1)
 		path := filepath.Join(t.TempDir(), "direct.yaml")
-		writeFile(t, path, s)
+		writeTestFile(t, path, s)
 		return path
 	}
 	out, err := runConfigCheck(t, write(`{ host: smtp.example.test, port: 465, from: "Example <no-reply@example.test>" }`))
