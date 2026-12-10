@@ -36,6 +36,36 @@ func SecretRef(challengeID uuid.UUID) string { return refPrefix + "secret:" + ch
 // LinkRef returns the reference to a challenge's link with its token: auth1:link:<challenge id>.
 func LinkRef(challengeID uuid.UUID) string { return refPrefix + "link:" + challengeID.String() }
 
+// References returns the references the request carries, each once: its recipient first, then
+// every string variable that is a reference, sorted. An adapter that resolves in process asks
+// for exactly these (TDD-06 §6, §8).
+func (r DeliveryRequest) References() []string {
+	var vars []string
+	for _, v := range r.Variables {
+		if s, ok := v.(string); ok && strings.HasPrefix(s, refPrefix) && s != r.Recipient {
+			vars = append(vars, s)
+		}
+	}
+	slices.Sort(vars)
+	return append([]string{r.Recipient}, slices.Compact(vars)...)
+}
+
+// Substitute returns a copy of the request's variables with each reference found in values
+// replaced by its value. A reference absent from values, a plain string and an integer are kept
+// as they are. The request is not changed.
+func (r DeliveryRequest) Substitute(values map[string]string) map[string]any {
+	out := make(map[string]any, len(r.Variables))
+	for k, v := range r.Variables {
+		if s, ok := v.(string); ok && strings.HasPrefix(s, refPrefix) {
+			if value, found := values[s]; found {
+				v = value
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
 // Recipient is who a message goes to: the reference of the address, and the channel that reaches
 // it (the identifier type's). An empty Channel takes the purpose's.
 type Recipient struct {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,9 +17,6 @@ import (
 
 // Capacity is how many messages the inbox keeps; the oldest is dropped first.
 const Capacity = 1000
-
-// refPrefix starts every reference (TDD-06 §5).
-const refPrefix = "auth1:"
 
 // Message is a captured message, its references resolved.
 type Message struct {
@@ -55,12 +51,7 @@ func New(resolver app.DeliveryResolver, clock app.Clock) *Inbox {
 // A reference the resolver omits is closed, so the message is dropped (TDD-06 §6).
 func (in *Inbox) Send(ctx context.Context, row app.DeliveryRow) app.DeliveryOutcome {
 	req := row.Request
-	refs := []string{req.Recipient}
-	for _, v := range req.Variables {
-		if s, ok := v.(string); ok && strings.HasPrefix(s, refPrefix) {
-			refs = append(refs, s)
-		}
-	}
+	refs := req.References()
 	values, err := in.resolver.Resolve(ctx, req.RequestID, refs)
 	switch {
 	case errors.Is(err, app.ErrResolverUnavailable):
@@ -74,16 +65,9 @@ func (in *Inbox) Send(ctx context.Context, row app.DeliveryRow) app.DeliveryOutc
 			return app.DeliveryOutcome{Result: app.DeliveryDropped, Reason: "capture: " + ref + " is closed"}
 		}
 	}
-	vars := make(map[string]any, len(req.Variables))
-	for k, v := range req.Variables {
-		if s, ok := v.(string); ok && strings.HasPrefix(s, refPrefix) {
-			v = values[s]
-		}
-		vars[k] = v
-	}
 	m := Message{
 		RequestID: req.RequestID, Type: req.Type, Channel: req.Channel, Locale: req.Locale,
-		To: values[req.Recipient], Variables: vars, CapturedAt: in.clock.Now(),
+		To: values[req.Recipient], Variables: req.Substitute(values), CapturedAt: in.clock.Now(),
 	}
 	if req.Deadline != nil {
 		d := *req.Deadline
