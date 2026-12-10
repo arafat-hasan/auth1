@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -76,11 +77,13 @@ func (v SecondFactorValue) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s
 // LogValue implements slog.LogValuer with String.
 func (v SecondFactorValue) LogValue() slog.Value { return slog.StringValue(v.String()) }
 
-// FactorFailure is what a wrong code counted: the account's failures in the L-11 window and, for
-// a flow, its attempts (L-10), whether this one closed it, and whether the flow was gone already
-// (closed, expired or re-handled), so nothing was counted on it.
+// FactorFailure is what a wrong code counted: the account's failures in the L-11 window and, when
+// they are past its limit, when the window started; for a flow, its attempts (L-10), whether this
+// one closed it, and whether the flow was gone already (closed, expired or re-handled), so nothing
+// was counted on it.
 type FactorFailure struct {
 	Count    int
+	Since    time.Time
 	Attempts int
 	Closed   bool
 	FlowGone bool
@@ -134,10 +137,18 @@ func (f *SecondFactor) Limited(a account.Account) error {
 	if !f.o.Limit.Reached(a, now) {
 		return nil
 	}
-	// The window starts at the database's now(); a replica's clock ahead of it must not ask for
-	// more than the window.
 	return &domain.Error{Code: domain.CodeRateLimited, Detail: "too many wrong codes; try again later",
-		RetryAfter: min(ceilSecond(a.FactorFailuresSince.Add(f.o.Limit.Window).Sub(now)), f.o.Limit.Window)}
+		RetryAfter: f.retryAfter(*a.FactorFailuresSince)}
+}
+
+// retryAfter is the rest, in whole seconds, of the L-11 window that started at since; the whole
+// window when since is unknown. The window starts at the database's now(); a replica's clock
+// ahead of it must not ask for more than the window, nor one behind it for nothing.
+func (f *SecondFactor) retryAfter(since time.Time) time.Duration {
+	if since.IsZero() {
+		return f.o.Limit.Window
+	}
+	return min(max(ceilSecond(since.Add(f.o.Limit.Window).Sub(f.d.Clock.Now())), time.Second), f.o.Limit.Window)
 }
 
 // Verify checks v against account a's factors, in the caller's transaction under its lock on a,
@@ -211,6 +222,15 @@ func (f *SecondFactor) Fail(ctx context.Context, accountID uuid.UUID, fl *flow.F
 			return err
 		}
 		out = FactorFailure{Count: n}
+		if n > f.o.Limit.Limit {
+			a, err := f.d.Accounts.Get(ctx, accountID) // the row as this transaction updated it
+			if err != nil {
+				return err
+			}
+			if a.FactorFailuresSince != nil {
+				out.Since = *a.FactorFailuresSince
+			}
+		}
 		if fl == nil {
 			return nil
 		}
@@ -225,16 +245,17 @@ func (f *SecondFactor) Fail(ctx context.Context, accountID uuid.UUID, fl *flow.F
 }
 
 // Answer is the refusal of a wrong code, given what Fail counted: CHALLENGE_CLOSED when the flow
-// closed now or was gone (I-20); RATE_LIMITED, retryable after the window, when this failure took
-// the account past L-11 (a request that passed the check while others failed); else CODE_INVALID,
-// with the attempts the flow has left when inFlow.
+// closed now or was gone (I-20); RATE_LIMITED, retryable when the window ends (as Limited answers;
+// the whole window when its start is unknown), when this failure took the account past L-11 (a
+// request that passed the check while others failed); else CODE_INVALID, with the attempts the
+// flow has left when inFlow.
 func (f *SecondFactor) Answer(failure FactorFailure, inFlow bool) error {
 	switch {
 	case inFlow && (failure.Closed || failure.FlowGone):
 		return challengeClosed()
 	case failure.Count > f.o.Limit.Limit:
 		return &domain.Error{Code: domain.CodeRateLimited, Detail: "too many wrong codes; try again later",
-			RetryAfter: f.o.Limit.Window}
+			RetryAfter: f.retryAfter(failure.Since)}
 	}
 	e := &domain.Error{Code: domain.CodeCodeInvalid, Detail: "the code is wrong"}
 	if inFlow {

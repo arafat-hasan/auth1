@@ -83,6 +83,33 @@ func TestSecondFactorLimited(t *testing.T) {
 	}
 }
 
+// TestSecondFactorAnswerRetryAfter: a failure that takes the account past L-11 is RATE_LIMITED
+// for the rest of the window it counted in, as Limited answers, and for the whole window only
+// when the window's start is unknown.
+func TestSecondFactorAnswerRetryAfter(t *testing.T) {
+	t.Parallel()
+	f, err := app.NewSecondFactor(secondFactorDeps(fakes.NewClock(now)), secondFactorOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		since time.Time
+		want  time.Duration
+	}{
+		"window 50m old": {now.Add(-50*time.Minute - 500*time.Millisecond), 10 * time.Minute},
+		"start unknown":  {time.Time{}, time.Hour},
+		"start ahead":    {now.Add(time.Minute), time.Hour},
+	} {
+		err := f.Answer(app.FactorFailure{Count: 11, Attempts: 1, Since: c.since}, true)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeRateLimited {
+			t.Errorf("%s: %v, want RATE_LIMITED", name, err)
+		} else if de.RetryAfter != c.want {
+			t.Errorf("%s: retry after %v, want %v", name, de.RetryAfter, c.want)
+		}
+	}
+}
+
 // TestSecondFactorValueRedacted: a value never prints or logs its codes.
 func TestSecondFactorValueRedacted(t *testing.T) {
 	t.Parallel()

@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
@@ -108,5 +109,25 @@ func TestSecondFactorValueOneOf(t *testing.T) {
 		if err == nil {
 			t.Errorf("Verify(%v) accepted", v)
 		}
+	}
+}
+
+// TestSecondFactorFailSince: a failure that takes the account past L-11 reports when its window
+// started, so the answer's Retry-After is the rest of that window; one below the limit does not.
+func TestSecondFactorFailSince(t *testing.T) {
+	t.Parallel()
+	e := newMFAEnv(t)
+	got, err := e.factors.Fail(t.Context(), e.accountID, nil)
+	if err != nil || got.Count != 1 || !got.Since.IsZero() {
+		t.Fatalf("first failure: %+v, %v", got, err)
+	}
+	e.exec(t, "UPDATE accounts SET factor_failures = 10, factor_failures_since = now() - interval '50 minutes' WHERE id = ?",
+		e.accountID)
+	got, err = e.factors.Fail(t.Context(), e.accountID, nil)
+	if err != nil || got.Count != 11 {
+		t.Fatalf("eleventh failure: %+v, %v", got, err)
+	}
+	if d := time.Since(got.Since); d < 49*time.Minute || d > 51*time.Minute {
+		t.Errorf("window started %v ago, want 50m", d)
 	}
 }
