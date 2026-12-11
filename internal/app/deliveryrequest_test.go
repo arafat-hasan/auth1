@@ -256,3 +256,42 @@ func TestBuilderErrorsHoldNoValue(t *testing.T) {
 		t.Errorf("err = %v; want a refusal without the value", err)
 	}
 }
+
+func TestRequestReferences(t *testing.T) {
+	req := app.DeliveryRequest{
+		Recipient: "auth1:identifier:b",
+		Variables: map[string]any{
+			"link": "auth1:link:z", "code": "auth1:secret:a", "again": "auth1:secret:a",
+			"same_as_recipient": "auth1:identifier:b", "remaining_codes": 3, "how": "reset",
+		},
+	}
+	want := []string{"auth1:identifier:b", "auth1:link:z", "auth1:secret:a"}
+	if diff := cmp.Diff(want, req.References()); diff != "" {
+		t.Errorf("References (-want +got):\n%s", diff)
+	}
+	if got := (app.DeliveryRequest{Recipient: "auth1:identifier:b"}).References(); !cmp.Equal(got, []string{"auth1:identifier:b"}) {
+		t.Errorf("References without variables = %v", got)
+	}
+}
+
+func TestRequestSubstitute(t *testing.T) {
+	req := app.DeliveryRequest{
+		Recipient: "auth1:identifier:b",
+		Variables: map[string]any{"code": "auth1:secret:a", "link": "auth1:link:z", "remaining_codes": 3, "how": "reset"},
+	}
+	got := req.Substitute(map[string]string{"auth1:secret:a": "123456", "auth1:identifier:b": "x@example.com"})
+	want := map[string]any{"code": "123456", "link": "auth1:link:z", "remaining_codes": 3, "how": "reset"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Substitute (-want +got):\n%s", diff)
+	}
+	if req.Variables["code"] != "auth1:secret:a" {
+		t.Error("Substitute changed the request's variables")
+	}
+	got["how"] = "changed"
+	if req.Variables["how"] != "reset" {
+		t.Error("Substitute returned the request's own map")
+	}
+	if got := (app.DeliveryRequest{}).Substitute(nil); got == nil || len(got) != 0 {
+		t.Errorf("Substitute of no variables = %#v, want an empty map", got)
+	}
+}

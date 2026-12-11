@@ -33,6 +33,7 @@ var exampleOverrides = map[string]bool{
 	"bootstrap.emails_file":                   true,
 	"database.dsn_file":                       true,
 	"amqp.url_file":                           true,
+	"delivery.direct.templates_dir":           true,
 }
 
 // TestExampleListsEveryKey checks that config.example.yaml names every key of the schema.

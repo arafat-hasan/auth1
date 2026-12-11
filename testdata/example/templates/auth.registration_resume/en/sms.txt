@@ -1,0 +1,1 @@
+{{if index . "code"}}Your code to continue signing up is {{index . "code"}}.{{else}}Open this link to continue signing up: {{index . "link"}}{{end}}

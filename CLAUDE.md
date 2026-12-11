@@ -474,3 +474,27 @@ on `body->>'request_id'` (migration `000005`), so a request id names one deliver
 `internal/app/resolver_pg_test.go` (T-12, T-23 by snapshotting the tables) and
 `cmd/auth1/resolver_test.go` (`withResolverCallers`, `regServer.hook`, `sentOf` reads a captured
 message's outbox row).
+
+Direct adapter (TDD-06 §8.2): `internal/adapters/delivery/direct.Adapter` (`direct.New`, refusing a
+missing resolver, templates or logger) resolves `DeliveryRequest.References()` in one call (an
+error retries, an omitted reference drops), renders `Substitute`d variables and sends by the
+channel's `direct.Transport`; no transport, no template or a failed template parks. Every
+`Reason` is a fixed text (with a stage and status at most), never a resolved value or a server's
+reply. `LoadTemplates(fs, defaultLocale)` parses `<type>/<locale>/{subject.txt, body.txt,
+body.html | sms.txt}` once (`missingkey=error`, `html/template` for `body.html`; dot names
+skipped; a partial email set, an unknown file or a parse error refused); `Render` falls back to
+the default locale and refuses a subject that is not one line; `Rendered` prints without its
+text, and `Mail`, `SMS` and their options without the password, the token or the URL's path and query. `Mail` (`NewMail`) is SMTP with TLS 1.2+: port 465 implicit TLS, any other STARTTLS,
+required (nothing after EHLO otherwise); 4xx, network or TLS failures retry, 5xx parks, and a send
+its context ends (or the connection deadline taken from it) is a retry `smtp: timed out`; the
+`Message-ID` comes from the request id. `SMS` (`NewSMS`) POSTs `{to, text, sender}` with a bearer
+token and `Idempotency-Key: <request_id>`, follows no redirect; 2xx sent, 408/429/5xx retry, else
+parked. `loadDirect` in `cmd/auth1/direct.go` (for `config check` and `serve`) loads the templates
+and secret files and refuses a channel in use without its transport (a phone type with empty
+`calling_codes` sends nothing); it warns once per type with no default-locale template (notices
+by email alone when email is in use), which `config check` prints to stderr without failing. `config.Validate` checks `smtp.port`, `smtp.from`,
+`username`/`password_file` together and `sms.url` (https outside development).
+`serveDeps.smtpRootCAs` trusts a test server; `internal/testing/smtptest` is an in-process SMTP
+server (STARTTLS, implicit or none, AUTH PLAIN, scripted `Reply`, `Hang`). The example templates
+are `testdata/example/templates` (`TestExampleTemplatesComplete`); `cmd/auth1/direct_test.go`
+runs `serve` end to end (`directEnv`, `captureStdout` for the logs).

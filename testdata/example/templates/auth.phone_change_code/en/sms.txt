@@ -1,0 +1,1 @@
+Your code to confirm your new phone number is {{.code}}.

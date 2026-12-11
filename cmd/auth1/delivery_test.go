@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -35,7 +36,7 @@ func TestNewDeliveryRefusesCaptureOutsideDevelopment(t *testing.T) {
 		cfg := config.Default()
 		cfg.App.Environment = env
 		cfg.Delivery.Adapter = config.DeliveryCapture
-		d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{})
+		d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}, nil, slog.New(slog.DiscardHandler))
 		if err == nil || !strings.Contains(err.Error(), "delivery.adapter") || d != nil || dev != nil {
 			t.Errorf("%s: newDelivery = %v, %v, %v; want an error naming delivery.adapter", env, d, dev != nil, err)
 		}
@@ -44,13 +45,13 @@ func TestNewDeliveryRefusesCaptureOutsideDevelopment(t *testing.T) {
 	cfg := config.Default()
 	cfg.App.Environment = config.EnvDevelopment
 	cfg.Delivery.Adapter = config.DeliveryCapture
-	d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{})
+	d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}, nil, slog.New(slog.DiscardHandler))
 	if _, ok := d.(*capture.Inbox); !ok || dev == nil || err != nil {
 		t.Errorf("development: newDelivery = %T, %v, %v; want the capture inbox and its routes", d, dev != nil, err)
 	}
 
 	cfg.Delivery.Adapter = config.DeliveryNotification
-	if d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}); d != nil || dev != nil || err != nil {
+	if d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}, nil, slog.New(slog.DiscardHandler)); d != nil || dev != nil || err != nil {
 		t.Errorf("notification: newDelivery = %v, %v, %v; want nothing until WP-44", d, dev != nil, err)
 	}
 }
@@ -103,7 +104,7 @@ func TestServeCaptureInDevelopment(t *testing.T) {
 }
 
 // TestServeRefusesMissingAdapter: serve does not start with a delivery adapter that is not built
-// yet (notification until WP-44, direct until WP-45), since its relay could send nothing.
+// yet (notification until WP-44), since its relay could send nothing.
 func TestServeRefusesMissingAdapter(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
 	restoreDefaults(t)
@@ -113,13 +114,8 @@ func TestServeRefusesMissingAdapter(t *testing.T) {
 		bound.Store(true)
 		return nil, errors.New("must not bind")
 	}}
-	for _, adapter := range []string{"notification", "direct"} {
+	for _, adapter := range []string{"notification"} {
 		env := append(slices.Clone(developmentEnv), "AUTH1_DELIVERY_ADAPTER="+adapter)
-		if adapter == "direct" {
-			// direct needs its settings to pass Validate.
-			env = append(env, "AUTH1_DELIVERY_DIRECT_SMTP_HOST=smtp.example.org", "AUTH1_DELIVERY_DIRECT_SMTP_FROM=a@example.org",
-				"AUTH1_DELIVERY_DIRECT_SMTP_PASSWORD_FILE=go.mod", "AUTH1_DELIVERY_DIRECT_TEMPLATES_DIR=docs")
-		}
 		var out bytes.Buffer
 		err := newTestServeCmd(deps, &out, env, "--config", "config.example.yaml")(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "delivery.adapter: "+adapter+" has no adapter yet") {
