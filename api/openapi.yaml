@@ -388,6 +388,8 @@ paths:
       summary: Second step of a sign-in, with a TOTP code or a recovery code
       description: 'For a flow at `MFA_REQUIRED`. Five wrong codes close the flow. Returns a full session, or a restricted one for a suspended or banned account.'
       security: []
+      parameters:
+        - $ref: '#/components/parameters/UserAgent'
       requestBody:
         required: true
         content:

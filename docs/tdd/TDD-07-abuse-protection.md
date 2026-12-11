@@ -47,20 +47,30 @@ hashing. **Nothing hashes a password before L-1 and L-2 pass.**
 
 ## 3. Second-factor failures (L-11)
 
-`accounts.factor_failures` and `factor_failures_since` form a fixed one-hour window:
+`accounts.factor_failures` and `factor_failures_since` form a fixed window of
+`rate_limits.factor_failures.window` (1 h by default; `$2` below):
 
 ```sql
 UPDATE accounts
-SET factor_failures = CASE WHEN factor_failures_since IS NULL OR factor_failures_since <= now() - interval '1 hour'
+SET factor_failures = CASE WHEN factor_failures_since IS NULL OR factor_failures_since <= now() - $2
                            THEN 1 ELSE factor_failures + 1 END,
-    factor_failures_since = CASE WHEN factor_failures_since IS NULL OR factor_failures_since <= now() - interval '1 hour'
+    factor_failures_since = CASE WHEN factor_failures_since IS NULL OR factor_failures_since <= now() - $2
                            THEN now() ELSE factor_failures_since END
 WHERE id = $1
 RETURNING factor_failures;
 ```
 
-The window covers `[factor_failures_since, factor_failures_since + 1 hour)`. Before any verification, a count at the limit within the window refuses the request. A correct code
-does not reset it. This counter is not the account's `version`; it does not emit events.
+The window covers `[factor_failures_since, factor_failures_since + window)`. Before any
+verification, a count at `rate_limits.factor_failures.limit` within the window refuses the
+request. A correct code does not reset it. This counter is not the account's `version`; it does
+not emit events.
+
+A wrong second-factor code is counted after the verifying transaction has rolled back, in a
+transaction of its own that takes no account lock (`SELECT … FOR UPDATE`): the statement above,
+then, for a flow, its attempt (L-10: `attempts + 1`, closing the flow with reason `attempts` and
+erasing its secrets in the same statement at `mfa.attempts_per_flow`). The `UPDATE` takes the
+account row's lock before the flow's, so the lock order holds (TDD-01 §4.2), and no `version`
+moves.
 
 ## 4. Sign-in throttling and device cookies (L-3)
 

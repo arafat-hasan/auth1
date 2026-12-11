@@ -231,7 +231,7 @@ send's outcome.
 | Notice: email change requested | `auth.notice_email_change_requested` | Email (old address) | `occurred_at` | No |
 | Notice: identifier changed | `auth.notice_identifier_changed` | Email (old address, or the account's email) | `type`, `occurred_at` | No |
 | Notice: MFA enrolled / replaced / removed / reset | `auth.notice_mfa_changed` | Email | `change`, `occurred_at` | No |
-| Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change`, `remaining_codes` | No |
+| Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change` (`used`, `regenerated`), `remaining_codes` | No |
 | Notice: sessions revoked | `auth.notice_sessions_revoked` | Email | `reason`, `occurred_at` | No |
 | Notice: new sign-in *(off by default)* | `auth.notice_new_sign_in` | Email | `client_id`, `user_agent`, `occurred_at` | No |
 

@@ -107,7 +107,7 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 �
 | Input normalisation | Upper-case; drop spaces and hyphens; map `I`, `L` → `1` and `O` → `0` |
 | Stored | `HMAC-SHA256(mac_key, "rcode|" ‖ account_id ‖ "|" ‖ code)` |
 | Use | `UPDATE recovery_codes SET used_at = now() WHERE account_id = $1 AND code_mac = $2 AND used_at IS NULL` (I-18) |
-| After use | Send the `recovery_code_used` notice with the number remaining; `GET /v1/me` shows the count |
+| After use | Send the `notice_recovery_codes` notice (`change: used`) with the number remaining (`remaining_codes`); `GET /v1/me` shows the count |
 
 ### 3.3 Failures
 
@@ -203,7 +203,7 @@ increments (TDD-06 §2).
 
 `POST /v1/me/recovery-codes` (`current_password`, `second_factor`):
 1. Refuse with `409 MFA_STATE_INVALID` if the account has no confirmed TOTP. Reauthenticate.
-2. `[tx]`: delete the old batch, insert a new one, and send the `recovery_codes_regenerated` notice.
+2. `[tx]`: delete the old batch, insert a new one, and send the `notice_recovery_codes` notice (`change: regenerated`).
 3. Answer `200` with the codes and `Cache-Control: no-store`.
 
 ### 5.4 Removing MFA
