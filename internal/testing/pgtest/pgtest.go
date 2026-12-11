@@ -81,16 +81,24 @@ type instance struct {
 //	func TestMain(m *testing.M) { pgtest.Main(m) }
 //
 // A failure to remove the container fails the run, so a leak is not missed.
-func Main(m *testing.M) {
+func Main(m *testing.M) { os.Exit(Run(m.Run)) }
+
+// Run is Main for a TestMain that combines helpers: it runs run, the package's tests, removes the
+// shared container and returns the exit code. For example, with rabbitmqtest:
+//
+//	func TestMain(m *testing.M) {
+//		os.Exit(pgtest.Run(func() int { return rabbitmqtest.Run(m.Run) }))
+//	}
+func Run(run func() int) int {
 	inMain.Store(true)
-	code := m.Run()
+	code := run()
 	if err := stopShared(); err != nil {
 		fmt.Fprintf(os.Stderr, "pgtest: %v\n", err)
 		if code == 0 {
 			code = 1
 		}
 	}
-	os.Exit(code)
+	return code
 }
 
 // stopShared closes the shared container's admin connection and removes the container, if the

@@ -54,7 +54,7 @@ type claimedRow struct {
 }
 
 // Claim implements app.DeliveryOutbox.
-func (o *DeliveryOutbox) Claim(ctx context.Context, n int, lease time.Duration) (app.DeliveryClaim, error) {
+func (o *DeliveryOutbox) Claim(ctx context.Context, n int, leaseFor time.Duration) (app.DeliveryClaim, error) {
 	var out app.DeliveryClaim
 	err := o.uow.Do(ctx, func(ctx context.Context) error {
 		out = app.DeliveryClaim{}
@@ -101,6 +101,10 @@ func (o *DeliveryOutbox) Claim(ctx context.Context, n int, lease time.Duration) 
 		if err != nil {
 			return err
 		}
+		var lease time.Time
+		if err := db.NewRaw("SELECT now() + ? * interval '1 microsecond'", leaseFor.Microseconds()).Scan(ctx, &lease); err != nil {
+			return fmt.Errorf("lease deliveries: %w", err)
+		}
 		var leased []uuid.UUID
 		for _, d := range ok {
 			if d.challenge != uuid.Nil && !open[d.challenge] {
@@ -109,8 +113,8 @@ func (o *DeliveryOutbox) Claim(ctx context.Context, n int, lease time.Duration) 
 			}
 			leased = append(leased, d.row.ID)
 			out.Rows = append(out.Rows, app.ClaimedDelivery{
-				Attempt: d.row.Attempts + 1,
-				Row:     app.DeliveryRow{ID: d.row.ID, AccountID: d.row.Subject.UUID, Request: d.req},
+				Attempt: d.row.Attempts + 1, Lease: lease,
+				Row: app.DeliveryRow{ID: d.row.ID, AccountID: d.row.Subject.UUID, Request: d.req},
 			})
 		}
 		for lastError, ids := range finish {
@@ -125,8 +129,8 @@ func (o *DeliveryOutbox) Claim(ctx context.Context, n int, lease time.Duration) 
 		}
 		if len(leased) > 0 {
 			if _, err := db.NewRaw(`
-				UPDATE outbox SET attempts = attempts + 1, next_attempt_at = now() + ? * interval '1 microsecond'
-				WHERE id = ANY(?)`, lease.Microseconds(), pgdialect.Array(leased)).Exec(ctx); err != nil {
+				UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ?
+				WHERE id = ANY(?)`, lease, pgdialect.Array(leased)).Exec(ctx); err != nil {
 				return fmt.Errorf("lease deliveries: %w", err)
 			}
 		}
@@ -234,15 +238,25 @@ func (o *DeliveryOutbox) Park(ctx context.Context, c app.ClaimedDelivery, reason
 
 // finish applies set to the claimed row while it is still leased to c, or returns ErrClaimLost.
 func (o *DeliveryOutbox) finish(ctx context.Context, c app.ClaimedDelivery, set string, args ...any) error {
-	args = append(args, c.Row.ID, c.Attempt)
-	res, err := Conn(ctx, o.db).NewRaw(`UPDATE outbox SET `+set+`
-		WHERE id = ? AND attempts = ? AND published_at IS NULL AND parked_at IS NULL`, args...).Exec(ctx)
+	return finishLeased(ctx, Conn(ctx, o.db), "delivery", c.Row.ID, c.Attempt, c.Lease, set, args...)
+}
+
+// finishLeased applies set to the destination's row id while it is still leased to the claim
+// that set attempts to attempt and next_attempt_at to lease, or returns app.ErrClaimLost. The
+// lease time keeps a stale claim fenced after an operator's retry has reset attempts.
+func finishLeased(ctx context.Context, db bun.IDB, destination string, id uuid.UUID, attempt int, lease time.Time,
+	set string, args ...any,
+) error {
+	args = append(args, id, destination, attempt, lease)
+	res, err := db.NewRaw(`UPDATE outbox SET `+set+`
+		WHERE id = ? AND destination = ? AND attempts = ? AND next_attempt_at = ?
+		  AND published_at IS NULL AND parked_at IS NULL`, args...).Exec(ctx)
 	if err != nil {
-		return fmt.Errorf("record delivery outcome: %w", err)
+		return fmt.Errorf("record %s outcome: %w", destination, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("record delivery outcome: %w", err)
+		return fmt.Errorf("record %s outcome: %w", destination, err)
 	}
 	if n == 0 {
 		return app.ErrClaimLost

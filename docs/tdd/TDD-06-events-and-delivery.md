@@ -59,14 +59,37 @@ FOR UPDATE SKIP LOCKED;
 
 A row is claimable only if no earlier unpublished event of its account exists, **including a parked
 one** (I-8). Two replicas never publish one account's events out of order: the earlier row is
-either locked by the other replica, which makes the later row unclaimable, or already published.
+either leased to the other replica, which makes the later row unclaimable, or already published.
 
-For each claimed row, in its own small transaction:
-1. Publish with publisher confirms (timeout 5 s *(cfg)*).
-2. **On confirm:** set `published_at`.
-3. **On failure:** `attempts + 1`, `next_attempt_at = now() + backoff(attempts)`, and `last_error`.
-   - The backoff is exponential with ±20% jitter, from 1 s to 5 min.
-   - At `outbox.max_attempts` (20 *(cfg)*), set `parked_at` and alert.
+As for deliveries (§3.2), the claim is a lease and no transaction is open during the publish (SDD
+§6.3):
+- **Claim**, in one short transaction: the query above, then `attempts = attempts + 1` and
+  `next_attempt_at = now() + lease` on the claimed rows, and commit. A leased row is still
+  unpublished, so the later rows of its account stay unclaimable until it is published.
+- **Publish** outside any transaction, with publisher confirms (timeout `outbox.publish_timeout`,
+  5 s *(cfg)*).
+- **Record** the outcome in a second short transaction, only if `attempts` and `next_attempt_at`
+  are still the values the claim set (an operator's retry resets `attempts`, so the lease's end
+  keeps a stale claim from matching a later one):
+  1. **On confirm:** set `published_at`.
+  2. **On a nack:** `next_attempt_at = now() + backoff(attempts)`, and `last_error`.
+     - The backoff is exponential with ±20% jitter, from 1 s to 5 min.
+     - At `outbox.max_attempts` (20 *(cfg)*), set `parked_at` and alert.
+  3. **On an outage** (below): as on a nack, but `attempts - 1`, giving the claim's attempt back.
+  4. **On an event that cannot be published** (a type outside the catalogue, data the broker
+     cannot take): set `parked_at` at once.
+
+A relay that dies after the broker confirmed, before it recorded the outcome, leaves the row
+leased; when the lease ends another replica publishes it again with the same `id` (at least once,
+SDD R-2).
+
+**Broker down.** While the publisher is not connected to the broker, or the broker blocks it
+(`connection.blocked`, under a resource alarm), the relay claims no event: events wait in the outbox
+and go out in order when the broker is back (SDD §13). A publish that loses the connection, gets no
+confirm in time, or whose send the broker stops reading is the same outage. `publish_timeout` bounds
+the send as well as the confirm: a send still blocked when it passes closes the connection, and the
+publisher reconnects. An outage gives its attempt back (Record, step 3), so it never counts toward
+`max_attempts` and never parks an event.
 
 **Operator commands:**
 - `auth1 outbox list --parked`
@@ -84,8 +107,8 @@ Deliveries need no order, so the claim is a lease and no transaction is open dur
   `attempts = attempts + 1` and `next_attempt_at = now() + lease` on the rest, and commit. No other
   replica claims a leased row until the lease ends.
 - **Send** outside any transaction (step 2).
-- **Record** the outcome (step 3) in a second short transaction, only if `attempts` is still the
-  claimed value. A relay that dies mid-send leaves the row leased; when the lease ends another
+- **Record** the outcome (step 3) in a second short transaction, only if `attempts` and
+  `next_attempt_at` are still the values the claim set, as for events. A relay that dies mid-send leaves the row leased; when the lease ends another
   replica sends it again with the same `request_id`, the idempotency key. Delivery is at least once.
 
 1. **Drop what can no longer work.** For a secret-bearing row (its `request_id` names a challenge), if the challenge is not open (closed, expired, out of attempts, or purged; as in §6 rule 2), mark it published with `last_error = 'dropped: challenge closed'` and do not send. A notice is dropped after 24 h.
@@ -109,7 +132,9 @@ remains as the safety net.
 - `message_id` = the event id;
 - persistent delivery mode;
 - routing key = `type`;
-- the exchange is `events.exchange` (topic, durable).
+- the exchange is `events.exchange` (topic, durable). auth1 declares it (topic, durable, not
+  auto-delete) when it connects; an existing exchange of another kind or durability fails the
+  connection, naming the exchange.
 
 | Attribute | Value |
 |---|---|
@@ -118,7 +143,7 @@ remains as the safety net.
 | `source` | `events.source` (default `/auth1`) |
 | `type` | Below |
 | `subject` | The account id |
-| `time` | The transaction's commit time, RFC 3339 UTC |
+| `time` | The writing transaction's time (the row's `created_at`), RFC 3339 UTC |
 | `datacontenttype` | `application/json` |
 | `dataversion` | Extension. Integer version of `data`'s schema, from 1 |
 | `accountversion` | Extension. The row's `account_version` |
@@ -293,4 +318,4 @@ the resolver (§6).
 ## 10. To be detailed
 
 - The exact `DeliveryRequest` JSON schema, aligned with the notification service (SDD O-1).
-- Dead-lettering on the broker side (the product's concern), and whether auth1 declares the exchange or expects it to exist.
+- Dead-lettering on the broker side (the product's concern).

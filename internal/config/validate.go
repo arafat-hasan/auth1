@@ -221,6 +221,9 @@ func (v *validator) optionalFile(path, file string) {
 // pool, where zero would mean no limit on connections or no wait for one, and for the Argon2id
 // settings, where it would mean no hash, no slot or no wait for one. These apply in every
 // environment.
+// maxPublishTimeout is outbox.publish_timeout's ceiling: well within the event relay's 30 s lease.
+const maxPublishTimeout = 20 * time.Second
+
 func (v *validator) ranges() {
 	for path, val := range flatten(*v.c) {
 		var negative bool
@@ -247,6 +250,8 @@ func (v *validator) ranges() {
 		"otp.resend_after":                          c.OTP.ResendAfter,
 		"links.verification_ttl":                    c.Links.VerificationTTL,
 		"flows.pending_registration_ttl":            c.Flows.PendingRegistrationTTL,
+		"outbox.poll_interval":                      c.Outbox.PollInterval,
+		"outbox.publish_timeout":                    c.Outbox.PublishTimeout,
 	} {
 		if d == 0 {
 			v.add(path, "must be above 0")
@@ -264,6 +269,16 @@ func (v *validator) ranges() {
 	}
 	if c.OTP.MaxSendsPerHour == 0 {
 		v.add("otp.max_sends_per_hour", "must be above 0") // else no code is ever sent (TDD-07 L-7)
+	}
+	if c.Outbox.BatchSize == 0 {
+		v.add("outbox.batch_size", "must be above 0")
+	}
+	if c.Outbox.MaxAttempts == 0 {
+		v.add("outbox.max_attempts", "must be above 0")
+	}
+	// A publish and its outcome write must end within the event relay's 30 s lease (TDD-06 §3.1).
+	if c.Outbox.PublishTimeout > maxPublishTimeout {
+		v.add("outbox.publish_timeout", "%v is above the ceiling of %v", c.Outbox.PublishTimeout, maxPublishTimeout)
 	}
 	if c.Database.MaxConns == 0 {
 		v.add("database.max_conns", "must be above 0")

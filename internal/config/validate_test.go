@@ -410,6 +410,19 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"passwords.argon2.max_concurrent"}},
 		{name: "zero argon2 queue timeout", change: func(c *Config) { c.Passwords.Argon2.QueueTimeout = 0 },
 			want: []string{"passwords.argon2.queue_timeout"}},
+		// The relays need a poll, a batch and an attempt budget, and a publish must fit in an
+		// event's 30 s lease with its outcome write (TDD-06 §3.1).
+		{name: "zero outbox poll interval", change: func(c *Config) { c.Outbox.PollInterval = 0 },
+			want: []string{"outbox.poll_interval"}},
+		{name: "zero outbox batch size", change: func(c *Config) { c.Outbox.BatchSize = 0 },
+			want: []string{"outbox.batch_size"}},
+		{name: "zero outbox max attempts", change: func(c *Config) { c.Outbox.MaxAttempts = 0 },
+			want: []string{"outbox.max_attempts"}},
+		{name: "zero publish timeout", change: func(c *Config) { c.Outbox.PublishTimeout = 0 },
+			want: []string{"outbox.publish_timeout"}},
+		{name: "publish timeout at its ceiling", change: func(c *Config) { c.Outbox.PublishTimeout = 20 * time.Second }},
+		{name: "publish timeout above its ceiling", change: func(c *Config) { c.Outbox.PublishTimeout = 21 * time.Second },
+			want: []string{"outbox.publish_timeout"}},
 
 		// Password lengths that would refuse every password, in every environment.
 		{name: "password min_length equal to max_length", change: func(c *Config) {

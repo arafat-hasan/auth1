@@ -62,6 +62,8 @@ type Proxy struct {
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
+	// resume is non-nil while the proxy is paused, and closed when it resumes.
+	resume chan struct{}
 }
 
 // NewProxy listens on a local port and forwards to target until Close.
@@ -112,7 +114,7 @@ func (p *Proxy) forward(c net.Conn) {
 		_, _ = io.Copy(dst, src)
 		done <- struct{}{}
 	}
-	go pipe(up, c)
+	go pipe(up, pausable{p, c})
 	go pipe(c, up)
 	<-done
 	_ = c.Close()
@@ -137,10 +139,52 @@ func (p *Proxy) untrack(cs ...net.Conn) {
 	}
 }
 
-// DropAll closes every forwarded connection.
+// Pause stops reading from clients, as a peer that stops reading does: once the buffers fill, a
+// client's writes block. The target's replies still reach the clients. Resume, DropAll and Close
+// end it.
+func (p *Proxy) Pause() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.resume == nil {
+		p.resume = make(chan struct{})
+	}
+}
+
+// Resume undoes Pause.
+func (p *Proxy) Resume() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.resumeLocked()
+}
+
+func (p *Proxy) resumeLocked() {
+	if p.resume != nil {
+		close(p.resume)
+		p.resume = nil
+	}
+}
+
+// pausable reads from a client, waiting while the proxy is paused.
+type pausable struct {
+	p *Proxy
+	net.Conn
+}
+
+func (r pausable) Read(b []byte) (int, error) {
+	r.p.mu.Lock()
+	resume := r.p.resume
+	r.p.mu.Unlock()
+	if resume != nil {
+		<-resume
+	}
+	return r.Conn.Read(b)
+}
+
+// DropAll closes every forwarded connection, ending a pause.
 func (p *Proxy) DropAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.resumeLocked()
 	for c := range p.conns {
 		_ = c.Close()
 	}
