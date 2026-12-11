@@ -256,7 +256,7 @@ send's outcome.
 | Notice: email change requested | `auth.notice_email_change_requested` | Email (old address) | `occurred_at` | No |
 | Notice: identifier changed | `auth.notice_identifier_changed` | Email (old address, or the account's email) | `type`, `occurred_at` | No |
 | Notice: MFA enrolled / replaced / removed / reset | `auth.notice_mfa_changed` | Email | `change`, `occurred_at` | No |
-| Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change`, `remaining_codes` | No |
+| Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change` (`used`, `regenerated`), `remaining_codes` | No |
 | Notice: sessions revoked | `auth.notice_sessions_revoked` | Email | `reason`, `occurred_at` | No |
 | Notice: new sign-in *(off by default)* | `auth.notice_new_sign_in` | Email | `client_id`, `user_agent`, `occurred_at` | No |
 
@@ -278,11 +278,27 @@ the resolver (§6).
 
 ### 8.2 `direct`
 
-- **Resolution.** The relay resolves the references itself, in process, under the same rules as §6, just before sending.
-- **Templates:** `templates_dir/<type>/<locale>/` holds `subject.txt`, `body.txt` and `body.html` for email, and `sms.txt` for SMS. Rendered with `text/template` and `html/template`; a missing locale falls back to `locales.default`.
-- **Email:** SMTP with mandatory STARTTLS (or implicit TLS on 465), and authentication from a mounted secret.
-- **SMS:** a generic HTTP provider, `POST {to, text, sender}` with a bearer token from a mounted secret. Provider-specific shapes need their own small adapter.
-- Neither the rendered message nor the resolved values are logged.
+- **Resolution.** The relay resolves the references itself, in process, under the same rules as §6, just before sending. A reference left unresolved drops the message, as in §3.2 step 1.
+- **Templates:**
+  - `templates_dir/<type>/<locale>/` holds `subject.txt`, `body.txt` and `body.html` for email, and `sms.txt` for SMS. All of a channel's files are required.
+  - They are rendered with `text/template`, `html/template` for `body.html`, and a missing key is an error.
+  - A template sees the request's variables by name, resolved: `{{.code}}`, `{{.link}}`.
+  - A locale with no template for the channel falls back to `locales.default`. A rendered subject must be one line; the final line breaks of a subject and of an SMS (an editor's, at the end of the file) are dropped.
+  - The directory is read once at start-up: a locale directory with a file missing, or a template that does not parse, refuses start-up. A configured message type with no template in `locales.default` is a warning (printed by `config check` too), and its sends are parked.
+- **Email:**
+  - SMTP over TLS 1.2 or later, with the certificate checked for `smtp.host`: STARTTLS on any port but 465, and implicit TLS on 465.
+  - A server that does not offer STARTTLS is sent nothing: no `MAIL FROM`.
+  - Authentication (`AUTH PLAIN`) uses `smtp.username` and the mounted `password_file`, only over TLS.
+  - The message is `multipart/alternative` (text, then HTML), with a Q-encoded subject and `Message-ID: <request_id@from domain>` (any character of the request id but a letter, a digit, `-` or `.` written as `.`), so a re-send after a lost lease carries the same id. An address or header holding CR or LF is refused.
+- **SMS:** a generic HTTP provider. Provider-specific shapes need their own small adapter.
+  - `POST` to `sms.url` with the JSON body `{to, text, sender}`, `Content-Type: application/json`, `Authorization: Bearer <token>` (from the mounted `token_file`) and `Idempotency-Key: <request_id>`.
+  - Redirects are not followed, and the response body is ignored.
+- **Outcomes** (§3.2):
+  - SMTP: a reply below 400 is sent; a 4xx reply or a network or TLS failure is retry; a 5xx reply, or no STARTTLS, is parked.
+  - HTTP: a 2xx is sent; 408, 429, a 5xx or a network failure is retry; any other status, a redirect included, is parked.
+  - No template for the type in either locale, a template that fails to render, an unknown channel, or no transport for the channel, is parked.
+  - The context bounds the dial, the TLS handshake and every command or request; a send it ends is a retry.
+- Neither the rendered message, the resolved values, nor the server's reply text is logged or kept in `last_error`: each outcome's reason is a fixed string. The SMTP password and the SMS token never print: the transports and their options format and log without them, and the SMS URL as its scheme and host alone.
 
 ### 8.3 `capture`
 

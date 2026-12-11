@@ -243,6 +243,37 @@ func (r *Flows) Cancel(ctx context.Context, id uuid.UUID, reason flow.CloseReaso
 	return r.close(ctx, "cancel flow", id, "cancelled_at", reason)
 }
 
+// FailAttempt implements app.Flows: one conditional statement, flow row before challenge rows
+// (I-5, G-5). Under READ COMMITTED a concurrent attempt waits for the row and re-checks the
+// condition on the version it committed, so exactly maxAttempts attempts count (L-10).
+func (r *Flows) FailAttempt(ctx context.Context, f flow.Flow, maxAttempts int) (attempts int, closed, ok bool, err error) {
+	t := txFrom(ctx)
+	if t == nil {
+		return 0, false, false, fmt.Errorf("count flow attempt: %w", ErrNoTransaction)
+	}
+	err = t.tx.QueryRowContext(ctx, `
+		WITH f AS (
+			UPDATE flows SET attempts = attempts + 1,
+				cancelled_at = CASE WHEN attempts + 1 >= ? THEN now() END,
+				close_reason = CASE WHEN attempts + 1 >= ? THEN 'attempts' END,
+				pending_secret = CASE WHEN attempts + 1 >= ? THEN NULL ELSE pending_secret END
+			WHERE id = ? AND account_id = ? AND handle_hash = ? AND attempts < ?
+			  AND completed_at IS NULL AND cancelled_at IS NULL AND expires_at > now()
+			RETURNING id, attempts, cancelled_at IS NOT NULL AS closed),
+		c AS (
+			UPDATE challenges SET closed_at = now(), secret = NULL
+			WHERE flow_id IN (SELECT id FROM f WHERE closed) AND closed_at IS NULL)
+		SELECT attempts, closed FROM f`,
+		maxAttempts, maxAttempts, maxAttempts, f.ID, f.AccountID, f.HandleHash, maxAttempts).Scan(&attempts, &closed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, false, nil
+	}
+	if err != nil {
+		return 0, false, false, fmt.Errorf("count flow attempt: %w", err)
+	}
+	return attempts, closed, true, nil
+}
+
 // close sets column (completed_at or cancelled_at) of the open flow with reason, erasing its
 // pending secret, and closes its open challenges, erasing their secrets: one statement, flow row
 // before challenge rows (I-5, G-5).

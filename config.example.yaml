@@ -120,7 +120,7 @@ delivery:
   direct:
     smtp: { host: "", port: 587, from: "", username: "", password_file: "" }   # mail server for the direct adapter
     sms: { url: "", sender: "", token_file: "" }   # SMS gateway for the direct adapter
-    templates_dir: /config/templates      # message templates for the direct adapter
+    templates_dir: testdata/example/templates   # default /config/templates; message templates for the direct adapter: <type>/<locale>/{subject.txt, body.txt, body.html | sms.txt}
   retired_address_window: 168h            # a retired identifier stays reserved this long
   notices:
     new_sign_in: false                    # notify on every completed sign-in

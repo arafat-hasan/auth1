@@ -382,6 +382,25 @@ The device cookie is `app.DeviceCookies` over `app.DeviceMAC` (`crypto.DeviceMAC
 `startSignInServer` (the `secure` client with `mfa: required`, a Redis of its own, the notice on)
 and `account`, which activates a registered account and grants `user` in SQL until WP-54.
 
+Second factor (TDD-03 §3, TDD-07 §3): `internal/domain/mfa` is RFC 6238 (`Step`, `Code`, `Match`:
+exactly six ASCII digits, every step within the skew compared in constant time, the highest
+match returned; `FuzzMatch`) and `NormaliseRecoveryCode`. `app.SecondFactor` (`NewSecondFactor`;
+`newSecondFactor` in `cmd/auth1/signin.go` from `mfa.*` and `rate_limits.factor_failures`; also
+for WP-54/60/61) has `Limited` (L-11, checked on an unlocked read and again under the lock),
+`Verify` (in the caller's transaction under the account lock: `AcceptTOTPStep`, I-19, or
+`UseRecoveryCode`, I-18, plus the `notice_recovery_codes` notice), `Fail` and `Answer` (past
+L-11, `Retry-After` is the rest of the window `Fail` reports in `Since`). A wrong code rolls the
+verifying transaction back; `Fail` then counts `Accounts.FailFactor` (a transaction, no account
+lock, no `version` move) and `Flows.FailAttempt` (one conditional statement; at
+`mfa.attempts_per_flow` it cancels the flow `attempts`, erasing secrets; L-10).
+`SignIn.SecondFactor` serves `POST /v1/sessions/mfa` (`completeSignIn`, which declares
+`User-Agent`); under the locks it re-checks L-11 and `decide`s the sign-in before any code is
+verified, so such a refusal is audited and nothing is used or counted. The handler refuses a
+`second_factor` outside the `oneOf` with `422` itself. Tests:
+`internal/app/secondfactor_env_pg_test.go` (`newMFAEnv`: real repositories, a fake clock,
+`lockCounter`), `internal/app/signin_mfa_replicas_pg_test.go` (`replica` for R-3) and
+`cmd/auth1/signin_mfa_test.go` (`totpCode`, `recoveryCodes`, `mfaHandle`, `complete`).
+
 Service callers (TDD-05 §1, §3): `internal/http/middleware/caller.Resolver` is in
 `server.Options.APIMiddleware` after `middleware.RateLimit`. It finds the operation before dispatch
 with `gen.Match(basePath)` (by route pattern; `gen.ServiceRoute` is built on it; the schemes are
@@ -475,6 +494,30 @@ on `body->>'request_id'` (migration `000005`), so a request id names one deliver
 `internal/app/resolver_pg_test.go` (T-12, T-23 by snapshotting the tables) and
 `cmd/auth1/resolver_test.go` (`withResolverCallers`, `regServer.hook`, `sentOf` reads a captured
 message's outbox row).
+
+Direct adapter (TDD-06 §8.2): `internal/adapters/delivery/direct.Adapter` (`direct.New`, refusing a
+missing resolver, templates or logger) resolves `DeliveryRequest.References()` in one call (an
+error retries, an omitted reference drops), renders `Substitute`d variables and sends by the
+channel's `direct.Transport`; no transport, no template or a failed template parks. Every
+`Reason` is a fixed text (with a stage and status at most), never a resolved value or a server's
+reply. `LoadTemplates(fs, defaultLocale)` parses `<type>/<locale>/{subject.txt, body.txt,
+body.html | sms.txt}` once (`missingkey=error`, `html/template` for `body.html`; dot names
+skipped; a partial email set, an unknown file or a parse error refused); `Render` falls back to
+the default locale and refuses a subject that is not one line; `Rendered` prints without its
+text, and `Mail`, `SMS` and their options without the password, the token or the URL's path and query. `Mail` (`NewMail`) is SMTP with TLS 1.2+: port 465 implicit TLS, any other STARTTLS,
+required (nothing after EHLO otherwise); 4xx, network or TLS failures retry, 5xx parks, and a send
+its context ends (or the connection deadline taken from it) is a retry `smtp: timed out`; the
+`Message-ID` comes from the request id. `SMS` (`NewSMS`) POSTs `{to, text, sender}` with a bearer
+token and `Idempotency-Key: <request_id>`, follows no redirect; 2xx sent, 408/429/5xx retry, else
+parked. `loadDirect` in `cmd/auth1/direct.go` (for `config check` and `serve`) loads the templates
+and secret files and refuses a channel in use without its transport (a phone type with empty
+`calling_codes` sends nothing); it warns once per type with no default-locale template (notices
+by email alone when email is in use), which `config check` prints to stderr without failing. `config.Validate` checks `smtp.port`, `smtp.from`,
+`username`/`password_file` together and `sms.url` (https outside development).
+`serveDeps.smtpRootCAs` trusts a test server; `internal/testing/smtptest` is an in-process SMTP
+server (STARTTLS, implicit or none, AUTH PLAIN, scripted `Reply`, `Hang`). The example templates
+are `testdata/example/templates` (`TestExampleTemplatesComplete`); `cmd/auth1/direct_test.go`
+runs `serve` end to end (`directEnv`, `captureStdout` for the logs).
 
 Events (TDD-06 §3.1, §4): `app.EventTypes` / `app.EventDataVersion` are the catalogue of the 14
 types (`test/contract` keeps it equal to `api/asyncapi.yaml`'s messages). `postgres.EventOutbox`

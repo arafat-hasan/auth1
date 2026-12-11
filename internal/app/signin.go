@@ -62,6 +62,7 @@ type SignInDeps struct {
 	Limits     *RateLimits
 	Access     AccessIssuer
 	Devices    *DeviceCookies
+	Factors    *SecondFactor
 	IDs        IDGenerator
 	Clock      Clock
 	Rand       io.Reader // crypto/rand.Reader outside tests
@@ -77,7 +78,7 @@ func (d SignInDeps) missing() []string {
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
 		{"Sessions", d.Sessions == nil}, {"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil},
 		{"Audit", d.Audit == nil}, {"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil},
-		{"Limits", d.Limits == nil}, {"Access", d.Access == nil}, {"Devices", d.Devices == nil},
+		{"Limits", d.Limits == nil}, {"Access", d.Access == nil}, {"Devices", d.Devices == nil}, {"Factors", d.Factors == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	}
 	var out []string

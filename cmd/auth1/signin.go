@@ -54,17 +54,38 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 			BodyTransport: c.RefreshTransport == config.RefreshBody,
 		}
 	}
+	uow, flows := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing), postgres.NewFlows(p.db, fc, bidx)
+	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,
+	})
+	if err != nil {
+		return nil, err
+	}
 	f := cfg.RateLimits.SignInFailures
 	return app.NewSignIn(app.SignInDeps{
-		UnitOfWork: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
-		Accounts:   accounts, Flows: postgres.NewFlows(p.db, fc, bidx), Sessions: postgres.NewSessions(p.db, fc),
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Sessions: postgres.NewSessions(p.db, fc),
 		Throttles: postgres.NewSignInThrottles(p.db), Notices: notices, Audit: postgres.NewAudit(p.db),
 		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Access: issuer, Devices: devices,
-		IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,
+		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,
 	}, app.SignInOptions{
 		Clients: clients, FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,
 		AbsoluteTTL: cfg.Tokens.RefreshAbsoluteTTL, KnownDeviceWindow: knownDeviceWindow,
 		RestrictedSignIn: cfg.Statuses.RestrictedSignIn,
 		Throttle:         account.ThrottlePolicy{Threshold: f.Threshold, FirstDelay: f.FirstDelay, MaxDelay: f.MaxDelay},
+	})
+}
+
+// newSecondFactor builds the second factor (TDD-03 §3, TDD-07 §3) from mfa.totp.skew_steps,
+// mfa.attempts_per_flow and rate_limits.factor_failures, with the MAC under macKey; d gives the
+// rest of its ports.
+func newSecondFactor(cfg *config.Config, macKey crypto.Key, d app.SecondFactorDeps) (*app.SecondFactor, error) {
+	mac, err := crypto.NewMAC(macKey)
+	if err != nil {
+		return nil, err
+	}
+	d.MAC = mac
+	return app.NewSecondFactor(d, app.SecondFactorOptions{
+		SkewSteps: cfg.MFA.TOTP.SkewSteps, AttemptsPerFlow: cfg.MFA.AttemptsPerFlow,
+		Limit: account.FactorLimit{Limit: cfg.RateLimits.FactorFailures.Limit, Window: cfg.RateLimits.FactorFailures.Window},
 	})
 }

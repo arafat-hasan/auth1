@@ -1,0 +1,5 @@
+Hello {{.display_name}},
+
+You have been invited to create an account. Open this link to accept:
+
+{{.link}}

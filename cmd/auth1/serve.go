@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -66,6 +67,8 @@ type serveDeps struct {
 	jobEvery time.Duration
 	// jwksClient fetches service clients' jwks_uri; nil uses clientkeys.HTTPClient.
 	jwksClient *http.Client
+	// smtpRootCAs verify the direct adapter's mail server; nil uses the system roots.
+	smtpRootCAs *x509.CertPool
 }
 
 func defaultServeDeps() serveDeps {
@@ -145,6 +148,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
+	directParts, problems := loadDirect(cfg, registry, types, deps.smtpRootCAs, logger)
+	if len(problems) > 0 {
+		return printProblems(cmd.ErrOrStderr(), problems)
+	}
 	publisher, err := loadPublisher(cfg, logger)
 	if err != nil {
 		return err
@@ -217,7 +224,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if deps.resolver != nil {
 		inProcess = deps.resolver
 	}
-	delivery, devRoutes, err := newDelivery(cfg, inProcess, system.Clock{})
+	delivery, devRoutes, err := newDelivery(cfg, inProcess, system.Clock{}, directParts, logger)
 	if err != nil {
 		return err
 	}

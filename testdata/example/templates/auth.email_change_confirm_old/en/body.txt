@@ -1,0 +1,5 @@
+Open this link to confirm that your email address is changing:
+
+{{.link}}
+
+If this was not you, change your password and contact support.
