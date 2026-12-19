@@ -27,6 +27,7 @@ import (
 type RegistrationClient struct {
 	ID               string
 	SelfRegistration bool
+	DefaultRoles     []string // granted when a registration through the client completes
 }
 
 // RegistrationOptions are the registration settings from configuration. The resend rules are the
@@ -61,6 +62,13 @@ type RegistrationDeps struct {
 	Rand       io.Reader // crypto/rand.Reader outside tests
 	MAC        MAC
 	Logger     *slog.Logger // for what cannot be answered or audited, such as a lost audit entry
+	SignIn     SignInStepper
+}
+
+// SignInStepper decides a sign-in's second step after its first factor (TDD-03 §3.4), inside the
+// caller's transaction: *SignIn.
+type SignInStepper interface {
+	AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (SignInResult, error)
 }
 
 // missing returns the names of the fields of d that are nil.
@@ -73,7 +81,7 @@ func (d RegistrationDeps) missing() []string {
 		{"Challenges", d.Challenges == nil}, {"Outbox", d.Outbox == nil}, {"Audit", d.Audit == nil},
 		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Limits", d.Limits == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"MAC", d.MAC == nil},
-		{"Logger", d.Logger == nil},
+		{"Logger", d.Logger == nil}, {"SignIn", d.SignIn == nil},
 	}
 	var out []string
 	for _, f := range fields {
@@ -107,15 +115,20 @@ func NewRegistration(d RegistrationDeps, o RegistrationOptions) (*Registration, 
 		return nil, errors.New("registration: the factor failure limit and window must be above 0")
 	}
 	o.Clients, o.Locales = maps.Clone(o.Clients), slices.Clone(o.Locales)
+	for id, c := range o.Clients {
+		c.DefaultRoles = slices.Clone(c.DefaultRoles)
+		o.Clients[id] = c
+	}
 	return &Registration{d: d, o: o}, nil
 }
 
 // The audit actions of the registration steps.
 const (
-	auditRegistrationStart   = "registration.start"
-	auditRegistrationVerify  = "registration.verify"
-	auditRegistrationResend  = "registration.resend"
-	auditVerificationConfirm = "verification_link.confirm"
+	auditRegistrationStart    = "registration.start"
+	auditRegistrationVerify   = "registration.verify"
+	auditRegistrationResend   = "registration.resend"
+	auditVerificationConfirm  = "verification_link.confirm"
+	auditRegistrationComplete = "registration.complete"
 )
 
 // StartRegistration is a request to start a registration (POST /v1/registrations). It formats and
@@ -733,4 +746,111 @@ func withVerified(s flow.State, idType string) flow.State {
 // challengeClosed is the answer to every miss (I-20), with the text flow.Verify gives.
 func challengeClosed() error {
 	return &domain.Error{Code: domain.CodeChallengeClosed, Detail: "the challenge is closed"}
+}
+
+// CompleteRegistration completes a registration (POST /v1/registrations/{flowId}/complete). It
+// formats and logs without its handle.
+type CompleteRegistration struct {
+	FlowID    uuid.UUID
+	Handle    flow.Secret
+	UserAgent string
+	IP        netip.Addr
+}
+
+// String describes the request without its handle.
+func (c CompleteRegistration) String() string {
+	return fmt.Sprintf("CompleteRegistration{flow: %s}", c.FlowID)
+}
+
+// GoString is String.
+func (c CompleteRegistration) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c CompleteRegistration) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c CompleteRegistration) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// Complete completes a registration whose identifiers are all verified (TDD-02 §3). One
+// transaction locks the account, the flow and its challenges (G-5); the account must still be
+// pending, else CHALLENGE_CLOSED, and the flow must have no pending type, else
+// VERIFICATION_INCOMPLETE. It activates the account, grants the client's default roles, completes
+// the flow, emits account.registered and audits, then decides the sign-in's second step in the
+// same transaction, the registration counting as a password first factor: MFA_ENROLMENT_REQUIRED
+// on a client with mfa: required (no session, I-16), else the tokens. Only registration flows
+// complete here; an invitation flow is CHALLENGE_CLOSED until invitations are accepted (WP-75).
+func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (SignInResult, error) {
+	const op = "complete registration"
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditRegistrationComplete, IP: cmd.IP,
+		UserAgent: userAgent(cmd.UserAgent)}
+	f, err := r.findFlow(ctx, cmd.FlowID, cmd.Handle)
+	if err != nil {
+		return SignInResult{}, r.fail(ctx, entry, op, err)
+	}
+	entry.withFlow(f)
+	if f.Kind != flow.KindRegistration {
+		return SignInResult{}, r.fail(ctx, entry, op, challengeClosed())
+	}
+	c, ok := r.o.Clients[f.ClientID]
+	if !ok {
+		return SignInResult{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)
+	}
+	var (
+		res    SignInResult
+		answer error
+	)
+	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		l, miss, err := r.lock(ctx, f)
+		if err != nil || miss != nil {
+			answer = miss
+			return err
+		}
+		// A refusal under the lock rolls back, so it moves no version.
+		if l.account.Status != account.StatusPending {
+			return challengeClosed()
+		}
+		if len(pendingTypes(l.flow.State)) > 0 {
+			return &domain.Error{Code: domain.CodeVerificationIncomplete, Detail: "an identifier is not verified yet"}
+		}
+		id := l.account.ID
+		if err := r.d.Accounts.Activate(ctx, id); err != nil {
+			return err
+		}
+		if err := r.d.Accounts.SetRoles(ctx, id, c.DefaultRoles, ""); err != nil {
+			return err
+		}
+		if err := r.d.Flows.Complete(ctx, l.flow.ID); err != nil {
+			return err
+		}
+		roles := slices.Sorted(slices.Values(c.DefaultRoles))
+		if roles == nil {
+			roles = []string{}
+		}
+		if err := r.d.Outbox.Event(ctx, EventRegistered, id, Registered{AccountID: id, ClientID: c.ID, Roles: roles,
+			Locale: l.account.Locale, Actor: AccountActor(id)}); err != nil {
+			return err
+		}
+		a, err := r.d.Accounts.Get(ctx, id) // active now, in this transaction
+		if err != nil {
+			return err
+		}
+		if res, err = r.d.SignIn.AfterFirstFactor(ctx, FirstFactorPassed{Account: a, ClientID: c.ID,
+			First: flow.FirstFactorPassword, UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
+			return err
+		}
+		if s := res.Step; s != nil {
+			entry.Details["step"], entry.Details["sign_in_flow_id"] = string(s.Code), s.FlowID.String()
+		} else {
+			entry.Details["session_id"] = res.Tokens.SessionID.String()
+		}
+		return r.auditSuccess(ctx, entry, id)
+	})
+	var de *domain.Error
+	if errors.As(err, &de) { // refused under the lock, here or by the sign-in: rolled back
+		err, answer = nil, de
+	}
+	if err := r.settle(ctx, entry, op, err, answer); err != nil {
+		return SignInResult{}, err
+	}
+	return res, nil
 }

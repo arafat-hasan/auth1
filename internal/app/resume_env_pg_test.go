@@ -108,7 +108,7 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 		UnitOfWork: postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
 		Accounts:   postgres.NewAccounts(db, fc, bidx), Flows: e.flows, Challenges: ch, Outbox: outbox,
 		Audit: postgres.NewAudit(db), Hasher: pgHasher{}, Registry: registry, Limits: limits,
-		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: slog.New(slog.DiscardHandler),
+		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: slog.New(slog.DiscardHandler), SignIn: noSignIn{},
 	}
 	e.opts = app.RegistrationOptions{
 		Clients:     map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}, "console": {ID: "console"}},

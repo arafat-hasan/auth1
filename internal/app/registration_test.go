@@ -361,7 +361,7 @@ func newRegEnvEmail(t *testing.T, email identifier.Policy) *regEnv {
 	e.deps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: e.outbox,
 		Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: limits, IDs: ids, Clock: e.clock,
-		Rand: rnd, MAC: testMAC{}, Logger: slog.New(slog.NewTextHandler(e.logs, nil)),
+		Rand: rnd, MAC: testMAC{}, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), SignIn: noSignIn{},
 	}
 	e.opts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{
@@ -935,10 +935,11 @@ func TestNewRegistrationRefusesMissingDeps(t *testing.T) {
 	t.Parallel()
 	e := newRegEnv(t)
 	d := e.deps
-	d.Limits, d.Logger = nil, nil
+	d.Limits, d.Logger, d.SignIn = nil, nil, nil
 	_, err := app.NewRegistration(d, e.opts)
-	if err == nil || !strings.Contains(err.Error(), "Limits") || !strings.Contains(err.Error(), "Logger") {
-		t.Errorf("NewRegistration = %v; want an error naming Limits and Logger", err)
+	if err == nil || !strings.Contains(err.Error(), "Limits") || !strings.Contains(err.Error(), "Logger") ||
+		!strings.Contains(err.Error(), "SignIn") {
+		t.Errorf("NewRegistration = %v; want an error naming Limits, Logger and SignIn", err)
 	}
 	o := e.opts
 	o.FlowTTL = 0
@@ -1164,4 +1165,11 @@ func TestResendEmailLinkAfterExpiry(t *testing.T) {
 	if e.flows.challenge(first.ID).ClosedAt == nil {
 		t.Error("the expired link stays open")
 	}
+}
+
+// noSignIn is the sign-in of the registration tests that do not complete a registration.
+type noSignIn struct{}
+
+func (noSignIn) AfterFirstFactor(context.Context, app.FirstFactorPassed) (app.SignInResult, error) {
+	return app.SignInResult{}, errors.New("no sign-in in this test")
 }
