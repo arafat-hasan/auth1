@@ -24,6 +24,8 @@ type API struct {
 
 	resolver         Resolver // nil: the resolver hook answers 501
 	resolverRequests metric.Int64Counter
+
+	recovery Recovery // nil: the password reset operations answer 501
 }
 
 // NewAPI returns the API serving keys as the JWKS, the metadata m describes, the registration
