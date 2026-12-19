@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/mfa"
 )
 
@@ -278,4 +280,188 @@ func (e *Enrolment) fail(ctx context.Context, entry AuditEntry, op string, err e
 // settle ends a step after its transaction, as SignIn.settle does.
 func (e *Enrolment) settle(ctx context.Context, entry AuditEntry, op string, err, answer error) error {
 	return e.d.SignIn.settle(ctx, entry, op, err, answer)
+}
+
+// ConfirmEnrolment confirms forced enrolment with a first code
+// (POST /v1/sessions/mfa/enrolment/confirm). It formats and logs without its handle or code.
+type ConfirmEnrolment struct {
+	Handle flow.Secret
+	Code   flow.Secret
+	IP     netip.Addr
+}
+
+// String describes the request without its secrets.
+func (ConfirmEnrolment) String() string { return "ConfirmEnrolment{}" }
+
+// GoString is String.
+func (c ConfirmEnrolment) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c ConfirmEnrolment) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c ConfirmEnrolment) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// Enrolled is a confirmed enrolment: the completed sign-in and the recovery codes, as shown
+// (XXXXX-XXXXX), in this answer only. It formats and logs as the sign-in and the number of codes.
+type Enrolled struct {
+	SignedIn      SignedIn
+	RecoveryCodes []string
+}
+
+// String describes the enrolment without its tokens or codes.
+func (e Enrolled) String() string {
+	return fmt.Sprintf("app.Enrolled{%s, RecoveryCodes: %d}", e.SignedIn, len(e.RecoveryCodes))
+}
+
+// GoString is String.
+func (e Enrolled) GoString() string { return e.String() }
+
+// Format writes String for every verb.
+func (e Enrolled) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (e Enrolled) LogValue() slog.Value { return slog.StringValue(e.String()) }
+
+// mfaChangeEnrolled is the notice_mfa_changed change of an enrolment (TDD-06 §7).
+const mfaChangeEnrolled = "enrolled"
+
+// Confirm confirms forced enrolment (TDD-03 §4.1 step 2). In order: L-12, counted first; the
+// sign_in flow at enrolment under the handle, else CHALLENGE_CLOSED (I-20); L-11 on an unlocked
+// read. The recovery codes are drawn, then one transaction locks the account and the flow (G-5),
+// checks L-11 again, decides the sign-in again on the account's status and roles, verifies the
+// code against the unconfirmed secret and confirms the factor at the code's step (I-19), replaces
+// the recovery codes with their MACs, writes the notice_mfa_changed notice and
+// account.mfa_enrolled (via sign_in) to the outbox, audits mfa.enrol and completes the sign-in
+// (SignIn.Complete, amr pwd, otp, mfa). A wrong code rolls all of that back and is counted as
+// SignIn.SecondFactor counts it (L-10, L-11); no session exists before a confirmed factor (I-16).
+func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled, error) {
+	const op = "confirm enrolment"
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditMFAEnrol, IP: cmd.IP, Details: map[string]any{"via": MFAEnrolledViaSignIn}}
+	if err := e.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
+		return Enrolled{}, err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	f, err := e.find(ctx, cmd.Handle)
+	if err != nil {
+		return Enrolled{}, e.fail(ctx, entry, op, err)
+	}
+	entry.withFlow(f)
+	entry.AccountID = f.AccountID
+	st, _ := f.State.(flow.SignInState) // find checked it
+	c, ok := e.d.SignIn.o.Clients[f.ClientID]
+	if !ok {
+		return Enrolled{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)
+	}
+	a, err := e.d.Accounts.Get(ctx, f.AccountID)
+	if hasCode(err, domain.CodeNotFound) {
+		return Enrolled{}, e.fail(ctx, entry, op, challengeClosed())
+	} else if err != nil {
+		return Enrolled{}, fmt.Errorf("%s: %w", op, err)
+	}
+	if err := e.d.Factors.Limited(a); err != nil {
+		return Enrolled{}, e.fail(ctx, entry, op, err)
+	}
+	shown, codes, err := e.recoveryCodes(a.ID)
+	if err != nil {
+		return Enrolled{}, fmt.Errorf("%s: %w", op, err)
+	}
+	batch := e.d.IDs.New()
+
+	var out Enrolled
+	err = e.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		la, lf, miss, err := e.lock(ctx, f)
+		if err != nil {
+			return err
+		}
+		if miss != nil {
+			return miss
+		}
+		if answer := e.d.Factors.Limited(la); answer != nil {
+			return answer
+		}
+		// The status or roles may have changed since the first factor: refuse before the code is
+		// checked, so nothing is confirmed or counted.
+		if answer, err := e.d.SignIn.decide(ctx, la, c); err != nil {
+			return err
+		} else if answer != nil {
+			return answer
+		}
+		step, matched, err := e.match(ctx, la.ID, cmd.Code)
+		if err != nil {
+			return err
+		}
+		if !matched {
+			return errWrongCode
+		}
+		if confirmed, err := e.d.Accounts.ConfirmTOTP(ctx, la.ID, step); err != nil {
+			return err
+		} else if !confirmed {
+			return errWrongCode
+		}
+		if err := e.d.Accounts.ReplaceRecoveryCodes(ctx, la.ID, batch, codes); err != nil {
+			return err
+		}
+		if _, err := e.d.Notices.Send(ctx, la, Notice{Purpose: message.NoticeMFAChanged, Variables: map[string]any{
+			"change": mfaChangeEnrolled, "occurred_at": e.d.Clock.Now().Format(time.RFC3339),
+		}}); err != nil {
+			return err
+		}
+		if err := e.d.Outbox.Event(ctx, EventMFAEnrolled, la.ID, MFAEnrolled{AccountID: la.ID, Via: MFAEnrolledViaSignIn,
+			Actor: AccountActor(la.ID)}); err != nil {
+			return err
+		}
+		if err := e.success(ctx, entry, la.ID); err != nil {
+			return err
+		}
+		out.SignedIn, err = e.d.SignIn.Complete(ctx, Completion{Account: la, ClientID: c.ID, Flow: &lf,
+			First: st.FirstFactor, Second: flow.SecondTOTP, DeviceID: st.DeviceID, IP: cmd.IP})
+		return err
+	})
+	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		failure, ferr := e.d.Factors.Fail(ctx, f.AccountID, &f)
+		if ferr != nil {
+			return Enrolled{}, fmt.Errorf("%s: %w", op, ferr)
+		}
+		return Enrolled{}, e.fail(ctx, entry, op, e.d.Factors.Answer(failure, true))
+	}
+	err, answer := refusal(err)
+	if err := e.settle(ctx, entry, op, err, answer); err != nil {
+		return Enrolled{}, err
+	}
+	out.RecoveryCodes = shown
+	return out, nil
+}
+
+// recoveryCodes draws a batch of recovery codes for the account: as shown, and as stored, their
+// MACs (TDD-03 §3.2). The plain codes are zeroed once shown and MACed.
+func (e *Enrolment) recoveryCodes(accountID uuid.UUID) ([]string, []account.RecoveryCode, error) {
+	shown := make([]string, e.o.RecoveryCodes)
+	codes := make([]account.RecoveryCode, e.o.RecoveryCodes)
+	for i := range codes {
+		c, err := mfa.NewRecoveryCode(e.d.Rand)
+		if err != nil {
+			return nil, nil, err
+		}
+		shown[i] = mfa.FormatRecoveryCode(c)
+		codes[i] = account.RecoveryCode{ID: e.d.IDs.New(), MAC: e.d.MAC.RecoveryCode(accountID, c)}
+		clear(c)
+	}
+	return shown, codes, nil
+}
+
+// match verifies code against the account's unconfirmed secret (TDD-03 §3.1) and returns the
+// matching step. No secret, or a confirmed one, is no match.
+func (e *Enrolment) match(ctx context.Context, accountID uuid.UUID, code flow.Secret) (int64, bool, error) {
+	factor, err := e.d.Accounts.TOTPFactor(ctx, accountID)
+	if hasCode(err, domain.CodeNotFound) {
+		return 0, false, nil
+	} else if err != nil {
+		return 0, false, err
+	}
+	defer clear(factor.Secret)
+	if factor.ConfirmedAt != nil {
+		return 0, false, nil
+	}
+	step, ok := mfa.Match(factor.Secret, code, e.d.Clock.Now(), e.d.Factors.o.SkewSteps)
+	return step, ok, nil
 }

@@ -23,12 +23,14 @@ func TestEnrolmentTypesRedact(t *testing.T) {
 	values := []any{
 		app.StartEnrolment{Handle: flow.Secret(handle)},
 		app.TOTPSetup{Secret: secret, URI: uri},
+		app.ConfirmEnrolment{Handle: flow.Secret(handle), Code: flow.Secret("314159")},
+		app.Enrolled{RecoveryCodes: []string{"ABCDE-FGH01"}},
 	}
 	for _, v := range values {
 		var logged bytes.Buffer
 		slog.New(slog.NewJSONHandler(&logged, nil)).Info("x", "v", v)
 		for _, out := range []string{fmt.Sprintf("%v", v), fmt.Sprintf("%+v", v), fmt.Sprintf("%#v", v), fmt.Sprint(v), logged.String()} {
-			for _, s := range []string{handle, secret, "otpauth", "someone"} {
+			for _, s := range []string{handle, secret, "otpauth", "someone", "314159", "ABCDE"} {
 				if strings.Contains(out, s) {
 					t.Errorf("%T prints %q: %s", v, s, out)
 				}
