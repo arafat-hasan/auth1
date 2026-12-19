@@ -232,3 +232,23 @@ func (e *recoveryEnv) linkToken(t *testing.T, req map[string]any) flow.Secret {
 	})
 	return secret
 }
+
+// link requests a reset of email and returns the token of the link sent.
+func (e *recoveryEnv) link(t *testing.T, email string) flow.Secret {
+	t.Helper()
+	before := len(e.deliveries(t, "auth.password_reset_link"))
+	if err := e.request(t, email); err != nil {
+		t.Fatal(err)
+	}
+	reqs := e.deliveries(t, "auth.password_reset_link")
+	if len(reqs) != before+1 {
+		t.Fatalf("%d reset links written, want %d", len(reqs), before+1)
+	}
+	return e.linkToken(t, reqs[len(reqs)-1])
+}
+
+// start opens the reset link token.
+func (e *recoveryEnv) start(t *testing.T, token flow.Secret) (app.ResetStarted, error) {
+	t.Helper()
+	return e.rec.Start(t.Context(), app.StartReset{Token: token, IP: mfaIP})
+}

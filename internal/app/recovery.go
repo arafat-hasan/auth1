@@ -18,6 +18,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/password"
 )
 
@@ -280,4 +281,214 @@ func (r *Recovery) audit(ctx context.Context, e AuditEntry) {
 		r.d.Logger.LogAttrs(ctx, slog.LevelError, "audit write failed",
 			slog.String("action", e.Action), slog.String("error", err.Error()))
 	}
+}
+
+// StartReset opens a reset link (POST /v1/password-resets/start). It formats and logs without
+// its token.
+type StartReset struct {
+	Token flow.Secret
+	IP    netip.Addr
+}
+
+// ResetStarted is the proof completing the reset needs; MaskedPhone is set for ProofSMS only.
+type ResetStarted struct {
+	FlowID      uuid.UUID
+	Proof       flow.Proof
+	MaskedPhone string
+}
+
+// String describes the request without its token.
+func (c StartReset) String() string { return "StartReset{}" }
+
+// GoString is String.
+func (c StartReset) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c StartReset) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c StartReset) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// Start serves POST /v1/password-resets/start (TDD-02 §6 step 2). After L-12, the token must find
+// an open reset_link challenge of an open password_reset flow whose account may reset, else the
+// same CHALLENGE_CLOSED (I-20). One transaction locks the account, the flow and its challenges
+// (G-5), re-checks that the link's identifier is still a current, verified identifier of the
+// account, decides the proof and stores it, started. For sms it reuses the flow's open step-up
+// challenge to the phone, sending nothing; with none it checks L-8, opens one and sends it, and a
+// refusal (L-8, L-7, L-9) rolls everything back and is the answer. Start may be called again: it
+// decides the proof afresh each time.
+func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, error) {
+	const op = "start password reset"
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditResetStart, IP: cmd.IP, Details: map[string]any{}}
+	if err := r.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
+		return ResetStarted{}, err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	f, link, err := r.findLink(ctx, cmd.Token)
+	if err != nil {
+		return ResetStarted{}, r.fail(ctx, entry, op, err)
+	}
+	entry.AccountID = f.AccountID
+	entry.withFlow(f)
+	var (
+		out    ResetStarted
+		answer error
+	)
+	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		var l lockedReset
+		if l, answer, err = r.lock(ctx, f, link); err != nil || answer != nil {
+			return err
+		}
+		proof, phone, err := r.decide(ctx, l.account)
+		if err != nil {
+			return err
+		}
+		if proof == flow.ProofSMS {
+			if _, ok := l.openStepUp(phone.ID, r.d.Clock.Now()); !ok {
+				if answer = r.d.Limits.CheckIP(ctx, RuleSendIP, cmd.IP); answer != nil {
+					return errResetSkip
+				}
+				ch, err := r.d.Challenges.OpenResetStepUp(ctx, f.ID, phone)
+				if err != nil {
+					return err
+				}
+				err = r.d.Challenges.Send(ctx, l.account, ch, phone, message.SMS)
+				if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+					answer = err
+					return errResetSkip
+				} else if err != nil {
+					return err
+				}
+			}
+			out.MaskedPhone = identifier.MaskPhone(phone.Value)
+		}
+		if err := r.d.Flows.Update(ctx, f.ID, flow.PasswordResetState{Started: true, Proof: proof}, l.flow.Attempts); err != nil {
+			return err
+		}
+		out.FlowID, out.Proof = f.ID, proof
+		e := entry
+		e.Outcome, e.Details = OutcomeSuccess, map[string]any{"flow_id": f.ID.String(), "kind": string(f.Kind),
+			"proof": string(proof)}
+		return r.d.Audit.Write(ctx, e)
+	})
+	if err != nil && err != errResetSkip { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		return ResetStarted{}, fmt.Errorf("%s: %w", op, err)
+	}
+	if answer != nil {
+		return ResetStarted{}, r.fail(ctx, entry, op, answer)
+	}
+	return out, nil
+}
+
+// findLink returns the open password_reset flow and reset_link challenge the link token finds,
+// unlocked; CHALLENGE_CLOSED (I-20) for anything else, and for an account that may no longer
+// reset.
+func (r *Recovery) findLink(ctx context.Context, token flow.Secret) (flow.Flow, flow.ChallengeRecord, error) {
+	h := sha256.Sum256(token)
+	f, ch, err := r.d.Flows.FindLink(ctx, h[:])
+	if err != nil {
+		return flow.Flow{}, flow.ChallengeRecord{}, err
+	}
+	if f.Kind != flow.KindPasswordReset || ch.Purpose != flow.PurposeResetLink {
+		return flow.Flow{}, flow.ChallengeRecord{}, challengeClosed()
+	}
+	a, err := r.d.Accounts.Get(ctx, f.AccountID)
+	if hasCode(err, domain.CodeNotFound) || err == nil && !resettable(a.Status) {
+		return flow.Flow{}, flow.ChallengeRecord{}, challengeClosed()
+	}
+	if err != nil {
+		return flow.Flow{}, flow.ChallengeRecord{}, err
+	}
+	return f, ch, nil
+}
+
+// lockedReset is a reset under its locks: the account, the flow and the flow's challenges.
+type lockedReset struct {
+	account    account.Account
+	flow       flow.Flow
+	challenges []flow.ChallengeRecord
+	link       account.Identifier // the identifier the link was sent to, current and verified
+}
+
+// openStepUp returns the flow's open reset_step_up challenge to the identifier phoneID.
+func (l lockedReset) openStepUp(phoneID uuid.UUID, now time.Time) (flow.ChallengeRecord, bool) {
+	for _, ch := range l.challenges {
+		if ch.Purpose == flow.PurposeResetStepUp && ch.IdentifierID != nil && *ch.IdentifierID == phoneID &&
+			ch.End(now) == flow.EndOpen {
+			return ch, true
+		}
+	}
+	return flow.ChallengeRecord{}, false
+}
+
+// lock locks f's account, f and its challenges, in the order of G-5, inside the caller's
+// transaction, and re-checks what findLink found: the account may reset, the flow and the link
+// challenge are open, and the link's identifier is still a current, verified identifier of the
+// account. A miss is the answer CHALLENGE_CLOSED, with a nil error.
+func (r *Recovery) lock(ctx context.Context, f flow.Flow, link flow.ChallengeRecord) (lockedReset, error, error) {
+	a, err := r.d.Accounts.GetForUpdate(ctx, f.AccountID)
+	if hasCode(err, domain.CodeNotFound) {
+		return lockedReset{}, challengeClosed(), nil
+	} else if err != nil {
+		return lockedReset{}, nil, err
+	}
+	if !resettable(a.Status) {
+		return lockedReset{}, challengeClosed(), nil
+	}
+	lf, err := r.d.Flows.LockFlow(ctx, f)
+	if hasCode(err, domain.CodeChallengeClosed) {
+		return lockedReset{}, challengeClosed(), nil
+	} else if err != nil {
+		return lockedReset{}, nil, err
+	}
+	chs, err := r.d.Flows.LockChallenges(ctx, f.ID)
+	if err != nil {
+		return lockedReset{}, nil, err
+	}
+	l := lockedReset{account: a, flow: lf, challenges: chs}
+	open := false
+	for _, ch := range chs {
+		if ch.ID == link.ID && ch.End(r.d.Clock.Now()) == flow.EndOpen {
+			open = true
+		}
+	}
+	if !open || link.IdentifierID == nil {
+		return lockedReset{}, challengeClosed(), nil
+	}
+	id, ok, err := r.currentVerified(ctx, a.ID, *link.IdentifierID)
+	if err != nil {
+		return lockedReset{}, nil, err
+	}
+	if !ok {
+		return lockedReset{}, challengeClosed(), nil
+	}
+	l.link = id
+	return l, nil, nil
+}
+
+// decide chooses the proof a reset of a needs (TDD-02 §6 step 2, SDD D-10): totp when it has a
+// confirmed TOTP factor; otherwise sms, with the phone, when recovery.sms_step_up is on and it has
+// a current, verified identifier of an SMS type (the first by type name); otherwise none.
+func (r *Recovery) decide(ctx context.Context, a account.Account) (flow.Proof, account.Identifier, error) {
+	totp, err := r.d.Accounts.TOTPFactor(ctx, a.ID)
+	if err == nil {
+		clear(totp.Secret)
+		if totp.ConfirmedAt != nil {
+			return flow.ProofTOTP, account.Identifier{}, nil
+		}
+	} else if !hasCode(err, domain.CodeNotFound) {
+		return "", account.Identifier{}, err
+	}
+	if !r.o.SMSStepUp {
+		return flow.ProofNone, account.Identifier{}, nil
+	}
+	ids, err := r.d.Accounts.Identifiers(ctx, a.ID)
+	if err != nil {
+		return "", account.Identifier{}, err
+	}
+	for _, id := range ids { // sorted by type
+		if t, ok := r.d.Registry.Type(id.Type); ok && t.Channel() == message.SMS && id.VerifiedAt != nil {
+			return flow.ProofSMS, id, nil
+		}
+	}
+	return flow.ProofNone, account.Identifier{}, nil
 }
