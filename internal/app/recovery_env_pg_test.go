@@ -20,6 +20,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/password"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 )
 
@@ -203,31 +204,43 @@ func (e *recoveryEnv) linkToken(t *testing.T, req map[string]any) flow.Secret {
 	if err != nil {
 		t.Fatalf("link reference %q", ref)
 	}
-	var secret flow.Secret
+	return e.challengeSecret(t, id)
+}
+
+// stepUpCode reads the code of the open reset_step_up challenge.
+func (e *recoveryEnv) stepUpCode(t *testing.T) flow.Secret {
+	t.Helper()
+	var id uuid.UUID
+	if err := e.su.QueryRowContext(t.Context(),
+		"SELECT id FROM challenges WHERE purpose = 'reset_step_up' AND closed_at IS NULL").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return e.challengeSecret(t, id)
+}
+
+// challengeSecret reads the open challenge id's secret, decrypted, under the locks it needs.
+func (e *recoveryEnv) challengeSecret(t *testing.T, id uuid.UUID) flow.Secret {
+	t.Helper()
+	var (
+		f      flow.Flow
+		secret flow.Secret
+	)
+	if err := e.su.QueryRowContext(t.Context(), `SELECT f.id, f.account_id, f.handle_hash FROM challenges c
+		JOIN flows f ON f.id = c.flow_id WHERE c.id = ?`, id).Scan(&f.ID, &f.AccountID, &f.HandleHash); err != nil {
+		t.Fatal(err)
+	}
 	e.do(t, func(ctx context.Context) error {
-		var fid uuid.UUID
-		if err := e.su.QueryRowContext(ctx, "SELECT flow_id FROM challenges WHERE id = ?", id).Scan(&fid); err != nil {
+		if _, err := e.repo.GetForUpdate(ctx, f.AccountID); err != nil {
 			return err
 		}
-		var acc uuid.UUID
-		if err := e.su.QueryRowContext(ctx, "SELECT account_id FROM flows WHERE id = ?", fid).Scan(&acc); err != nil {
+		if _, err := e.flows.LockFlow(ctx, f); err != nil {
 			return err
 		}
-		var hh []byte
-		if err := e.su.QueryRowContext(ctx, "SELECT handle_hash FROM flows WHERE id = ?", fid).Scan(&hh); err != nil {
+		if _, err := e.flows.LockChallenges(ctx, f.ID); err != nil {
 			return err
 		}
-		if _, err := e.repo.GetForUpdate(ctx, acc); err != nil {
-			return err
-		}
-		if _, err := e.flows.LockFlow(ctx, flow.Flow{ID: fid, AccountID: acc, HandleHash: hh}); err != nil {
-			return err
-		}
-		if _, err := e.flows.LockChallenges(ctx, fid); err != nil {
-			return err
-		}
-		s, err := e.flows.ChallengeSecret(ctx, id)
-		secret = s
+		var err error
+		secret, err = e.flows.ChallengeSecret(ctx, id)
 		return err
 	})
 	return secret
@@ -251,4 +264,69 @@ func (e *recoveryEnv) link(t *testing.T, email string) flow.Secret {
 func (e *recoveryEnv) start(t *testing.T, token flow.Secret) (app.ResetStarted, error) {
 	t.Helper()
 	return e.rec.Start(t.Context(), app.StartReset{Token: token, IP: mfaIP})
+}
+
+// complete completes the reset flowID with the token, the new password and the proof given.
+func (e *recoveryEnv) complete(t *testing.T, flowID uuid.UUID, token flow.Secret, pw string, factor app.SecondFactorValue, code flow.Secret) error {
+	t.Helper()
+	return e.rec.Complete(t.Context(), app.CompleteReset{FlowID: flowID, Token: token, NewPassword: []byte(pw),
+		Factor: factor, Code: code, IP: mfaIP})
+}
+
+// started requests and starts a reset of email, returning the token and what start answered.
+func (e *recoveryEnv) started(t *testing.T, email string) (flow.Secret, app.ResetStarted) {
+	t.Helper()
+	token := e.link(t, email)
+	s, err := e.start(t, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, s
+}
+
+// addSession gives the account a live session and returns its refresh token's hash.
+func (e *recoveryEnv) addSession(t *testing.T, id uuid.UUID) []byte {
+	t.Helper()
+	ids := system.UUIDv7{}
+	hash := ids.New()
+	e.do(t, func(ctx context.Context) error {
+		if _, err := e.repo.GetForUpdate(ctx, id); err != nil {
+			return err
+		}
+		return e.deps.Sessions.Create(ctx, session.NewSession{ID: ids.New(), AccountID: id, ClientID: "web",
+			AMR: []string{"pwd", "otp", "mfa"}, AuthTime: e.clock.Now(), IdleTTL: time.Hour, AbsoluteTTL: 24 * time.Hour}, hash[:])
+	})
+	return hash[:]
+}
+
+// session reads the session of the refresh token hash.
+func (e *recoveryEnv) session(t *testing.T, hash []byte) session.Session {
+	t.Helper()
+	var s session.Session
+	e.do(t, func(ctx context.Context) error {
+		var err error
+		_, s, err = e.deps.Sessions.FindToken(ctx, hash, time.Minute)
+		return err
+	})
+	return s
+}
+
+// count runs the counting query as superuser.
+func (e *recoveryEnv) count(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := e.su.QueryRowContext(t.Context(), query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// passwordHash reads the account's stored password hash.
+func (e *recoveryEnv) passwordHash(t *testing.T, id uuid.UUID) string {
+	t.Helper()
+	pc, err := e.repo.PasswordCredential(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pc.Hash
 }

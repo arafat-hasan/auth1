@@ -98,3 +98,12 @@ type RegistrationExpired struct {
 	ClientID string     `json:"client_id"`
 	Actor    EventActor `json:"actor"`
 }
+
+// PasswordReset is the data of account.password_reset: a password reset completed, every session
+// was revoked, and the status and TOTP factor did not change (TDD-02 §6). SecondFactor is the
+// proof passed: totp, recovery_code, sms or none.
+type PasswordReset struct {
+	AccountID    uuid.UUID  `json:"account_id"`
+	SecondFactor string     `json:"second_factor"`
+	Actor        EventActor `json:"actor"`
+}

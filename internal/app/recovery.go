@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/password"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // The audit actions of a password reset (TDD-02 §6).
@@ -323,7 +325,7 @@ func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, err
 	if err := r.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
 		return ResetStarted{}, err // not audited: the per-IP limits bound the volume, not audit rows
 	}
-	f, link, err := r.findLink(ctx, cmd.Token)
+	f, link, _, err := r.findLink(ctx, cmd.Token)
 	if err != nil {
 		return ResetStarted{}, r.fail(ctx, entry, op, err)
 	}
@@ -335,7 +337,7 @@ func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, err
 	)
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		var l lockedReset
-		if l, answer, err = r.lock(ctx, f, link); err != nil || answer != nil {
+		if l, answer, err = r.lock(ctx, f, link, nil); err != nil || answer != nil {
 			return err
 		}
 		proof, phone, err := r.decide(ctx, l.account)
@@ -382,23 +384,23 @@ func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, err
 // findLink returns the open password_reset flow and reset_link challenge the link token finds,
 // unlocked; CHALLENGE_CLOSED (I-20) for anything else, and for an account that may no longer
 // reset.
-func (r *Recovery) findLink(ctx context.Context, token flow.Secret) (flow.Flow, flow.ChallengeRecord, error) {
+func (r *Recovery) findLink(ctx context.Context, token flow.Secret) (flow.Flow, flow.ChallengeRecord, account.Account, error) {
 	h := sha256.Sum256(token)
 	f, ch, err := r.d.Flows.FindLink(ctx, h[:])
 	if err != nil {
-		return flow.Flow{}, flow.ChallengeRecord{}, err
+		return flow.Flow{}, flow.ChallengeRecord{}, account.Account{}, err
 	}
 	if f.Kind != flow.KindPasswordReset || ch.Purpose != flow.PurposeResetLink {
-		return flow.Flow{}, flow.ChallengeRecord{}, challengeClosed()
+		return flow.Flow{}, flow.ChallengeRecord{}, account.Account{}, challengeClosed()
 	}
 	a, err := r.d.Accounts.Get(ctx, f.AccountID)
 	if hasCode(err, domain.CodeNotFound) || err == nil && !resettable(a.Status) {
-		return flow.Flow{}, flow.ChallengeRecord{}, challengeClosed()
+		return flow.Flow{}, flow.ChallengeRecord{}, account.Account{}, challengeClosed()
 	}
 	if err != nil {
-		return flow.Flow{}, flow.ChallengeRecord{}, err
+		return flow.Flow{}, flow.ChallengeRecord{}, account.Account{}, err
 	}
-	return f, ch, nil
+	return f, ch, a, nil
 }
 
 // lockedReset is a reset under its locks: the account, the flow and the flow's challenges.
@@ -423,8 +425,11 @@ func (l lockedReset) openStepUp(phoneID uuid.UUID, now time.Time) (flow.Challeng
 // lock locks f's account, f and its challenges, in the order of G-5, inside the caller's
 // transaction, and re-checks what findLink found: the account may reset, the flow and the link
 // challenge are open, and the link's identifier is still a current, verified identifier of the
-// account. A miss is the answer CHALLENGE_CLOSED, with a nil error.
-func (r *Recovery) lock(ctx context.Context, f flow.Flow, link flow.ChallengeRecord) (lockedReset, error, error) {
+// account. A miss is the answer CHALLENGE_CLOSED, with a nil error. afterAccount, when set, runs
+// right after the account lock, for the locks that come next in G-5's order (the throttle rows).
+func (r *Recovery) lock(ctx context.Context, f flow.Flow, link flow.ChallengeRecord,
+	afterAccount func(ctx context.Context, a account.Account) error,
+) (lockedReset, error, error) {
 	a, err := r.d.Accounts.GetForUpdate(ctx, f.AccountID)
 	if hasCode(err, domain.CodeNotFound) {
 		return lockedReset{}, challengeClosed(), nil
@@ -433,6 +438,11 @@ func (r *Recovery) lock(ctx context.Context, f flow.Flow, link flow.ChallengeRec
 	}
 	if !resettable(a.Status) {
 		return lockedReset{}, challengeClosed(), nil
+	}
+	if afterAccount != nil {
+		if err := afterAccount(ctx, a); err != nil {
+			return lockedReset{}, nil, err
+		}
 	}
 	lf, err := r.d.Flows.LockFlow(ctx, f)
 	if hasCode(err, domain.CodeChallengeClosed) {
@@ -491,4 +501,301 @@ func (r *Recovery) decide(ctx context.Context, a account.Account) (flow.Proof, a
 		}
 	}
 	return flow.ProofNone, account.Identifier{}, nil
+}
+
+// CompleteReset sets the new password of a started reset (POST
+// /v1/password-resets/{flowId}/complete). Factor is the second factor for ProofTOTP, Code the SMS
+// code for ProofSMS. It formats and logs as its factor's kind only.
+type CompleteReset struct {
+	FlowID      uuid.UUID
+	Token       flow.Secret
+	NewPassword flow.Secret
+	Factor      SecondFactorValue
+	Code        flow.Secret
+	IP          netip.Addr
+}
+
+// String describes the request by its factor's kind.
+func (c CompleteReset) String() string {
+	return fmt.Sprintf("CompleteReset{flow: %s, factor: %s, code: %t}", c.FlowID, c.Factor.Kind(), c.Code != nil)
+}
+
+// GoString is String.
+func (c CompleteReset) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c CompleteReset) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c CompleteReset) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// errResetWrongCode rolls back the change of a wrong second-factor code, whose failure is then
+// counted in a transaction of its own.
+var errResetWrongCode = errors.New("recovery: wrong second-factor code")
+
+// Complete serves POST /v1/password-resets/{flowId}/complete (TDD-02 §6 step 3). In order: L-12;
+// the token must find the open reset flowId, started, of an account that may reset, else the same
+// CHALLENGE_CLOSED (I-20); the proof fields must be the ones the state's proof needs
+// (VALIDATION_FAILED); L-11 when a proof is needed; the policy, then the hash, before any
+// transaction (G-4). An SMS code is verified in a transaction of its own (verifySMS), which
+// commits a wrong try (I-4). Then one transaction locks the account, its throttle rows, the flow
+// and its challenges (G-5), decides the proof again (a different one is CHALLENGE_CLOSED, so a
+// TOTP factor confirmed since start is still asked for, D-10), verifies a TOTP or recovery code,
+// consumes the link, completes the flow, stores the password, revokes every session, clears the
+// throttles and writes the notice, the event and the audit; status and TOTP factor stay as they
+// are. A wrong TOTP or recovery code rolls it back and is counted by SecondFactor.Fail.
+func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
+	const op = "complete password reset"
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditResetComplete, IP: cmd.IP,
+		Details: map[string]any{"factor": string(cmd.Factor.Kind()), "code": cmd.Code != nil}}
+	if err := r.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
+		return err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	f, link, a, err := r.findLink(ctx, cmd.Token)
+	st, ok := f.State.(flow.PasswordResetState)
+	if err == nil && (f.ID != cmd.FlowID || !ok || !st.Started) {
+		err = challengeClosed()
+	}
+	if err != nil {
+		return r.fail(ctx, entry, op, err)
+	}
+	entry.AccountID = f.AccountID
+	entry.withFlow(f)
+	if err := proofFields(st.Proof, cmd); err != nil {
+		return r.fail(ctx, entry, op, err)
+	}
+	if st.Proof != flow.ProofNone {
+		if err := r.d.Factors.Limited(a); err != nil {
+			return r.fail(ctx, entry, op, err)
+		}
+	}
+	ids, err := r.d.Accounts.Identifiers(ctx, a.ID)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	var variants []string
+	for _, id := range ids {
+		variants = append(variants, r.d.Registry.Variants(id.Type, id.Value)...)
+	}
+	if reasons := password.Check(cmd.NewPassword, variants, r.o.Password); len(reasons) > 0 {
+		return r.fail(ctx, entry, op, password.Rejected(reasons))
+	}
+	phc, kid, err := r.d.Hasher.Hash(ctx, cmd.NewPassword)
+	if err != nil {
+		return r.fail(ctx, entry, op, err)
+	}
+	if st.Proof == flow.ProofSMS {
+		answer, err := r.verifySMS(ctx, f, link, cmd.Code)
+		if err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+		if answer != nil {
+			return r.fail(ctx, entry, op, answer)
+		}
+	}
+	var answer error
+	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		l, miss, err := r.lock(ctx, f, link, func(ctx context.Context, a account.Account) error {
+			return r.d.Throttles.ResetAll(ctx, a.ID) // a password reset clears every bucket (TDD-07 §4)
+		})
+		if err != nil {
+			return err
+		}
+		if miss != nil {
+			answer = miss
+			return errResetSkip
+		}
+		proof, phone, err := r.decide(ctx, l.account)
+		if err != nil {
+			return err
+		}
+		if proof != st.Proof {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		passed := string(proof)
+		switch proof {
+		case flow.ProofTOTP:
+			if answer = r.d.Factors.Limited(l.account); answer != nil {
+				return errResetSkip
+			}
+			second, ok, err := r.d.Factors.Verify(ctx, l.account, cmd.Factor)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errResetWrongCode
+			}
+			passed = string(second)
+		case flow.ProofSMS:
+			if !l.consumedStepUp(phone.ID) {
+				answer = challengeClosed()
+				return errResetSkip
+			}
+		}
+		if ok, err := r.d.Flows.CloseChallenge(ctx, link.ID, true); err != nil {
+			return err
+		} else if !ok {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		if err := r.d.Flows.Complete(ctx, f.ID); err != nil {
+			return err
+		}
+		if err := r.d.Accounts.SetPassword(ctx, l.account.ID, phc, kid); err != nil {
+			return err
+		}
+		revoked, err := r.d.Sessions.RevokeAll(ctx, l.account.ID, session.RevokePasswordReset)
+		if err != nil {
+			return err
+		}
+		if _, err := r.d.Notices.Send(ctx, l.account, Notice{Purpose: message.NoticePasswordChanged,
+			Variables: map[string]any{"occurred_at": r.d.Clock.Now().Format(time.RFC3339), "how": "reset"}}); err != nil {
+			return err
+		}
+		if err := r.d.Outbox.Event(ctx, EventPasswordReset, l.account.ID, PasswordReset{
+			AccountID: l.account.ID, SecondFactor: passed, Actor: AccountActor(l.account.ID)}); err != nil {
+			return err
+		}
+		e := entry
+		e.Outcome = OutcomeSuccess
+		e.Details = map[string]any{"flow_id": f.ID.String(), "kind": string(f.Kind), "second_factor": passed,
+			"sessions_revoked": revoked}
+		return r.d.Audit.Write(ctx, e)
+	})
+	switch {
+	case err == errResetWrongCode: //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		failure, ferr := r.d.Factors.Fail(ctx, f.AccountID, &f)
+		if ferr != nil {
+			return fmt.Errorf("%s: %w", op, ferr)
+		}
+		return r.fail(ctx, entry, op, r.d.Factors.Answer(failure, true))
+	case err == errResetSkip: //nolint:errorlint // as above
+		return r.fail(ctx, entry, op, answer)
+	case err != nil:
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return nil
+}
+
+// proofFields checks that the request carries exactly the proof p needs: a second factor for
+// totp, a code for sms, neither for none.
+func proofFields(p flow.Proof, cmd CompleteReset) error {
+	factor := cmd.Factor.TOTP != nil || cmd.Factor.RecoveryCode != nil
+	code := cmd.Code != nil
+	switch {
+	case p == flow.ProofTOTP && cmd.Factor.Kind() == flow.SecondNone:
+		return invalidField("second_factor", domain.FieldRequired)
+	case p == flow.ProofSMS && !code:
+		return invalidField("code", domain.FieldRequired)
+	case p != flow.ProofTOTP && factor:
+		return invalidField("second_factor", domain.FieldNotAllowed)
+	case p != flow.ProofSMS && code:
+		return invalidField("code", domain.FieldNotAllowed)
+	}
+	return nil
+}
+
+// consumedStepUp reports whether the flow has a consumed reset_step_up challenge to phoneID: the
+// SMS proof passed (verifySMS).
+func (l lockedReset) consumedStepUp(phoneID uuid.UUID) bool {
+	for _, ch := range l.challenges {
+		if ch.Purpose == flow.PurposeResetStepUp && ch.IdentifierID != nil && *ch.IdentifierID == phoneID && ch.ConsumedAt != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// verifySMS checks the step-up code of reset f in a transaction of its own (TDD-02 §2.2): under
+// the account, flow and challenge locks it decides the proof again (still sms, to the same phone),
+// checks L-11, counts the try on the open step-up challenge (I-4), and consumes it on a match. A
+// wrong try commits, closing the challenge at max_attempts; its failure is then counted by
+// SecondFactor.Fail (L-11, L-10), and the answer is CHALLENGE_CLOSED when the challenge or the
+// flow closed, else CODE_INVALID with the fewer attempts left. A challenge consumed already (a
+// retry after the change failed) passes. answer is the refusal; err a store failure.
+func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.ChallengeRecord, code flow.Secret) (answer, err error) {
+	var (
+		wrongTry, exhausted bool
+		challengeLeft       int
+	)
+	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		l, miss, err := r.lock(ctx, f, link, nil)
+		if err != nil {
+			return err
+		}
+		if miss != nil {
+			answer = miss
+			return errResetSkip
+		}
+		proof, phone, err := r.decide(ctx, l.account)
+		if err != nil {
+			return err
+		}
+		if proof != flow.ProofSMS {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		if answer = r.d.Factors.Limited(l.account); answer != nil {
+			return errResetSkip
+		}
+		if l.consumedStepUp(phone.ID) {
+			return nil
+		}
+		ch, ok := l.openStepUp(phone.ID, r.d.Clock.Now())
+		if !ok {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		matched := subtle.ConstantTimeCompare(r.d.MAC.OTP(ch.ID, code), ch.SecretMAC) == 1
+		v := flow.Verify(ch.Challenge, matched, r.d.Clock.Now())
+		if v.Outcome == flow.Closed {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		attempts, ok, err := r.d.Flows.Attempt(ctx, ch.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		switch v.Outcome {
+		case flow.Wrong:
+			wrongTry, challengeLeft = true, ch.MaxAttempts-attempts
+			return nil // commit: the try counts (I-4)
+		case flow.Exhausted:
+			wrongTry, exhausted = true, true
+			_, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false)
+			return err
+		}
+		if ok, err := r.d.Flows.CloseChallenge(ctx, ch.ID, true); err != nil {
+			return err
+		} else if !ok {
+			answer = challengeClosed()
+			return errResetSkip
+		}
+		return nil
+	})
+	if err == errResetSkip { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		return answer, nil
+	}
+	if err != nil || !wrongTry {
+		return nil, err
+	}
+	failure, err := r.d.Factors.Fail(ctx, f.AccountID, &f)
+	if err != nil {
+		return nil, err
+	}
+	answer = r.d.Factors.Answer(failure, true)
+	if exhausted {
+		return challengeClosed(), nil
+	}
+	var de *domain.Error
+	if errors.As(answer, &de) && de.AttemptsLeft != nil && challengeLeft < *de.AttemptsLeft {
+		left := challengeLeft
+		de.AttemptsLeft = &left
+	}
+	return answer, nil
 }
