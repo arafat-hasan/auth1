@@ -40,9 +40,12 @@ func (s signInServer) countOf(t *testing.T, to, typ string) int {
 	return n
 }
 
-// requestReset asks for a reset of email on the web client: always 202, with no body.
+// requestReset asks for a reset of email on the web client: always 202, with no body. Every
+// earlier send is first moved 2 minutes back, past the per-address short window (L-7), which the
+// registration's own messages to the same addresses would otherwise hold.
 func (s signInServer) requestReset(t *testing.T, email string) {
 	t.Helper()
+	s.exec(t, "UPDATE challenge_sends SET sent_at = sent_at - interval '2 minutes'")
 	a := s.post(t, "/v1/password-resets", fmt.Sprintf(`{"client_id":"web","value":%q}`, email))
 	if a.status != http.StatusAccepted || len(a.raw) != 0 {
 		t.Fatalf("request: %d %s; want 202 and no body", a.status, a.raw)
@@ -81,7 +84,6 @@ func (s signInServer) sessionCounts(t *testing.T, id uuid.UUID) (live, reset int
 // link alone is refused; with a TOTP code the password changes, every session is revoked, the
 // notice is sent, the event is written, and the status and TOTP factor are unchanged.
 func TestT5ThroughAPI(t *testing.T) {
-	t.Parallel()
 	s := startSignInServer(t)
 	const email = "t5@example.com"
 	id := s.account(t, email)
@@ -132,7 +134,6 @@ func TestT5ThroughAPI(t *testing.T) {
 // TestT38ThroughAPI: with recovery.sms_step_up on, an account without TOTP but with a verified
 // phone needs the code sent to it; an account with no phone needs nothing more than the link.
 func TestT38ThroughAPI(t *testing.T) {
-	t.Parallel()
 	s := startSignInServer(t, "AUTH1_RECOVERY_SMS_STEP_UP=true")
 	const email = "t38@example.com"
 	flowID, handle := s.register(t, fmt.Sprintf(`{"email":%q,"phone":%q}`, email, regPhone))
@@ -167,7 +168,6 @@ func TestT38ThroughAPI(t *testing.T) {
 // TestResetLimitThroughAPI: a fourth request within the hour answers the same 202 and sends
 // nothing (L-6), and so does a request for an unknown address.
 func TestResetLimitThroughAPI(t *testing.T) {
-	t.Parallel()
 	s := startSignInServer(t)
 	const email = "limit@example.com"
 	s.account(t, email)
@@ -176,8 +176,6 @@ func TestResetLimitThroughAPI(t *testing.T) {
 		if i < 3 {
 			s.messageOf(t, email, "auth.password_reset_link")
 		}
-		// Past the per-address short window (L-7), so only the per-account limit holds.
-		s.exec(t, "UPDATE challenge_sends SET sent_at = sent_at - interval '2 minutes'")
 	}
 	s.requestReset(t, "nobody@example.com")
 	time.Sleep(500 * time.Millisecond) // a fourth link would have been captured by now
