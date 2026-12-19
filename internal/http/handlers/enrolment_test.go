@@ -52,7 +52,7 @@ const (
 // TestStartEnrolmentHandler answers the secret and its URI with no-store.
 func TestStartEnrolmentHandler(t *testing.T) {
 	t.Parallel()
-	e := &fakeEnrolment{setup: app.TOTPSetup{Secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", URI: setupURI}}
+	e := &fakeEnrolment{setup: app.TOTPSetup{Secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", URI: setupURI}} //nolint:gosec // RFC 6238's public test key
 	resp := post(t, enrolRouter(t, e), "/v1/sessions/mfa/enrolment", handleBody)
 	if resp.status != http.StatusOK || resp.header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("status %d, Cache-Control %q: %s", resp.status, resp.header.Get("Cache-Control"), resp.body)

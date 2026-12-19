@@ -17,7 +17,7 @@ func TestEnrolmentTypesRedact(t *testing.T) {
 	t.Parallel()
 	const (
 		handle = "HANDLEhandleHANDLEhandleHANDLEhandleHANDLE1"
-		secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+		secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" //nolint:gosec // RFC 6238's public test key, in base32
 		uri    = "otpauth://totp/Example:someone%40example.com?secret=" + secret
 	)
 	values := []any{
