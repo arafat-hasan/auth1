@@ -152,12 +152,22 @@ func (t signInTokens) VisitCompleteSignInResponse(w http.ResponseWriter) error {
 	return writeJSON(w, http.StatusOK, t.body, t.cookies)
 }
 
+// VisitCompleteRegistrationResponse writes the answer.
+func (t signInTokens) VisitCompleteRegistrationResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusOK, t.body, t.cookies)
+}
+
 // signInStep is the 202 answer of a sign-in that continues with a second step. Its handle is a
 // secret, so it too is sent with Cache-Control: no-store.
 type signInStep struct{ body gen.MfaStep }
 
 // VisitSignInResponse writes the answer.
 func (s signInStep) VisitSignInResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusAccepted, s.body, nil)
+}
+
+// VisitCompleteRegistrationResponse writes the answer.
+func (s signInStep) VisitCompleteRegistrationResponse(w http.ResponseWriter) error {
 	return writeJSON(w, http.StatusAccepted, s.body, nil)
 }
 
