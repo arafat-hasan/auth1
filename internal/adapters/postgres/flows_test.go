@@ -61,6 +61,7 @@ func (e *flowsEnv) newFlow(accountID uuid.UUID, kind flow.Kind, handleHash []byt
 		flow.KindSignIn:          flow.SignInState{FirstFactor: flow.FirstFactorPassword, Step: flow.StepSecondFactor},
 		flow.KindTOTPReplacement: flow.TOTPReplacementState{},
 		flow.KindPhoneChange:     flow.PhoneChangeState{},
+		flow.KindPasswordReset:   flow.PasswordResetState{},
 	}
 	return flow.NewFlow{
 		ID: e.ids.New(), Kind: kind, AccountID: accountID, ClientID: "web", HandleHash: handleHash,

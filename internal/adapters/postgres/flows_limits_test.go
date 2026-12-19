@@ -272,3 +272,48 @@ func TestExhaustedSince(t *testing.T) {
 		}
 	}
 }
+
+// TestFlowsCountOpened checks L-6's count (TDD-07 §2): the account's flows of the kind opened in
+// the window, open or closed, and nothing else; it needs the account lock.
+func TestFlowsCountOpened(t *testing.T) {
+	t.Parallel()
+	e := flowsDB(t)
+	acc, other := e.flowAccount(t), e.flowAccount(t)
+	// Three resets: the second replaces the first (cancelled), the third is completed.
+	var resets []flow.NewFlow
+	for i := range 3 {
+		f := e.newFlow(acc, flow.KindPasswordReset, handle(fmt.Sprint("reset", i)))
+		e.open(t, f)
+		resets = append(resets, f)
+	}
+	e.locked(t, resets[2], func(ctx context.Context, f flow.Flow) error { return e.flows.Complete(ctx, f.ID) })
+	e.open(t, e.newFlow(acc, flow.KindRegistration, handle("registration")))
+	e.open(t, e.newFlow(other, flow.KindPasswordReset, handle("other")))
+	old := e.newFlow(acc, flow.KindPasswordReset, handle("old"))
+	e.open(t, old)
+	if _, err := e.su.ExecContext(t.Context(), "UPDATE flows SET created_at = now() - interval '61 minutes' WHERE id = ?",
+		old.ID); err != nil {
+		t.Fatal(err)
+	}
+	count := func(ctx context.Context) (int, error) {
+		return e.flows.CountOpened(ctx, acc, flow.KindPasswordReset, time.Hour)
+	}
+	var n int
+	e.do(t, func(ctx context.Context) error {
+		if _, err := e.repo.GetForUpdate(ctx, acc); err != nil {
+			return err
+		}
+		var err error
+		n, err = count(ctx)
+		return err
+	})
+	if n != 3 {
+		t.Errorf("count = %d, want 3 (open, replaced and completed; not the old one, another kind or account)", n)
+	}
+	if _, err := count(t.Context()); !errors.Is(err, postgres.ErrNoTransaction) {
+		t.Errorf("outside a transaction: %v, want ErrNoTransaction", err)
+	}
+	if err := e.uow.Do(t.Context(), func(ctx context.Context) error { _, err := count(ctx); return err }); !errors.Is(err, postgres.ErrLockOrder) {
+		t.Errorf("without the account lock: %v, want ErrLockOrder", err)
+	}
+}

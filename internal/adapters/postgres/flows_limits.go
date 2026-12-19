@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
 // errWindow is a limit window that is not positive, or a SendWindows whose short window is longer
@@ -69,4 +72,26 @@ func (r *Flows) ExhaustedSince(ctx context.Context, targetType, value string, wi
 		return nil, fmt.Errorf("find exhausted challenge: %w", err)
 	}
 	return timePtr(closed), nil
+}
+
+// CountOpened implements app.Flows (L-6, TDD-07 §2). The account lock makes the count exact
+// against a concurrent Open for the same account; the window is the database's now().
+func (r *Flows) CountOpened(ctx context.Context, accountID uuid.UUID, kind flow.Kind, within time.Duration) (int, error) {
+	t := txFrom(ctx)
+	if t == nil {
+		return 0, fmt.Errorf("count flows: %w", ErrNoTransaction)
+	}
+	if t.account(accountID) == nil {
+		return 0, fmt.Errorf("count flows: %w", ErrLockOrder)
+	}
+	if within <= 0 {
+		return 0, fmt.Errorf("count flows: %w", errWindow)
+	}
+	var n int
+	if err := t.tx.QueryRowContext(ctx,
+		"SELECT count(*) FROM flows WHERE account_id = ? AND kind = ? AND created_at > now() - make_interval(secs => ?)",
+		accountID, string(kind), within.Seconds()).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count flows: %w", err)
+	}
+	return n, nil
 }
