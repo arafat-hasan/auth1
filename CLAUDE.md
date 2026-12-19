@@ -401,6 +401,32 @@ verified, so such a refusal is audited and nothing is used or counted. The handl
 `lockCounter`), `internal/app/signin_mfa_replicas_pg_test.go` (`replica` for R-3) and
 `cmd/auth1/signin_mfa_test.go` (`totpCode`, `recoveryCodes`, `mfaHandle`, `complete`).
 
+Completion and forced enrolment (TDD-02 §3, TDD-03 §3.4, §4.1): `SignIn.AfterFirstFactor`
+(`FirstFactorPassed`, in the caller's transaction under its account lock) is the one second-step
+decision: a `sign_in` flow at `second_factor` or `enrolment`, or `Complete`; `Password` uses it.
+`Registration.Complete` (`POST /v1/registrations/{flowId}/complete`; only `registration` flows
+until WP-75) locks account, flow and challenges, refuses a non-pending account (`CHALLENGE_CLOSED`)
+or pending types (`VERIFICATION_INCOMPLETE`) by rolling back, activates, grants the client's
+`DefaultRoles`, completes the flow, emits `account.registered` (`app.Registered`), audits
+`registration.complete` and calls `AfterFirstFactor` through `RegistrationDeps.SignIn`
+(`SignInStepper`; tests that do not complete pass `noSignIn{}`). `config.Validate` refuses a
+`self_registration` client without `default_roles`. `app.Enrolment` (`NewEnrolment`;
+`newEnrolment` in `cmd/auth1/enrolment.go`, mounted with `(*handlers.API).WithEnrolment`) has
+`Start` (a `sign_in` flow at `enrolment`; `mfa.NewSecret` drawn before the transaction;
+`Accounts.StartTOTP` seals it; the URI from `mfa.URI` with `mfa.totp.label`: the verified email,
+the display name or none) and `Confirm` (L-12, L-11, recovery codes drawn and MACed before the
+transaction; under the account and flow locks: L-11, `decide`, `mfa.Match` on the unconfirmed
+secret, `ConfirmTOTP` at the step (I-19), `ReplaceRecoveryCodes`, the `notice_mfa_changed`
+notice (`change: enrolled`), `account.mfa_enrolled` (`app.MFAEnrolled`, `via: sign_in`), audit
+`mfa.enrol`, then `SignIn.Complete` with `amr` `pwd, otp, mfa`). A wrong code rolls back and
+counts through `SecondFactor.Fail`; no session exists before a confirmed factor (I-16).
+`TOTPSetup`, `Enrolled` and the commands print without secrets. `completeRegistration` and
+`confirmEnrolment` declare no `User-Agent`, so those sessions have none. Tests:
+`internal/app/registration_complete_pg_test.go` (`newCompleteEnv`), `enrolment_pg_test.go` and
+`enrolment_confirm_pg_test.go` (`newEnrolEnv`), `cmd/auth1/enrolment_test.go` (`registerOn`,
+`enrol`, `codeFor`); `signInServer.account` completes the registration on `web` through the API,
+so each account starts with one session.
+
 Service callers (TDD-05 §1, §3): `internal/http/middleware/caller.Resolver` is in
 `server.Options.APIMiddleware` after `middleware.RateLimit`. It finds the operation before dispatch
 with `gen.Match(basePath)` (by route pattern; `gen.ServiceRoute` is built on it; the schemes are

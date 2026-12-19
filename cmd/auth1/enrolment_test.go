@@ -228,4 +228,3 @@ func TestSignInEnrolmentThroughAPI(t *testing.T) {
 		t.Errorf("next sign-in on web %s", next.raw)
 	}
 }
-
