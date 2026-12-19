@@ -98,3 +98,28 @@ type RegistrationExpired struct {
 	ClientID string     `json:"client_id"`
 	Actor    EventActor `json:"actor"`
 }
+
+// Registered is the data of account.registered: a registration or an accepted invitation
+// completed, every required identifier verified and the account active with its roles.
+type Registered struct {
+	AccountID uuid.UUID `json:"account_id"`
+	// ClientID is the client the account registered through, or "invitation".
+	ClientID string     `json:"client_id"`
+	Roles    []string   `json:"roles"`
+	Locale   string     `json:"locale"`
+	Actor    EventActor `json:"actor"`
+}
+
+// Where a TOTP factor was enrolled, MFAEnrolled.Via.
+const (
+	MFAEnrolledViaSignIn      = "sign_in"      // forced, inside a sign-in (TDD-03 §4.1)
+	MFAEnrolledViaSelfService = "self_service" // from /v1/me/totp (TDD-03 §4.2)
+)
+
+// MFAEnrolled is the data of account.mfa_enrolled: the account confirmed a TOTP factor. It names
+// where, never the secret.
+type MFAEnrolled struct {
+	AccountID uuid.UUID  `json:"account_id"`
+	Via       string     `json:"via"`
+	Actor     EventActor `json:"actor"`
+}
