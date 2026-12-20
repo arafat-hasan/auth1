@@ -1170,6 +1170,6 @@ func TestResendEmailLinkAfterExpiry(t *testing.T) {
 // noSignIn is the sign-in of the registration tests that do not complete a registration.
 type noSignIn struct{}
 
-func (noSignIn) AfterFirstFactor(context.Context, app.FirstFactorPassed) (app.SignInResult, error) {
-	return app.SignInResult{}, errors.New("no sign-in in this test")
+func (noSignIn) AfterFirstFactor(context.Context, app.FirstFactorPassed) (app.SignInResult, error, error) {
+	return app.SignInResult{}, nil, errors.New("no sign-in in this test")
 }

@@ -42,12 +42,15 @@ func URI(issuer, label string, secret []byte) string {
 // escape percent-encodes s for both the URI's path and its query, a space as %20.
 func escape(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 
+// NewRecoveryCode keeps 50 bits, 5 per character: it holds only for codes of 10 characters.
+var _ = [1]struct{}{}[RecoveryCodeLength-10]
+
 // crockfordAlphabet is Crockford base32: 0-9 and A-Z without I, L, O, U.
 const crockfordAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 // NewRecoveryCode draws a recovery code (TDD-03 §3.2): RecoveryCodeLength Crockford base32
 // characters, 50 bits taken from seven bytes of r, so every code is equally likely. The caller
-// zeroes it once it has its MAC and has shown it.
+// clears it once it has its MAC and its shown form.
 func NewRecoveryCode(r io.Reader) ([]byte, error) {
 	var b [7]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {

@@ -66,9 +66,9 @@ type RegistrationDeps struct {
 }
 
 // SignInStepper decides a sign-in's second step after its first factor (TDD-03 §3.4), inside the
-// caller's transaction: *SignIn.
+// caller's transaction: *SignIn. A refusal is answer; err is a failure.
 type SignInStepper interface {
-	AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (SignInResult, error)
+	AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res SignInResult, answer, err error)
 }
 
 // missing returns the names of the fields of d that are nil.
@@ -750,11 +750,11 @@ func challengeClosed() error {
 
 // CompleteRegistration completes a registration (POST /v1/registrations/{flowId}/complete). It
 // formats and logs without its handle.
+// The contract's completeRegistration declares no User-Agent, so the session it creates has none.
 type CompleteRegistration struct {
-	FlowID    uuid.UUID
-	Handle    flow.Secret
-	UserAgent string
-	IP        netip.Addr
+	FlowID uuid.UUID
+	Handle flow.Secret
+	IP     netip.Addr
 }
 
 // String describes the request without its handle.
@@ -781,11 +781,12 @@ func (c CompleteRegistration) LogValue() slog.Value { return slog.StringValue(c.
 // complete here; an invitation flow is CHALLENGE_CLOSED until invitations are accepted (WP-75).
 func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (SignInResult, error) {
 	const op = "complete registration"
-	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditRegistrationComplete, IP: cmd.IP,
-		UserAgent: userAgent(cmd.UserAgent)}
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditRegistrationComplete, IP: cmd.IP}
 	f, err := r.findFlow(ctx, cmd.FlowID, cmd.Handle)
-	if err != nil {
+	if hasCode(err, domain.CodeChallengeClosed) {
 		return SignInResult{}, r.fail(ctx, entry, op, err)
+	} else if err != nil {
+		return SignInResult{}, fmt.Errorf("%s: %w", op, err) // a store failure: not audited
 	}
 	entry.withFlow(f)
 	if f.Kind != flow.KindRegistration {
@@ -801,16 +802,20 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 	)
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		l, miss, err := r.lock(ctx, f)
-		if err != nil || miss != nil {
-			answer = miss
+		if err != nil {
 			return err
 		}
-		// A refusal under the lock rolls back, so it moves no version.
-		if l.account.Status != account.StatusPending {
-			return challengeClosed()
+		// A refusal under the lock rolls back (errRefused), so it moves no version.
+		switch {
+		case miss != nil:
+			answer = miss
+		case l.account.Status != account.StatusPending:
+			answer = challengeClosed()
+		case len(pendingTypes(l.flow.State)) > 0:
+			answer = &domain.Error{Code: domain.CodeVerificationIncomplete, Detail: "an identifier is not verified yet"}
 		}
-		if len(pendingTypes(l.flow.State)) > 0 {
-			return &domain.Error{Code: domain.CodeVerificationIncomplete, Detail: "an identifier is not verified yet"}
+		if answer != nil {
+			return errRefused
 		}
 		id := l.account.ID
 		if err := r.d.Accounts.Activate(ctx, id); err != nil {
@@ -834,9 +839,11 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 		if err != nil {
 			return err
 		}
-		if res, err = r.d.SignIn.AfterFirstFactor(ctx, FirstFactorPassed{Account: a, ClientID: c.ID,
-			First: flow.FirstFactorPassword, UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
+		if res, answer, err = r.d.SignIn.AfterFirstFactor(ctx, FirstFactorPassed{Account: a, ClientID: c.ID,
+			First: flow.FirstFactorPassword, IP: cmd.IP}); err != nil {
 			return err
+		} else if answer != nil {
+			return errRefused
 		}
 		if s := res.Step; s != nil {
 			entry.Details["step"], entry.Details["sign_in_flow_id"] = string(s.Code), s.FlowID.String()
@@ -845,9 +852,8 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 		}
 		return r.auditSuccess(ctx, entry, id)
 	})
-	var de *domain.Error
-	if errors.As(err, &de) { // refused under the lock, here or by the sign-in: rolled back
-		err, answer = nil, de
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
 	}
 	if err := r.settle(ctx, entry, op, err, answer); err != nil {
 		return SignInResult{}, err

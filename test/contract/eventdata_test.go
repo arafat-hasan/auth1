@@ -45,7 +45,7 @@ func TestRegisteredData(t *testing.T) {
 func TestMFAEnrolledData(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
-	for _, via := range []string{app.MFAEnrolledViaSignIn, app.MFAEnrolledViaSelfService} {
+	for _, via := range []app.MFAEnrolledVia{app.MFAEnrolledViaSignIn, app.MFAEnrolledViaSelfService} {
 		checkEventData(t, app.EventMFAEnrolled, id, app.MFAEnrolled{AccountID: id, Via: via, Actor: app.AccountActor(id)})
 	}
 }

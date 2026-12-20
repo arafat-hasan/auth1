@@ -110,16 +110,19 @@ type Registered struct {
 	Actor    EventActor `json:"actor"`
 }
 
-// Where a TOTP factor was enrolled, MFAEnrolled.Via.
+// MFAEnrolledVia is where a TOTP factor was enrolled, MFAEnrolled.Via.
+type MFAEnrolledVia string
+
+// The places.
 const (
-	MFAEnrolledViaSignIn      = "sign_in"      // forced, inside a sign-in (TDD-03 §4.1)
-	MFAEnrolledViaSelfService = "self_service" // from /v1/me/totp (TDD-03 §4.2)
+	MFAEnrolledViaSignIn      MFAEnrolledVia = "sign_in"      // forced, inside a sign-in (TDD-03 §4.1)
+	MFAEnrolledViaSelfService MFAEnrolledVia = "self_service" // from /v1/me/totp (TDD-03 §4.2)
 )
 
 // MFAEnrolled is the data of account.mfa_enrolled: the account confirmed a TOTP factor. It names
 // where, never the secret.
 type MFAEnrolled struct {
-	AccountID uuid.UUID  `json:"account_id"`
-	Via       string     `json:"via"`
-	Actor     EventActor `json:"actor"`
+	AccountID uuid.UUID      `json:"account_id"`
+	Via       MFAEnrolledVia `json:"via"`
+	Actor     EventActor     `json:"actor"`
 }

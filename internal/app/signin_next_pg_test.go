@@ -9,24 +9,38 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
 // afterFirst runs AfterFirstFactor for the account on client, in a transaction that locks the
-// account first, as every caller does.
+// account first, as every caller does, and fails the test on a refusal.
 func (e *mfaEnv) afterFirst(t *testing.T, id uuid.UUID, client string) app.SignInResult {
 	t.Helper()
-	var res app.SignInResult
+	res, answer := e.afterFirstAnswer(t, id, client)
+	if answer != nil {
+		t.Fatalf("AfterFirstFactor answered %v", answer)
+	}
+	return res
+}
+
+// afterFirstAnswer is afterFirst returning the refusal; the transaction commits either way.
+func (e *mfaEnv) afterFirstAnswer(t *testing.T, id uuid.UUID, client string) (app.SignInResult, error) {
+	t.Helper()
+	var (
+		res    app.SignInResult
+		answer error
+	)
 	e.do(t, func(ctx context.Context) error {
 		a, err := e.accounts.GetForUpdate(ctx, id)
 		if err != nil {
 			return err
 		}
-		res, err = e.signIn.AfterFirstFactor(ctx, app.FirstFactorPassed{Account: a, ClientID: client,
+		res, answer, err = e.signIn.AfterFirstFactor(ctx, app.FirstFactorPassed{Account: a, ClientID: client,
 			First: flow.FirstFactorPassword, UserAgent: "Next/1.0", IP: mfaIP})
 		return err
 	})
-	return res
+	return res, answer
 }
 
 // sessions counts the account's sessions.
@@ -98,5 +112,28 @@ func TestAfterFirstFactorCompletes(t *testing.T) {
 	}
 	if s := e.session(t, res.Tokens.SessionID); !slices.Equal(s.AMR, []string{"pwd"}) || s.UserAgent != "Next/1.0" {
 		t.Errorf("session %+v", s)
+	}
+}
+
+// TestAfterFirstFactorRefused: an account whose roles meet none of the client's answers
+// ROLE_NOT_PERMITTED as a refusal, apart from any failure: no flow, no session.
+func TestAfterFirstFactorRefused(t *testing.T) {
+	e := newMFAEnv(t)
+	id := e.newAccount(t, "plain@example.org", false)
+	e.exec(t, "DELETE FROM account_roles WHERE account_id = ?", id)
+	res, answer := e.afterFirstAnswer(t, id, "secure")
+	checkDomainCode(t, "after first factor", answer, domain.CodeRoleNotPermitted)
+	if res.Step != nil || res.Tokens != nil {
+		t.Errorf("result %+v", res)
+	}
+	if n := e.sessions(t, id); n != 0 {
+		t.Errorf("%d sessions", n)
+	}
+	var flows int
+	if err := e.su.QueryRowContext(t.Context(), "SELECT count(*) FROM flows WHERE account_id = ? AND kind = 'sign_in'", id).Scan(&flows); err != nil {
+		t.Fatal(err)
+	}
+	if flows != 0 {
+		t.Errorf("%d sign_in flows", flows)
 	}
 }

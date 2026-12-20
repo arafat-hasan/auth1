@@ -145,6 +145,21 @@ func TestEnrolmentStart(t *testing.T) {
 	if n := e.sessions(t, e.plainID); n != 0 {
 		t.Errorf("%d sessions after start (I-16)", n)
 	}
+	if a := e.audits(t, "sign_in.enrolment_start"); len(a) != 1 || a[0]["outcome"] != "success" || a[0]["flow_id"] != step.FlowID.String() {
+		t.Errorf("audit %v", a)
+	}
+}
+
+// TestEnrolmentStartEmailUnverified: with the email label and no verified email, the URI has no
+// label.
+func TestEnrolmentStartEmailUnverified(t *testing.T) {
+	e := newEnrolEnv(t)
+	step := e.enrolStep(t)
+	e.exec(t, "UPDATE identifiers SET verified_at = NULL WHERE account_id = ?", e.plainID)
+	s := e.start(t, step.Handle)
+	if want := mfa.URI("Example", "", secretOf(t, s)); s.URI != want {
+		t.Errorf("URI %s, want %s", s.URI, want)
+	}
 }
 
 // TestEnrolmentStartReplaces: starting again before confirming replaces the secret.
@@ -204,8 +219,14 @@ func TestEnrolmentStartNotThisStep(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := e.enrol.Start(t.Context(), app.StartEnrolment{Handle: tc.handle(t), IP: mfaIP})
+			handle := tc.handle(t)
+			audits := len(e.audits(t, "sign_in.enrolment_start"))
+			_, err := e.enrol.Start(t.Context(), app.StartEnrolment{Handle: handle, IP: mfaIP})
 			checkDomainCode(t, "start", err, domain.CodeChallengeClosed)
+			if a := e.audits(t, "sign_in.enrolment_start"); len(a) != audits+1 || a[len(a)-1]["outcome"] == "success" ||
+				a[len(a)-1]["code"] != "CHALLENGE_CLOSED" {
+				t.Errorf("audit %v", a)
+			}
 			if _, ok := e.factorRow(t, e.plainID); ok {
 				t.Error("a factor was stored")
 			}

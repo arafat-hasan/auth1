@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -168,14 +169,136 @@ func TestEnrolmentConfirmWrongCode(t *testing.T) {
 	}
 }
 
-// TestEnrolmentConfirmWithoutStart: a code with no secret started is a wrong code, counted.
+// TestEnrolmentConfirmWithoutStart: with no secret started there is nothing to verify the code
+// against: CHALLENGE_CLOSED, counted neither on the flow nor on the account.
 func TestEnrolmentConfirmWithoutStart(t *testing.T) {
 	e := newEnrolEnv(t)
 	step := e.enrolStep(t)
 	_, err := e.confirm(t, step.Handle, flow.Secret("123456"))
-	checkDomainCode(t, "confirm before start", err, domain.CodeCodeInvalid)
-	if _, _, _, attempts := e.flowState(t, step.FlowID); attempts != 1 {
+	checkDomainCode(t, "confirm before start", err, domain.CodeChallengeClosed)
+	if _, _, _, attempts := e.flowState(t, step.FlowID); attempts != 0 {
 		t.Errorf("flow attempts %d", attempts)
+	}
+	if a, _ := e.repo.Get(t.Context(), e.plainID); a.FactorFailures != 0 {
+		t.Errorf("%d failures", a.FactorFailures)
+	}
+}
+
+// TestEnrolmentConfirmConfirmedMeanwhile: a factor confirmed since Start (self-service on another
+// device) leaves nothing to confirm: CHALLENGE_CLOSED, not counted, no session, and the factor as
+// it was.
+func TestEnrolmentConfirmConfirmedMeanwhile(t *testing.T) {
+	e := newEnrolEnv(t)
+	en := e.started(t)
+	if ok, err := e.repo.ConfirmTOTP(t.Context(), e.plainID, mfa.Step(e.clock.Now())-10); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	before, _ := e.factorRow(t, e.plainID)
+	_, err := e.confirm(t, en.step.Handle, e.code(en.raw, 0))
+	checkDomainCode(t, "confirmed meanwhile", err, domain.CodeChallengeClosed)
+	if after, _ := e.factorRow(t, e.plainID); *after.LastStep != *before.LastStep {
+		t.Errorf("last step %d, was %d", *after.LastStep, *before.LastStep)
+	}
+	if a, _ := e.repo.Get(t.Context(), e.plainID); a.FactorFailures != 0 {
+		t.Errorf("%d failures", a.FactorFailures)
+	}
+	if n := e.sessions(t, e.plainID); n != 0 {
+		t.Errorf("%d sessions", n)
+	}
+}
+
+// TestEnrolmentConfirmNextStep: a code from the next step within the skew confirms the factor at
+// that step, not the clock's, so the same code is refused at the next sign-in's second factor
+// (I-19).
+func TestEnrolmentConfirmNextStep(t *testing.T) {
+	e := newEnrolEnv(t)
+	en := e.started(t)
+	code := e.code(en.raw, 1)
+	if _, err := e.confirm(t, en.step.Handle, code); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := e.factorRow(t, e.plainID); row.LastStep == nil || *row.LastStep != mfa.Step(e.clock.Now())+1 {
+		t.Fatalf("factor %+v, want last step %d", row, mfa.Step(e.clock.Now())+1)
+	}
+	res, err := e.signIn.Password(t.Context(), app.SignInPassword{ClientID: "web", Type: "email", Value: enrolEmail,
+		Password: flow.Secret(mfaPassword), IP: mfaIP})
+	if err != nil || res.Step == nil {
+		t.Fatalf("sign-in after enrolment: %+v, %v", res, err)
+	}
+	_, err = e.second(t, res.Step.Handle, totpValue(code))
+	checkDomainCode(t, "the confirming code again", err, domain.CodeCodeInvalid)
+}
+
+// TestEnrolmentConfirmNotThisStep: like Start, a handle that is not a sign_in flow at enrolment
+// answers CHALLENGE_CLOSED (I-20), after L-12 has counted the attempt, with the refusal audited
+// and nothing counted on the account.
+func TestEnrolmentConfirmNotThisStep(t *testing.T) {
+	e := newEnrolEnv(t)
+	for _, tc := range []struct {
+		name   string
+		handle func(t *testing.T) flow.Secret
+	}{
+		{"second factor", func(t *testing.T) flow.Secret { return e.password(t, "secure", "").Handle }},
+		{"no flow", func(*testing.T) flow.Secret { return flow.Secret(strings.Repeat("A", 43)) }},
+		{"expired", func(t *testing.T) flow.Secret {
+			en := e.started(t)
+			e.exec(t, "UPDATE flows SET expires_at = now() - interval '1 second' WHERE id = ?", en.step.FlowID)
+			return en.step.Handle
+		}},
+		{"registration", func(t *testing.T) flow.Secret {
+			en := e.started(t)
+			e.exec(t, `UPDATE flows SET kind = 'registration', state = '{"pending_types":[]}' WHERE id = ?`, en.step.FlowID)
+			return en.step.Handle
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handle := tc.handle(t)
+			hits := e.limiter.Hits(app.RuleVerifyIP, mfaIP.String())
+			audits := len(e.audits(t, "mfa.enrol"))
+			_, err := e.confirm(t, handle, flow.Secret("123456"))
+			checkDomainCode(t, "confirm", err, domain.CodeChallengeClosed)
+			if n := e.limiter.Hits(app.RuleVerifyIP, mfaIP.String()); n != hits+1 {
+				t.Errorf("verify_ip hits %d, want %d", n, hits+1)
+			}
+			if a := e.audits(t, "mfa.enrol"); len(a) != audits+1 || a[len(a)-1]["code"] != "CHALLENGE_CLOSED" {
+				t.Errorf("audit %v", a)
+			}
+			if a, _ := e.repo.Get(t.Context(), e.plainID); a.FactorFailures != 0 {
+				t.Errorf("%d failures", a.FactorFailures)
+			}
+		})
+	}
+}
+
+// downUoW is a database that hands out no transaction: UNAVAILABLE, as postgres.UnitOfWork
+// answers an acquire timeout or a failed BEGIN.
+type downUoW struct{}
+
+func (downUoW) Do(context.Context, func(context.Context) error) error {
+	return fmt.Errorf("begin transaction: %w", &domain.Error{Code: domain.CodeUnavailable, Detail: "down"})
+}
+
+// TestEnrolmentStoreDownNotAudited: a transaction the database cannot open is a failure
+// (UNAVAILABLE), not a refusal: neither Start nor Confirm audits it.
+func TestEnrolmentStoreDownNotAudited(t *testing.T) {
+	e := newEnrolEnv(t)
+	en := e.started(t)
+	d := e.enrolDep
+	d.UnitOfWork = downUoW{}
+	enrol, err := app.NewEnrolment(d, e.enrolOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := len(e.audits(t, "sign_in.enrolment_start"))
+	_, err = enrol.Start(t.Context(), app.StartEnrolment{Handle: en.step.Handle, IP: mfaIP})
+	checkDomainCode(t, "start", err, domain.CodeUnavailable)
+	_, err = enrol.Confirm(t.Context(), app.ConfirmEnrolment{Handle: en.step.Handle, Code: e.code(en.raw, 0), IP: mfaIP})
+	checkDomainCode(t, "confirm", err, domain.CodeUnavailable)
+	if n := len(e.audits(t, "sign_in.enrolment_start")); n != starts {
+		t.Errorf("%d start audits, want %d", n, starts)
+	}
+	if a := e.audits(t, "mfa.enrol"); len(a) != 0 {
+		t.Errorf("confirm audits %v", a)
 	}
 }
 
@@ -331,6 +454,14 @@ func TestEnrolmentConfirmConcurrent(t *testing.T) {
 	}
 	if ok != 1 {
 		t.Errorf("%d confirmations succeeded: %v", ok, errs)
+	}
+	for _, err := range errs {
+		if err != nil {
+			checkDomainCode(t, "the other confirmation", err, domain.CodeChallengeClosed)
+		}
+	}
+	if a, _ := e.repo.Get(t.Context(), e.plainID); a.FactorFailures != 0 {
+		t.Errorf("%d failures", a.FactorFailures)
 	}
 	if n := e.sessions(t, e.plainID); n != 1 {
 		t.Errorf("%d sessions", n)

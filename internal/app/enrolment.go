@@ -166,7 +166,7 @@ func (e *Enrolment) Start(ctx context.Context, cmd StartEnrolment) (TOTPSetup, e
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditEnrolmentStart, IP: cmd.IP, Details: map[string]any{}}
 	f, err := e.find(ctx, cmd.Handle)
 	if err != nil {
-		return TOTPSetup{}, e.fail(ctx, entry, op, err)
+		return TOTPSetup{}, e.missed(ctx, entry, op, err)
 	}
 	entry.withFlow(f)
 	entry.AccountID = f.AccountID
@@ -181,22 +181,29 @@ func (e *Enrolment) Start(ctx context.Context, cmd StartEnrolment) (TOTPSetup, e
 	)
 	err = e.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		la, _, miss, err := e.lock(ctx, f)
-		if err != nil || miss != nil {
-			return errors.Join(err, miss)
+		if err != nil {
+			return err
+		}
+		if miss != nil {
+			answer = miss
+			return errRefused
 		}
 		started, err := e.d.Accounts.StartTOTP(ctx, la.ID, secret)
 		if err != nil {
 			return err
 		}
 		if !started {
-			return challengeClosed() // confirmed since the flow opened: it now asks for the factor
+			answer = challengeClosed() // confirmed since the flow opened: it now asks for the factor
+			return errRefused
 		}
 		if label, err = e.label(ctx, la); err != nil {
 			return err
 		}
 		return e.success(ctx, entry, la.ID)
 	})
-	err, answer = refusal(err)
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
+	}
 	if err := e.settle(ctx, entry, op, err, answer); err != nil {
 		return TOTPSetup{}, err
 	}
@@ -211,14 +218,29 @@ func (e *Enrolment) find(ctx context.Context, handle flow.Secret) (flow.Flow, er
 	if err != nil {
 		return flow.Flow{}, err
 	}
-	if st, ok := f.State.(flow.SignInState); f.Kind != flow.KindSignIn || !ok || st.Step != flow.StepEnrolment {
+	if !atEnrolment(f) {
 		return flow.Flow{}, challengeClosed()
 	}
 	return f, nil
 }
 
-// lock locks f's account, then f (G-5). A flow or account gone since it was found is the answer
-// CHALLENGE_CLOSED; err is a failure of the stores.
+// atEnrolment reports whether f is a sign_in flow at step enrolment.
+func atEnrolment(f flow.Flow) bool {
+	st, ok := f.State.(flow.SignInState)
+	return f.Kind == flow.KindSignIn && ok && st.Step == flow.StepEnrolment
+}
+
+// missed answers a lookup that found no flow at enrolment: CHALLENGE_CLOSED is a refusal, audited
+// outside any transaction; any other error is a failure of the stores, wrapped and not audited.
+func (e *Enrolment) missed(ctx context.Context, entry AuditEntry, op string, err error) error {
+	if hasCode(err, domain.CodeChallengeClosed) {
+		return e.fail(ctx, entry, op, err)
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// lock locks f's account, then f (G-5). A flow or account gone since it was found, or a flow no
+// longer at step enrolment, is the answer CHALLENGE_CLOSED; err is a failure of the stores.
 func (e *Enrolment) lock(ctx context.Context, f flow.Flow) (la account.Account, lf flow.Flow, answer, err error) {
 	la, err = e.d.Accounts.GetForUpdate(ctx, f.AccountID)
 	if hasCode(err, domain.CodeNotFound) {
@@ -231,6 +253,9 @@ func (e *Enrolment) lock(ctx context.Context, f flow.Flow) (la account.Account, 
 		return account.Account{}, flow.Flow{}, challengeClosed(), nil
 	} else if err != nil {
 		return account.Account{}, flow.Flow{}, nil, err
+	}
+	if !atEnrolment(lf) {
+		return account.Account{}, flow.Flow{}, challengeClosed(), nil
 	}
 	return la, lf, nil, nil
 }
@@ -260,16 +285,6 @@ func (e *Enrolment) label(ctx context.Context, a account.Account) (string, error
 func (e *Enrolment) success(ctx context.Context, entry AuditEntry, accountID uuid.UUID) error {
 	entry.Outcome, entry.ActorKind, entry.ActorID = OutcomeSuccess, ActorAccount, accountID.String()
 	return e.d.Audit.Write(ctx, entry)
-}
-
-// refusal separates a refusal returned from a transaction, which rolled it back, from a failure:
-// a *domain.Error becomes the answer.
-func refusal(err error) (failure, answer error) {
-	var de *domain.Error
-	if errors.As(err, &de) {
-		return nil, de
-	}
-	return err, nil
 }
 
 // fail audits a refusal outside any transaction, as SignIn.fail does.
@@ -330,11 +345,15 @@ const mfaChangeEnrolled = "enrolled"
 // sign_in flow at enrolment under the handle, else CHALLENGE_CLOSED (I-20); L-11 on an unlocked
 // read. The recovery codes are drawn, then one transaction locks the account and the flow (G-5),
 // checks L-11 again, decides the sign-in again on the account's status and roles, verifies the
-// code against the unconfirmed secret and confirms the factor at the code's step (I-19), replaces
+// code against the unconfirmed secret (none, because Start was not called or a factor was
+// confirmed meanwhile, is CHALLENGE_CLOSED and not counted) and confirms the factor at the code's
+// step (I-19), replaces
 // the recovery codes with their MACs, writes the notice_mfa_changed notice and
 // account.mfa_enrolled (via sign_in) to the outbox, audits mfa.enrol and completes the sign-in
 // (SignIn.Complete, amr pwd, otp, mfa). A wrong code rolls all of that back and is counted as
 // SignIn.SecondFactor counts it (L-10, L-11); no session exists before a confirmed factor (I-16).
+// Every refusal under the locks rolls back, so it moves no version; a failure of the stores is
+// not audited. The session is built from the flow as read under its lock.
 func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled, error) {
 	const op = "confirm enrolment"
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditMFAEnrol, IP: cmd.IP, Details: map[string]any{"via": MFAEnrolledViaSignIn}}
@@ -343,11 +362,10 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 	}
 	f, err := e.find(ctx, cmd.Handle)
 	if err != nil {
-		return Enrolled{}, e.fail(ctx, entry, op, err)
+		return Enrolled{}, e.missed(ctx, entry, op, err)
 	}
 	entry.withFlow(f)
 	entry.AccountID = f.AccountID
-	st, _ := f.State.(flow.SignInState) // find checked it
 	c, ok := e.d.SignIn.o.Clients[f.ClientID]
 	if !ok {
 		return Enrolled{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)
@@ -367,32 +385,47 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 	}
 	batch := e.d.IDs.New()
 
-	var out Enrolled
+	var (
+		out    Enrolled
+		answer error
+	)
 	err = e.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		la, lf, miss, err := e.lock(ctx, f)
 		if err != nil {
 			return err
 		}
 		if miss != nil {
-			return miss
+			answer = miss
+			return errRefused
 		}
-		if answer := e.d.Factors.Limited(la); answer != nil {
-			return answer
+		st, _ := lf.State.(flow.SignInState) // lock checked it
+		if answer = e.d.Factors.Limited(la); answer != nil {
+			return errRefused
 		}
 		// The status or roles may have changed since the first factor: refuse before the code is
 		// checked, so nothing is confirmed or counted.
-		if answer, err := e.d.SignIn.decide(ctx, la, c); err != nil {
+		if answer, err = e.d.SignIn.decide(ctx, la, c); err != nil {
 			return err
 		} else if answer != nil {
-			return answer
+			return errRefused
 		}
-		step, matched, err := e.match(ctx, la.ID, cmd.Code)
+		secret, err := e.unconfirmed(ctx, la.ID)
 		if err != nil {
 			return err
 		}
+		if secret == nil {
+			// Start not called, or a factor confirmed meanwhile: there is nothing to verify the
+			// code against, so it is not counted.
+			answer = challengeClosed()
+			return errRefused
+		}
+		step, matched := mfa.Match(secret, cmd.Code, e.d.Clock.Now(), e.d.Factors.o.SkewSteps)
+		clear(secret)
 		if !matched {
 			return errWrongCode
 		}
+		// ConfirmTOTP is conditional on last_step (I-19); StartTOTP cleared it, so under the
+		// locks a refusal here is a step already used, counted as a wrong code.
 		if confirmed, err := e.d.Accounts.ConfirmTOTP(ctx, la.ID, step); err != nil {
 			return err
 		} else if !confirmed {
@@ -424,7 +457,9 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 		}
 		return Enrolled{}, e.fail(ctx, entry, op, e.d.Factors.Answer(failure, true))
 	}
-	err, answer := refusal(err)
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
+	}
 	if err := e.settle(ctx, entry, op, err, answer); err != nil {
 		return Enrolled{}, err
 	}
@@ -433,7 +468,8 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 }
 
 // recoveryCodes draws a batch of recovery codes for the account: as shown, and as stored, their
-// MACs (TDD-03 §3.2). The plain codes are zeroed once shown and MACed.
+// MACs (TDD-03 §3.2). The drawn bytes are cleared once formatted and MACed; the shown strings are
+// answered once and then left to the garbage collector, as Go strings cannot be cleared.
 func (e *Enrolment) recoveryCodes(accountID uuid.UUID) ([]string, []account.RecoveryCode, error) {
 	shown := make([]string, e.o.RecoveryCodes)
 	codes := make([]account.RecoveryCode, e.o.RecoveryCodes)
@@ -449,19 +485,18 @@ func (e *Enrolment) recoveryCodes(accountID uuid.UUID) ([]string, []account.Reco
 	return shown, codes, nil
 }
 
-// match verifies code against the account's unconfirmed secret (TDD-03 §3.1) and returns the
-// matching step. No secret, or a confirmed one, is no match.
-func (e *Enrolment) match(ctx context.Context, accountID uuid.UUID, code flow.Secret) (int64, bool, error) {
+// unconfirmed returns the account's unconfirmed TOTP secret, for the caller to clear; nil when
+// the account has no factor or a confirmed one.
+func (e *Enrolment) unconfirmed(ctx context.Context, accountID uuid.UUID) ([]byte, error) {
 	factor, err := e.d.Accounts.TOTPFactor(ctx, accountID)
 	if hasCode(err, domain.CodeNotFound) {
-		return 0, false, nil
+		return nil, nil
 	} else if err != nil {
-		return 0, false, err
+		return nil, err
 	}
-	defer clear(factor.Secret)
 	if factor.ConfirmedAt != nil {
-		return 0, false, nil
+		clear(factor.Secret)
+		return nil, nil
 	}
-	step, ok := mfa.Match(factor.Secret, code, e.d.Clock.Now(), e.d.Factors.o.SkewSteps)
-	return step, ok, nil
+	return factor.Secret, nil
 }

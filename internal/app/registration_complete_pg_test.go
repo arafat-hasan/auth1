@@ -107,8 +107,7 @@ func (e *completeEnv) verified(t *testing.T, client, email string) registration 
 // complete completes r.
 func (e *completeEnv) complete(t *testing.T, r registration) (app.SignInResult, error) {
 	t.Helper()
-	return e.reg.Complete(t.Context(), app.CompleteRegistration{FlowID: r.flowID, Handle: r.handle,
-		UserAgent: "Complete/1.0", IP: mfaIP})
+	return e.reg.Complete(t.Context(), app.CompleteRegistration{FlowID: r.flowID, Handle: r.handle, IP: mfaIP})
 }
 
 // accountRow is what completion changes on the account.
@@ -236,7 +235,7 @@ func TestCompleteRegistrationOptional(t *testing.T) {
 	if a := e.audits(t, "registration.complete"); len(a) != 1 || a[0]["outcome"] != "success" || a[0]["flow_id"] != r.flowID.String() {
 		t.Errorf("audit %v", a)
 	}
-	if s := e.session(t, res.Tokens.SessionID); !slices.Equal(s.AMR, []string{"pwd"}) || s.UserAgent != "Complete/1.0" {
+	if s := e.session(t, res.Tokens.SessionID); !slices.Equal(s.AMR, []string{"pwd"}) || s.UserAgent != "" {
 		t.Errorf("session %+v", s)
 	}
 }
@@ -381,5 +380,78 @@ func TestCompleteRegistrationTwiceConcurrent(t *testing.T) {
 	}
 	if n := e.sessions(t, r.accountID); n != 1 {
 		t.Errorf("%d sessions", n)
+	}
+}
+
+// TestCompleteRegistrationNotPending: an open registration whose account is no longer pending
+// answers CHALLENGE_CLOSED and changes nothing: no role granted, no event, no version move.
+func TestCompleteRegistrationNotPending(t *testing.T) {
+	e := newCompleteEnv(t)
+	r := e.verified(t, "web", "grace@example.org")
+	e.exec(t, "UPDATE accounts SET status = 'active' WHERE id = ?", r.accountID)
+	before := e.accountRow(t, r.accountID)
+	_, err := e.complete(t, r)
+	checkDomainCode(t, "complete", err, domain.CodeChallengeClosed)
+	if after := e.accountRow(t, r.accountID); after.Version != before.Version || len(after.Roles) != 0 {
+		t.Errorf("account %+v, before %+v", after, before)
+	}
+	if evs := e.events(t, r.accountID, app.EventRegistered); len(evs) != 0 {
+		t.Errorf("%d events", len(evs))
+	}
+	if completed, cancelled, _, _ := e.flowState(t, r.flowID); completed || cancelled {
+		t.Error("flow closed")
+	}
+}
+
+// TestCompleteRegistrationAtomic: when the sign-in cannot complete (the issuer fails), nothing of
+// the completion stands: the account pending without roles, the flow open, no event, no session.
+func TestCompleteRegistrationAtomic(t *testing.T) {
+	e := newCompleteEnv(t)
+	r := e.verified(t, "web", "grace@example.org")
+	d := e.deps
+	d.Access = failAccess{}
+	signIn, err := app.NewSignIn(d, e.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := e.regDeps
+	rd.SignIn = signIn
+	reg, err := app.NewRegistration(rd, e.regOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := e.accountRow(t, r.accountID)
+	if _, err := reg.Complete(t.Context(), app.CompleteRegistration{FlowID: r.flowID, Handle: r.handle, IP: mfaIP}); err == nil {
+		t.Fatal("complete succeeded with a failing issuer")
+	}
+	if after := e.accountRow(t, r.accountID); after.Status != "pending" || after.Version != before.Version || len(after.Roles) != 0 {
+		t.Errorf("account %+v, before %+v", after, before)
+	}
+	if completed, cancelled, _, _ := e.flowState(t, r.flowID); completed || cancelled {
+		t.Error("flow closed")
+	}
+	if evs := e.events(t, r.accountID, app.EventRegistered); len(evs) != 0 {
+		t.Errorf("%d events", len(evs))
+	}
+	if n := e.sessions(t, r.accountID); n != 0 {
+		t.Errorf("%d sessions", n)
+	}
+}
+
+// TestCompleteRegistrationStoreDownNotAudited: a transaction the database cannot open is a
+// failure (UNAVAILABLE), not a refusal, and is not audited.
+func TestCompleteRegistrationStoreDownNotAudited(t *testing.T) {
+	e := newCompleteEnv(t)
+	r := e.verified(t, "web", "grace@example.org")
+	rd := e.regDeps
+	rd.UnitOfWork = downUoW{}
+	reg, err := app.NewRegistration(rd, e.regOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reg.Complete(t.Context(), app.CompleteRegistration{FlowID: r.flowID, Handle: r.handle, IP: mfaIP})
+	checkDomainCode(t, "complete", err, domain.CodeUnavailable)
+	if a := e.audits(t, "registration.complete"); len(a) != 0 {
+		t.Errorf("audit %v", a)
 	}
 }
