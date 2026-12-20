@@ -46,6 +46,13 @@ type fakeRegistration struct {
 	request  app.RequestResume
 	resume   app.VerifyResume
 	resumed  app.FlowResumed
+	complete app.CompleteRegistration
+	signedIn app.SignInResult
+}
+
+func (f *fakeRegistration) Complete(_ context.Context, c app.CompleteRegistration) (app.SignInResult, error) {
+	f.complete = c
+	return f.signedIn, f.err
 }
 
 func (f *fakeRegistration) Start(_ context.Context, c app.StartRegistration) (app.RegistrationStarted, error) {
@@ -79,6 +86,14 @@ func flowRouter(t *testing.T, m handlers.MetadataOptions, reg handlers.Registrat
 	with ...func(*handlers.API),
 ) http.Handler {
 	t.Helper()
+	return flowRouterWith(t, m, reg, signIn, nil, with...)
+}
+
+// flowRouterWith is flowRouter with forced enrolment, when enrol is not nil.
+func flowRouterWith(t *testing.T, m handlers.MetadataOptions, reg handlers.Registration, signIn handlers.SignIn,
+	enrol handlers.Enrolment, with ...func(*handlers.API),
+) http.Handler {
+	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	hist, err := noop.NewMeterProvider().Meter("test").Float64Histogram("d")
 	if err != nil {
@@ -87,6 +102,9 @@ func flowRouter(t *testing.T, m handlers.MetadataOptions, reg handlers.Registrat
 	api, err := handlers.NewAPI(keySet{}, m, reg, signIn)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if enrol != nil {
+		api.WithEnrolment(enrol)
 	}
 	for _, w := range with {
 		w(api)

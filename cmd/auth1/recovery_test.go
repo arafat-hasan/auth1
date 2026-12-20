@@ -84,9 +84,10 @@ func (s signInServer) sessionCounts(t *testing.T, id uuid.UUID) (live, reset int
 	return live, reset
 }
 
-// TestT5ThroughAPI: an account with TOTP and a session resets its password through the API. The
-// link alone is refused; with a TOTP code the password changes, every session is revoked, the
-// notice is sent, the event is written, and the status and TOTP factor are unchanged.
+// TestT5ThroughAPI: an account with TOTP and two sessions (its registration's and a sign-in's)
+// resets its password through the API. The link alone is refused; with a TOTP code the password
+// changes, every session is revoked, the notice is sent, the event is written, and the status and
+// TOTP factor are unchanged.
 func TestT5ThroughAPI(t *testing.T) {
 	s := startSignInServer(t)
 	const email = "t5@example.com"
@@ -94,8 +95,8 @@ func TestT5ThroughAPI(t *testing.T) {
 	s.confirmTOTP(t, id)
 	s.recoveryCodes(t, id, "ABCDE-FGHJK")
 	s.complete(t, s.mfaHandle(t, email), recoveryFactor("ABCDE-FGHJK")).want(t, http.StatusOK, "")
-	if live, _ := s.sessionCounts(t, id); live != 1 {
-		t.Fatalf("%d live sessions, want 1", live)
+	if live, _ := s.sessionCounts(t, id); live != 2 {
+		t.Fatalf("%d live sessions, want 2 (the registration's and the sign-in's)", live)
 	}
 
 	token, started := s.startReset(t, email)
@@ -108,8 +109,8 @@ func TestT5ThroughAPI(t *testing.T) {
 	a.want(t, http.StatusBadRequest, "CODE_INVALID")
 	s.completeReset(t, flowID, token, `,"second_factor":{"totp":"`+totpCode(0)+`"}`).want(t, http.StatusNoContent, "")
 
-	if live, reset := s.sessionCounts(t, id); live != 0 || reset != 1 {
-		t.Errorf("sessions: %d live, %d revoked for password_reset; want 0 and 1", live, reset)
+	if live, reset := s.sessionCounts(t, id); live != 0 || reset != 2 {
+		t.Errorf("sessions: %d live, %d revoked for password_reset; want 0 and 2", live, reset)
 	}
 	var (
 		status    string

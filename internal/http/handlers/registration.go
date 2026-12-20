@@ -17,6 +17,7 @@ type Registration interface {
 	ConfirmLink(ctx context.Context, cmd app.ConfirmLink) (app.LinkConfirmed, error)
 	RequestResume(ctx context.Context, cmd app.RequestResume) error
 	VerifyResume(ctx context.Context, cmd app.VerifyResume) (app.FlowResumed, error)
+	Complete(ctx context.Context, cmd app.CompleteRegistration) (app.SignInResult, error)
 }
 
 // StartRegistration serves POST /v1/registrations.
@@ -117,4 +118,22 @@ func (a *API) VerifyRegistrationResume(ctx context.Context, req gen.VerifyRegist
 		FlowId: r.FlowID, Kind: gen.FlowResumedKind(r.Kind), Accepted: r.Accepted, Handle: string(r.Handle),
 		PendingTypes: r.PendingTypes, ExpiresAt: r.ExpiresAt,
 	}, nil
+}
+
+// CompleteRegistration serves POST /v1/registrations/{flowId}/complete: the tokens, or the
+// enrolment step on a client that requires MFA.
+func (a *API) CompleteRegistration(ctx context.Context, req gen.CompleteRegistrationRequestObject) (gen.CompleteRegistrationResponseObject, error) {
+	if a.registration == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	res, err := a.registration.Complete(ctx, app.CompleteRegistration{FlowID: req.FlowId, Handle: flow.Secret(req.Body.Handle),
+		IP: clientip.From(ctx)})
+	if err != nil {
+		return nil, err
+	}
+	if s := res.Step; s != nil {
+		return signInStep{gen.MfaStep{Code: gen.MfaStepCode(s.Code), FlowId: s.FlowID, Handle: string(s.Handle),
+			ExpiresAt: s.ExpiresAt}}, nil
+	}
+	return a.tokens(res.Tokens), nil
 }

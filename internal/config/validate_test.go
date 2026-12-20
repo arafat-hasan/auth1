@@ -464,6 +464,12 @@ func TestValidateRules(t *testing.T) {
 		{name: "default role not allowed", change: func(c *Config) {
 			c.Clients[0].DefaultRoles = []string{"user", "admin"}
 		}, want: []string{"clients[0].default_roles[1]"}},
+		{name: "self-registration without default roles", change: func(c *Config) {
+			c.Clients[0].DefaultRoles = nil
+		}, want: []string{"clients[0].default_roles"}},
+		{name: "invitation-only client without default roles", change: func(c *Config) {
+			c.Clients[0].DefaultRoles, c.Clients[0].SelfRegistration = nil, false
+		}},
 
 		// Values that must be one of a set.
 		{name: "environment capitalised", change: func(c *Config) { c.App.Environment = "Production" },

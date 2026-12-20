@@ -41,8 +41,9 @@ type registrationParts struct {
 	logger   *slog.Logger
 }
 
-// newRegistration builds the registration flow and resume (TDD-02 §3, §4) on PostgreSQL.
-func newRegistration(p registrationParts) (*app.Registration, error) {
+// newRegistration builds the registration flow and resume (TDD-02 §3, §4) on PostgreSQL; signIn
+// signs in a completed registration.
+func newRegistration(p registrationParts, signIn *app.SignIn) (*app.Registration, error) {
 	cfg := p.cfg
 	fc := crypto.NewFieldCrypto(p.keys.fields)
 	bidx, err := crypto.NewBlindIndex(p.keys.blindIndex)
@@ -66,13 +67,13 @@ func newRegistration(p registrationParts) (*app.Registration, error) {
 	}
 	clients := make(map[string]app.RegistrationClient, len(cfg.Clients))
 	for _, c := range cfg.Clients {
-		clients[c.ID] = app.RegistrationClient{ID: c.ID, SelfRegistration: c.SelfRegistration}
+		clients[c.ID] = app.RegistrationClient{ID: c.ID, SelfRegistration: c.SelfRegistration, DefaultRoles: c.DefaultRoles}
 	}
 	return app.NewRegistration(app.RegistrationDeps{
 		UnitOfWork: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		Accounts:   postgres.NewAccounts(p.db, fc, bidx), Flows: flows, Challenges: challenges, Outbox: outbox,
 		Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
-		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger,
+		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn,
 	}, app.RegistrationOptions{
 		Clients: clients, Locales: cfg.Locales.Allowed, FlowTTL: cfg.Flows.PendingRegistrationTTL, Password: p.policy,
 		FactorLimit: account.FactorLimit{Limit: cfg.RateLimits.FactorFailures.Limit, Window: cfg.RateLimits.FactorFailures.Window},

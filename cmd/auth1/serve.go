@@ -263,11 +263,15 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		cfg: cfg, db: db, keys: keys, registry: registry, types: types, policy: policy,
 		hasher: hasher, limits: limits, tracing: tel.TracerProvider(), logger: logger,
 	}
-	registration, err := newRegistration(parts)
+	signIn, err := newSignIn(parts, kr)
 	if err != nil {
 		return err
 	}
-	signIn, err := newSignIn(parts, kr)
+	registration, err := newRegistration(parts, signIn)
+	if err != nil {
+		return err
+	}
+	enrolment, err := newEnrolment(parts, signIn)
 	if err != nil {
 		return err
 	}
@@ -291,6 +295,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if recovery != nil { // a nil *app.Recovery in the interface would not read as none
 		api.WithRecovery(recovery)
 	}
+	api.WithEnrolment(enrolment)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {
