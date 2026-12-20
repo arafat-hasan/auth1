@@ -141,3 +141,14 @@ func (ph Phone) CheckPolicy(p Policy) []PolicyError {
 	}
 	return out
 }
+
+// MaskPhone returns the normalised phone e164 as shown to the person resetting a password
+// (TDD-02 §6): a bullet for each digit before the last four, then those four. The "+" is
+// dropped; a number of four digits or fewer is shown whole.
+func MaskPhone(e164 string) string {
+	digits := strings.TrimPrefix(e164, "+")
+	if len(digits) <= 4 {
+		return digits
+	}
+	return strings.Repeat("•", len(digits)-4) + digits[len(digits)-4:]
+}

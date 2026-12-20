@@ -70,7 +70,7 @@ challenge's flow and the purpose's path: `/verify` for `verify_identifier`, `res
 | `resume` | the type's method | the identifier | resume (§4) |
 | `invitation` | `email_link` | the invited email | invitation |
 | `sign_in` | `sms_otp` or `email_code` | the sign-in identifier | OTP sign-in (§5.2) |
-| `reset_link` | `email_link` (or the `recovery.via` type's link/code method) | the recovery identifier | reset request |
+| `reset_link` | `email_link` (`recovery.via` is an email type, SDD D-10) | the recovery identifier | reset request |
 | `reset_step_up` | `sms_otp` | the account's verified phone | reset start, when the proof is `sms` (§6) |
 | `email_change_old` | `email_link` | the current email | email change, `confirm_old: required` |
 | `email_change_new` | `email_link` | the new value (`target_value`) | email change |
@@ -226,8 +226,9 @@ after the first factor alone or after the second:
 
 ## 6. Recovery
 
-1. **Request.** `POST /v1/password-resets` (`client_id`, `value` of type `recovery.via`). Always `202`.
-   - If a verified, current identifier matches an account that is `active`, `suspended` or `banned`, `[tx]`: open a `password_reset` flow with a `reset_link` challenge, sent. The per-account reset limit (3/h) and the per-value send limits apply.
+1. **Request.** `POST /v1/password-resets` (`client_id`, `value` of type `recovery.via`). Always `202`, but `422` for a client that is unknown or has no `link_base_url`.
+   - If a verified, current identifier matches an account that is `active`, `suspended` or `banned`, `[tx]`: open a `password_reset` flow with a `reset_link` challenge, sent. The per-account reset limit (3/h) and the per-value send limits apply. A request that would send nothing opens nothing, so the previous link stays valid.
+   - Every value that normalises takes the per-address lock and counts its sends (I-21), whether it sends or not, so the lock does not tell a hit from a miss. *(guideline)* A hit still does more work than a miss; the answer, not the timing, is what §8.1 keeps the same.
    - The link is `<client.link_base_url>/reset#token=<token>`. Using a fragment keeps the token out of server logs and `Referer` headers.
 2. **Start.** `POST /v1/password-resets/start` (`token`). Find the challenge, open and of purpose `reset_link`. Choose the proof and mark `started`:
    - `totp` when the account has a confirmed TOTP (a TOTP code or a recovery code);
@@ -236,14 +237,15 @@ after the first factor alone or after the second:
 
    Answer `200` with `flow_id`, `proof` and, for `sms`, `masked_phone` (the last 4 digits).
 3. **Complete.** `POST /v1/password-resets/{flowId}/complete` (`token`, `new_password`, and `second_factor` for `totp` or `code` for `sms`):
-   1. Verify the proof: the second factor (TDD-03 §3), or the SMS code (§2.2). Failures count, and 5 close the flow.
-   2. Check the policy, then hash.
+   1. Check the policy, then hash, before any transaction (G-4). The TOTP code must be verified under the account lock (I-19), inside the change transaction, so the hash comes first. Accepted risk: a link holder without the proof can learn that a password is refused, for example `contains_identifier`.
+   2. Verify the proof: the SMS code (§2.2) in a transaction of its own, so a wrong try commits (I-4); the second factor (TDD-03 §3) inside the change transaction. Failures count, and 5 close the flow. A step-up code consumed already passes without the code: it was proven by a request with the same token whose change failed, and the retry still needs the token and an open link.
    3. `[tx]`:
+      - decide the proof again; a different one is `CHALLENGE_CLOSED`;
       - store the hash;
       - consume the challenge and complete the flow;
-      - revoke every session;
+      - revoke every session and clear the sign-in throttles (TDD-07 §4);
       - leave the status and the TOTP factor unchanged;
-      - send the `password_reset` notice;
+      - send the `notice_password_changed` notice with `how: reset` (TDD-06 §7);
       - emit `account.password_reset`.
    4. Answer `204`.
 

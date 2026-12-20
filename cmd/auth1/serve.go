@@ -120,6 +120,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
+	recoveryOn, problems := loadRecovery(cfg, registry)
+	if len(problems) > 0 {
+		return printProblems(cmd.ErrOrStderr(), problems)
+	}
 	callers, problems := loadServiceAuth(cfg)
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
@@ -271,6 +275,14 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	var recovery *app.Recovery
+	if recoveryOn {
+		if recovery, err = newRecovery(parts); err != nil {
+			return err
+		}
+	} else {
+		logger.Warn(recoveryOffWarning)
+	}
 	mode := cfg.ServiceAuth.Mode
 	api, err := handlers.NewAPI(kr, handlers.MetadataOptions{
 		Issuer: cfg.HTTP.Issuer, BasePath: cfg.HTTP.BasePath,
@@ -280,6 +292,9 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		return err
 	}
 	api.WithResolver(resolver, resolverRequests)
+	if recovery != nil { // a nil *app.Recovery in the interface would not read as none
+		api.WithRecovery(recovery)
+	}
 	api.WithEnrolment(enrolment)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)

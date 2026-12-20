@@ -84,6 +84,9 @@ func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids I
 	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, rand: rand, rules: rules}, nil
 }
 
+// LinkTTL returns how long a link challenge stays open (ChallengeRules.LinkTTL).
+func (c *Challenges) LinkTTL() time.Duration { return c.rules.LinkTTL }
+
 // ResendRules returns the per-challenge resend rules (TDD-02 §2.4): the short send window as the
 // earliest resend, and the cooldown.
 func (c *Challenges) ResendRules() flow.ResendRules {
@@ -101,6 +104,18 @@ func (c *Challenges) OpenVerification(ctx context.Context, flowID uuid.UUID, id 
 // OpenResume is OpenVerification for a resume challenge (TDD-02 §4).
 func (c *Challenges) OpenResume(ctx context.Context, flowID uuid.UUID, id account.Identifier, m flow.Method) (flow.ChallengeRecord, error) {
 	return c.open(ctx, flow.PurposeResume, flowID, id, m)
+}
+
+// OpenResetLink opens the reset_link challenge of a password reset on the recovery identifier id
+// (TDD-02 §6): a fresh link token, stored as its SHA-256, living LinkTTL. The flow must be locked.
+func (c *Challenges) OpenResetLink(ctx context.Context, flowID uuid.UUID, id account.Identifier) (flow.ChallengeRecord, error) {
+	return c.open(ctx, flow.PurposeResetLink, flowID, id, flow.MethodEmailLink)
+}
+
+// OpenResetStepUp opens the reset_step_up challenge of a password reset on the account's verified
+// phone (TDD-02 §6): a fresh OTP by SMS, stored as its MAC. The flow must be locked.
+func (c *Challenges) OpenResetStepUp(ctx context.Context, flowID uuid.UUID, phone account.Identifier) (flow.ChallengeRecord, error) {
+	return c.open(ctx, flow.PurposeResetStepUp, flowID, phone, flow.MethodSMSOTP)
 }
 
 // open opens a challenge of purpose p on the identifier id in the flow, by method m.
@@ -139,8 +154,9 @@ func (c *Challenges) open(ctx context.Context, p flow.Purpose, flowID uuid.UUID,
 	}, nil
 }
 
-// Send sends the open verify_identifier or resume challenge ch to the identifier id of account a,
-// by channel, the identifier type's (TDD-02 §2.4): it is SendBatch of the one challenge.
+// Send sends the open verify_identifier, resume, reset_link or reset_step_up challenge ch to the
+// identifier id of account a, by channel, the identifier type's (TDD-02 §2.4): it is SendBatch of
+// the one challenge.
 func (c *Challenges) Send(ctx context.Context, a account.Account, ch flow.ChallengeRecord, id account.Identifier, channel message.Channel) error {
 	_, err := c.SendBatch(ctx, id.Type, id.Value, channel, []Outgoing{{Account: a, Challenge: ch, IdentifierID: id.ID}})
 	return err
@@ -212,6 +228,12 @@ func (c *Challenges) send(ctx context.Context, o Outgoing, channel message.Chann
 	to := ToIdentifier(o.IdentifierID, channel)
 	var req DeliveryRequest
 	switch {
+	case ch.Purpose == flow.PurposeResetLink && ch.Method == flow.MethodEmailLink:
+		req, err = c.msgs.ChallengeLink(message.PasswordResetLink, mc, o.Account.Locale, to)
+	case ch.Purpose == flow.PurposeResetStepUp && ch.Method == flow.MethodSMSOTP:
+		req, err = c.msgs.ChallengeCode(message.PasswordResetCode, mc, o.Account.Locale, to)
+	case ch.Purpose == flow.PurposeResetLink || ch.Purpose == flow.PurposeResetStepUp:
+		err = fmt.Errorf("%w: no message for a %s challenge by %q", ErrMessageInvalid, ch.Purpose, ch.Method)
 	case ch.Purpose == flow.PurposeResume && ch.Method == flow.MethodEmailLink:
 		req, err = c.msgs.ChallengeLink(message.RegistrationResume, mc, o.Account.Locale, to)
 	case ch.Purpose == flow.PurposeResume:

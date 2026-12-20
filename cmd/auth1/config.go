@@ -58,6 +58,13 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 	if len(problems) == 0 {
 		var registry *identifier.Registry
 		registry, problems = loadIdentifiers(cfg)
+		if registry != nil {
+			on, recoveryProblems := loadRecovery(cfg, registry)
+			problems = append(problems, recoveryProblems...)
+			if !on && len(recoveryProblems) == 0 {
+				warnings(cmd.ErrOrStderr()).Warn(recoveryOffWarning)
+			}
+		}
 		types, typeProblems := loadMessageTypes(cfg)
 		problems = append(problems, typeProblems...)
 		if registry != nil && types != nil {

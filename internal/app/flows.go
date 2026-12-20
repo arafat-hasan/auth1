@@ -97,6 +97,9 @@ type Flows interface {
 	// positive.
 	ExhaustedSince(ctx context.Context, targetType, value string, within time.Duration) (*time.Time, error)
 
+	// CountOpened returns how many flows of kind the account opened in the last within, open or
+	// closed (L-6, TDD-07 §2). The account must be locked.
+	CountOpened(ctx context.Context, accountID uuid.UUID, kind flow.Kind, within time.Duration) (int, error)
 	// Resumable returns the open registration and invitation flows, before expires_at, whose
 	// account holds a current identifier of type idType with value, verified or not: at most
 	// limit, newest first, each with that identifier's id (TDD-02 §4). It locks nothing.

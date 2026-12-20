@@ -94,6 +94,7 @@ func (l *lockCounter) count() int {
 type mfaEnv struct {
 	db, su    *bun.DB
 	fc        *crypto.FieldCrypto
+	bidx      *crypto.BlindIndex
 	mac       *crypto.MAC
 	repo      *postgres.Accounts
 	accounts  *lockCounter
@@ -147,7 +148,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &mfaEnv{db: db, su: openDB(t, dsn), fc: fc, mac: mac, repo: postgres.NewAccounts(db, fc, bidx),
+	e := &mfaEnv{db: db, su: openDB(t, dsn), fc: fc, bidx: bidx, mac: mac, repo: postgres.NewAccounts(db, fc, bidx),
 		flows: postgres.NewFlows(db, fc, bidx), uow: postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
 		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{}}
 	e.accounts = &lockCounter{Accounts: e.repo}

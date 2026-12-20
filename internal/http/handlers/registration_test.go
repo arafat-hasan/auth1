@@ -80,14 +80,19 @@ func regRouter(t *testing.T, reg handlers.Registration) http.Handler {
 	return flowRouter(t, defaultMetadata, reg, nil)
 }
 
-// flowRouter is the router serving the API with the registration and sign-in given.
-func flowRouter(t *testing.T, m handlers.MetadataOptions, reg handlers.Registration, signIn handlers.SignIn) http.Handler {
+// flowRouter is the router serving the API with the registration and sign-in given, after
+// applying each of with to the API.
+func flowRouter(t *testing.T, m handlers.MetadataOptions, reg handlers.Registration, signIn handlers.SignIn,
+	with ...func(*handlers.API),
+) http.Handler {
 	t.Helper()
-	return flowRouterWith(t, m, reg, signIn, nil)
+	return flowRouterWith(t, m, reg, signIn, nil, with...)
 }
 
 // flowRouterWith is flowRouter with forced enrolment, when enrol is not nil.
-func flowRouterWith(t *testing.T, m handlers.MetadataOptions, reg handlers.Registration, signIn handlers.SignIn, enrol handlers.Enrolment) http.Handler {
+func flowRouterWith(t *testing.T, m handlers.MetadataOptions, reg handlers.Registration, signIn handlers.SignIn,
+	enrol handlers.Enrolment, with ...func(*handlers.API),
+) http.Handler {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	hist, err := noop.NewMeterProvider().Meter("test").Float64Histogram("d")
@@ -100,6 +105,9 @@ func flowRouterWith(t *testing.T, m handlers.MetadataOptions, reg handlers.Regis
 	}
 	if enrol != nil {
 		api.WithEnrolment(enrol)
+	}
+	for _, w := range with {
+		w(api)
 	}
 	ips, err := clientip.New(nil)
 	if err != nil {
