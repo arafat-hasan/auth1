@@ -283,6 +283,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	} else {
 		logger.Warn(recoveryOffWarning)
 	}
+	directory, err := newDirectory(parts)
+	if err != nil {
+		return err
+	}
 	mode := cfg.ServiceAuth.Mode
 	api, err := handlers.NewAPI(kr, handlers.MetadataOptions{
 		Issuer: cfg.HTTP.Issuer, BasePath: cfg.HTTP.BasePath,
@@ -296,6 +300,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		api.WithRecovery(recovery)
 	}
 	api.WithEnrolment(enrolment)
+	api.WithDirectory(directory)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {
