@@ -477,6 +477,10 @@ func (v *validator) clients() {
 				v.add(index(p+".allowed_roles", j), "role %q is not in roles.catalog", role)
 			}
 		}
+		if cl.SelfRegistration && len(cl.DefaultRoles) == 0 {
+			// A completed registration would hold no role and could never sign in (TDD-02 §3).
+			v.add(p+".default_roles", "a client with self_registration needs at least one default role")
+		}
 		for j, role := range cl.DefaultRoles {
 			switch {
 			case !slices.Contains(catalog, role):

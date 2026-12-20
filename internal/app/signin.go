@@ -261,11 +261,6 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (SignInResult
 			rehash = ""
 		}
 	}
-	handle, err := flow.NewHandle(s.d.Rand)
-	if err != nil {
-		return SignInResult{}, fmt.Errorf("%s: %w", op, err)
-	}
-
 	var (
 		res    SignInResult
 		answer error
@@ -289,29 +284,23 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (SignInResult
 				return err
 			}
 		}
-		code, err := s.secondStep(ctx, la.ID, c)
-		if err != nil {
+		if res, answer, err = s.AfterFirstFactor(ctx, FirstFactorPassed{Account: la, ClientID: c.ID,
+			First: flow.FirstFactorPassword, DeviceID: device, UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
 			return err
+		} else if answer != nil {
+			return errRefused // decided by recheck just before: not reached
 		}
-		if code == "" {
-			signed, err := s.Complete(ctx, Completion{Account: la, ClientID: c.ID, First: flow.FirstFactorPassword,
-				Second: flow.SecondNone, DeviceID: device, UserAgent: cmd.UserAgent, IP: cmd.IP})
-			if err != nil {
-				return err
-			}
-			res.Tokens = &signed
-			return nil
+		if res.Step == nil {
+			return nil // Complete audited the sign-in
 		}
-		step, err := s.openStep(ctx, la.ID, c.ID, code, device, handle)
-		if err != nil {
-			return err
-		}
-		res.Step = &step
 		entry.Outcome = OutcomeSuccess
-		entry.Details["flow_id"], entry.Details["kind"], entry.Details["step"] = step.FlowID.String(),
-			string(flow.KindSignIn), string(code)
+		entry.Details["flow_id"], entry.Details["kind"], entry.Details["step"] = res.Step.FlowID.String(),
+			string(flow.KindSignIn), string(res.Step.Code)
 		return s.d.Audit.Write(ctx, entry)
 	})
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
+	}
 	if err := s.settle(ctx, entry, op, err, answer); err != nil {
 		return SignInResult{}, err
 	}
@@ -439,18 +428,69 @@ func (s *SignIn) confirmedTOTP(ctx context.Context, accountID uuid.UUID) (bool, 
 	return f.ConfirmedAt != nil, nil
 }
 
-// openStep opens the sign_in flow of a second step under the handle, with the device of a valid
+// FirstFactorPassed is a sign-in whose first factor passed: the account, locked by the caller in
+// this transaction; the client; the first factor; the device of a valid device cookie, or nil. A
+// registration's completion counts as a password first factor (TDD-02 §3).
+type FirstFactorPassed struct {
+	Account   account.Account
+	ClientID  string
+	First     flow.FirstFactor
+	DeviceID  *uuid.UUID
+	UserAgent string
+	IP        netip.Addr
+}
+
+// AfterFirstFactor decides the second step of a sign-in (TDD-03 §3.4) inside the caller's
+// transaction, under its account lock. It first decides SDD §8.1 on the locked account (status and
+// token roles): a refusal is answer, and nothing is written. Then an account with a confirmed TOTP
+// factor gets a sign_in flow at second_factor (MFA_REQUIRED); one without, on a client with mfa:
+// required, a sign_in flow at enrolment (MFA_ENROLMENT_REQUIRED); otherwise the sign-in completes
+// at once (Complete), with no flow. Any error is a failure, for the caller to roll back. The flow's
+// handle is drawn in the transaction: crypto/rand is not the slow work G-4 keeps out. The caller
+// audits an opened step.
+func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res SignInResult, answer, err error) {
+	c, ok := s.o.Clients[p.ClientID]
+	if !ok {
+		return SignInResult{}, nil, fmt.Errorf("after first factor: client %q is not configured", p.ClientID)
+	}
+	if answer, err := s.decide(ctx, p.Account, c); err != nil || answer != nil {
+		return SignInResult{}, answer, err
+	}
+	code, err := s.secondStep(ctx, p.Account.ID, c)
+	if err != nil {
+		return SignInResult{}, nil, err
+	}
+	if code == "" {
+		signed, err := s.Complete(ctx, Completion{Account: p.Account, ClientID: c.ID, First: p.First,
+			Second: flow.SecondNone, DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
+		if err != nil {
+			return SignInResult{}, nil, err
+		}
+		return SignInResult{Tokens: &signed}, nil, nil
+	}
+	step, err := s.openStep(ctx, p.Account.ID, c.ID, p.First, code, p.DeviceID)
+	if err != nil {
+		return SignInResult{}, nil, err
+	}
+	return SignInResult{Step: &step}, nil, nil
+}
+
+// openStep opens the sign_in flow of a second step under a new handle, with the device of a valid
 // cookie for the session that completes it.
-func (s *SignIn) openStep(ctx context.Context, accountID uuid.UUID, clientID string, code StepCode, device *uuid.UUID, handle flow.Secret) (SignInStep, error) {
+func (s *SignIn) openStep(ctx context.Context, accountID uuid.UUID, clientID string, first flow.FirstFactor, code StepCode, device *uuid.UUID) (SignInStep, error) {
 	step := flow.StepSecondFactor
 	if code == StepMFAEnrolmentRequired {
 		step = flow.StepEnrolment
 	}
+	handle, err := flow.NewHandle(s.d.Rand)
+	if err != nil {
+		return SignInStep{}, err
+	}
 	h := sha256.Sum256(handle)
 	st := SignInStep{Code: code, FlowID: s.d.IDs.New(), Handle: handle, ExpiresAt: s.d.Clock.Now().Add(s.o.FlowTTL)}
-	err := s.d.Flows.Open(ctx, flow.NewFlow{
+	err = s.d.Flows.Open(ctx, flow.NewFlow{
 		ID: st.FlowID, Kind: flow.KindSignIn, AccountID: accountID, ClientID: clientID, HandleHash: h[:],
-		State: flow.SignInState{FirstFactor: flow.FirstFactorPassword, Step: step, DeviceID: device}, ExpiresAt: st.ExpiresAt,
+		State: flow.SignInState{FirstFactor: first, Step: step, DeviceID: device}, ExpiresAt: st.ExpiresAt,
 	})
 	return st, err
 }

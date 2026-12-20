@@ -19,9 +19,9 @@ import (
 	"github.com/arafat-hasan/auth1/internal/testing/redistest"
 )
 
-// The sign-in API tests register accounts through the API, confirm their email link, and make
-// them active with the web client's default role in SQL, as completing the registration
-// (TDD-02 §3, WP-54) will.
+// The sign-in API tests register accounts on the web client through the API, confirm their
+// email link and complete the registration (TDD-02 §3), so each account is active with the role
+// user and one session.
 
 // secureClient is a client with mfa: required, added to the example's configuration.
 const secureClient = `  - id: secure
@@ -31,7 +31,7 @@ const secureClient = `  - id: secure
     first_factors: [password]
     mfa: required
     otp_channel: sms
-    self_registration: false
+    self_registration: true
     refresh_transport: cookie
     origins: [https://secure.example.com]
     link_base_url: https://secure.example.com/account
@@ -65,19 +65,13 @@ func startSignInServer(t *testing.T, environ ...string) signInServer {
 	return signInServer{regServer: s, redis: rds}
 }
 
-// account registers email through the API, confirms its link, and makes the account active with
-// the role user; it returns the account id.
+// account registers email on the web client through the API, confirms its link and completes
+// the registration, which activates the account with the role user and signs it in; it returns
+// the account id.
 func (s signInServer) account(t *testing.T, email string) uuid.UUID {
 	t.Helper()
-	flowID, _ := s.register(t, `{"email":"`+email+`"}`)
-	link := linkToken(t, s.messages(t, email, 1)[0])
-	s.post(t, "/v1/verification-links/confirm", `{"token":"`+link+`"}`).want(t, http.StatusOK, "")
-	var id uuid.UUID
-	if err := s.db.QueryRowContext(t.Context(), "SELECT account_id FROM flows WHERE id = $1", flowID).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	s.exec(t, "UPDATE accounts SET status = 'active', status_changed_at = now() WHERE id = $1", id)
-	s.exec(t, "INSERT INTO account_roles (account_id, role, granted_at) VALUES ($1, 'user', now())", id)
+	flowID, handle, id := s.registerOn(t, "web", email)
+	s.post(t, "/v1/registrations/"+flowID+"/complete", `{"handle":"`+handle+`"}`).want(t, http.StatusOK, "")
 	return id
 }
 
@@ -216,6 +210,7 @@ func TestT30ThroughAPI(t *testing.T) {
 	s.account(t, "plain@example.org")
 	totp := s.account(t, "totp@example.org")
 	s.confirmTOTP(t, totp)
+	completed := s.count(t, "SELECT count(*) FROM sessions") // one per completed registration
 
 	for _, tt := range []struct {
 		client, email, code string
@@ -235,8 +230,8 @@ func TestT30ThroughAPI(t *testing.T) {
 		(SELECT count(*) FROM flows WHERE kind = 'sign_in' AND completed_at IS NULL)`).Scan(&sessions, &flows); err != nil {
 		t.Fatal(err)
 	}
-	if sessions != 0 || flows != 3 {
-		t.Errorf("%d sessions, %d open sign-in flows; want none and 3 (I-16)", sessions, flows)
+	if sessions != completed || flows != 3 {
+		t.Errorf("%d sessions, %d open sign-in flows; want %d (the registrations') and 3 (I-16)", sessions, flows, completed)
 	}
 }
 

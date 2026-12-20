@@ -143,7 +143,7 @@ Enrolment has two entry points, which share the secret handling and the confirma
    - answer `200` with `secret` (base32) and `otpauth_uri`: `otpauth://totp/<issuer>:<label>?secret=…&issuer=<issuer>&algorithm=SHA1&digits=6&period=30`. `<issuer>` is `mfa.totp.issuer` *(cfg)*. `<label>` follows `mfa.totp.label`: `email`, `display_name` or `none`.
    - Calling start again before confirming issues a new secret.
 2. **Confirm.** `POST /v1/sessions/mfa/enrolment/confirm` (`handle`, `code`):
-   1. Verify the code against the unconfirmed secret (§3.1, with `last_step`). Failures count (§3.3).
+   1. Verify the code against the unconfirmed secret (§3.1, with `last_step`). Failures count (§3.3). With no unconfirmed secret (start not called, or a factor confirmed meanwhile) there is nothing to verify against: `CHALLENGE_CLOSED`, not counted.
    2. `[tx]`:
       - set `confirmed_at` and `last_step`;
       - create a batch of recovery codes;

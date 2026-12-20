@@ -18,7 +18,8 @@ type API struct {
 	metadata     gen.ServerMetadata
 	registration Registration
 	signIn       SignIn
-	basePath     string // http.base_path, for the refresh cookie's path
+	enrolment    Enrolment // nil: forced enrolment answers 501
+	basePath     string    // http.base_path, for the refresh cookie's path
 
 	clientCredentials ClientCredentials // nil: client credentials are off
 
