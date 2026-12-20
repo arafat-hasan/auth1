@@ -139,9 +139,8 @@ func (d *Directory) read(ctx context.Context, q app.DirectoryQuery, where, tail 
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		if n := len(recs); n > 0 && recs[n-1].ID == r.ID {
-			// Another identifier of the account before.
-		} else {
+		// A row after the first of an account only adds an identifier to it.
+		if n := len(recs); n == 0 || recs[n-1].ID != r.ID {
 			plain, err := d.fc.Open(app.NewPlace(tableAccounts, "display_name", r.ID), name)
 			if err != nil {
 				return nil, fmt.Errorf("display name: %w", err)
