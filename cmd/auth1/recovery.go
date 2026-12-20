@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
@@ -13,18 +14,29 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
-// loadRecovery checks recovery.via against the registry (for config check and serve): it must be
-// a configured identifier type of the email channel, since the reset link goes only by email.
-func loadRecovery(cfg *config.Config, registry *identifier.Registry) []*config.Problem {
+// loadRecovery checks recovery.via against the registry (for config check and serve). Reset links
+// go only by email (SDD D-10), so a deployment with no identifier type of the email channel has no
+// password reset: it returns false, and the caller warns that the reset operations answer 501.
+// Otherwise recovery.via must be a configured identifier type of the email channel.
+func loadRecovery(cfg *config.Config, registry *identifier.Registry) (bool, []*config.Problem) {
+	if !slices.ContainsFunc(registry.Types(), func(name string) bool {
+		t, ok := registry.Type(name)
+		return ok && t.Channel() == message.Email
+	}) {
+		return false, nil
+	}
 	t, ok := registry.Type(cfg.Recovery.Via)
 	switch {
 	case !ok:
-		return []*config.Problem{{Path: "recovery.via", Message: fmt.Sprintf("%q is not a configured identifier type", cfg.Recovery.Via)}}
+		return false, []*config.Problem{{Path: "recovery.via", Message: fmt.Sprintf("%q is not a configured identifier type", cfg.Recovery.Via)}}
 	case t.Channel() != message.Email:
-		return []*config.Problem{{Path: "recovery.via", Message: fmt.Sprintf("%q is not an email type: reset links go only by email", cfg.Recovery.Via)}}
+		return false, []*config.Problem{{Path: "recovery.via", Message: fmt.Sprintf("%q is not an email type: reset links go only by email", cfg.Recovery.Via)}}
 	}
-	return nil
+	return true, nil
 }
+
+// recoveryOffWarning is logged when loadRecovery turns the password reset off.
+const recoveryOffWarning = "no identifier type of the email channel: the password reset is off, and its operations answer 501"
 
 // newRecovery builds the password reset (TDD-02 §6) on PostgreSQL, from the parts registration
 // is built from. Its link lives links.reset_ttl, and so does its flow.
@@ -62,7 +74,9 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	}
 	clients := make(map[string]bool, len(cfg.Clients))
 	for _, c := range cfg.Clients {
-		clients[c.ID] = true
+		if c.LinkBaseURL != "" { // a link needs it, as the resolver does (newResolver)
+			clients[c.ID] = true
+		}
 	}
 	ra := cfg.RateLimits.ResetAccount
 	return app.NewRecovery(app.RecoveryDeps{

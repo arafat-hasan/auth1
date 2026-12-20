@@ -294,8 +294,9 @@ func TestCompleteStepUpPhoneRetired(t *testing.T) {
 	e, id, token, s := smsAccount(t)
 	code := e.stepUpCode(t)
 	e.exec(t, "UPDATE identifiers SET retired_at = now() WHERE account_id = ? AND type = 'phone'", id)
-	if err := e.complete(t, s.FlowID, token, newPassword, app.SecondFactorValue{}, code); err == nil {
-		t.Fatal("Complete = nil, want a refusal")
+	wantCode(t, e.complete(t, s.FlowID, token, newPassword, app.SecondFactorValue{}, code), domain.CodeChallengeClosed)
+	if n := e.count(t, "SELECT attempts FROM challenges WHERE purpose = 'reset_step_up'"); n != 0 {
+		t.Errorf("step-up attempts = %d, want none", n)
 	}
 	if e.passwordHash(t, id) == "phc:"+newPassword {
 		t.Error("the password changed")

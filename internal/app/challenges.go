@@ -84,6 +84,9 @@ func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids I
 	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, rand: rand, rules: rules}, nil
 }
 
+// LinkTTL returns how long a link challenge stays open (ChallengeRules.LinkTTL).
+func (c *Challenges) LinkTTL() time.Duration { return c.rules.LinkTTL }
+
 // ResendRules returns the per-challenge resend rules (TDD-02 §2.4): the short send window as the
 // earliest resend, and the cooldown.
 func (c *Challenges) ResendRules() flow.ResendRules {

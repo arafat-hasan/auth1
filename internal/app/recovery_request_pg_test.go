@@ -170,8 +170,8 @@ func TestRequestUnknownClient(t *testing.T) {
 }
 
 // TestRequestMissTakesAddressLock checks that a value matching no account still takes the
-// per-address lock (TDD-07 §5), so a miss does the same database work as a hit: with the lock held
-// elsewhere, the request waits for it.
+// per-address lock (TDD-07 §5), as a hit does: with the lock held elsewhere, the request waits
+// for it.
 func TestRequestMissTakesAddressLock(t *testing.T) {
 	t.Parallel()
 	e := newRecoveryEnv(t)
@@ -209,12 +209,15 @@ func TestNewRecoveryRefuses(t *testing.T) {
 	t.Parallel()
 	e := newRecoveryEnv(t)
 	tests := map[string]func(d *app.RecoveryDeps, o *app.RecoveryOptions){
-		"missing flows":     func(d *app.RecoveryDeps, _ *app.RecoveryOptions) { d.Flows = nil },
-		"missing factors":   func(d *app.RecoveryDeps, _ *app.RecoveryOptions) { d.Factors = nil },
-		"zero lifetime":     func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.FlowTTL = 0 },
-		"zero limit":        func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.AccountLimit.Limit = 0 },
-		"zero limit window": func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.AccountLimit.Window = 0 },
-		"no via":            func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.Via = "" },
+		"missing flows":      func(d *app.RecoveryDeps, _ *app.RecoveryOptions) { d.Flows = nil },
+		"missing factors":    func(d *app.RecoveryDeps, _ *app.RecoveryOptions) { d.Factors = nil },
+		"zero lifetime":      func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.FlowTTL = 0 },
+		"zero limit":         func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.AccountLimit.Limit = 0 },
+		"zero limit window":  func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.AccountLimit.Window = 0 },
+		"no via":             func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.Via = "" },
+		"unknown via":        func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.Via = "fax" },
+		"via not email":      func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.Via = "phone" },
+		"link outlives flow": func(_ *app.RecoveryDeps, o *app.RecoveryOptions) { o.FlowTTL = 2 * recoveryTTL },
 	}
 	for name, change := range tests {
 		d, o := e.deps, e.opts

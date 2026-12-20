@@ -3,10 +3,14 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/arafat-hasan/auth1/internal/testing/redistest"
 )
 
 const resetPassword = "a brand new passphrase"
@@ -184,5 +188,72 @@ func TestResetLimitThroughAPI(t *testing.T) {
 	}
 	if n := s.countOf(t, "nobody@example.com", "auth.password_reset_link"); n != 0 {
 		t.Errorf("%d links to an unknown address, want none", n)
+	}
+}
+
+// nativeClient has no link_base_url: no reset link could be built for it.
+const nativeClient = `  - id: native
+    audience: example-native
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: false
+    refresh_transport: body
+    origins: [https://native.example.com]
+`
+
+// TestResetClientWithoutLinkBase: a request through a client with no link_base_url is refused as
+// an unknown client and leaves the account's open reset as it was: it neither replaces the link
+// nor uses up the per-account limit (L-6).
+func TestResetClientWithoutLinkBase(t *testing.T) {
+	rds := redistest.NewServer(t)
+	s := signInServer{redis: rds, regServer: startRegServerEdit(t, func(t *testing.T, cfg string) string {
+		t.Helper()
+		out := strings.Replace(withSecureClient(t, cfg), "\nidentifiers:", "\n"+nativeClient+"\nidentifiers:", 1)
+		if !strings.Contains(out, "id: native") {
+			t.Fatal("the example has no identifiers section after its clients; update the test")
+		}
+		return out
+	}, "AUTH1_REDIS_ADDRESS="+rds.Addr(), "AUTH1_RATE_LIMITS_SEND_IP_LIMIT=100",
+		"AUTH1_RATE_LIMITS_VERIFY_IP_LIMIT=100", "AUTH1_RATE_LIMITS_REGISTRATION_IP_LIMIT=100")}
+	const email = "native@example.com"
+	s.account(t, email)
+	token, _ := s.startReset(t, email)
+
+	s.post(t, "/v1/password-resets", fmt.Sprintf(`{"client_id":"native","value":%q}`, email)).
+		want(t, http.StatusUnprocessableEntity, "VALIDATION_FAILED")
+	var open int
+	if err := s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM flows
+		WHERE kind = 'password_reset' AND completed_at IS NULL AND cancelled_at IS NULL`).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if open != 1 {
+		t.Errorf("%d open resets, want the first one still open", open)
+	}
+	s.post(t, "/v1/password-resets/start", `{"token":"`+token+`"}`).want(t, http.StatusOK, "")
+}
+
+// TestResetOffWithoutEmail: a deployment with no identifier type of the email channel has no
+// password reset (SDD D-10): serve starts, and the reset operations answer 501.
+func TestResetOffWithoutEmail(t *testing.T) {
+	s := startRegServerEdit(t, func(t *testing.T, cfg string) string {
+		t.Helper()
+		out := regexp.MustCompile(`(?m)^  email: .*\n`).ReplaceAllString(cfg, "")
+		out = regexp.MustCompile(`(?m)^  phone: \{ required: false, verify: sms_otp, sign_in: false, calling_codes: \[\] \}`).
+			ReplaceAllString(out, `  phone: { required: true, verify: sms_otp, sign_in: true, calling_codes: ["44"] }`)
+		if strings.Contains(out, "\n  email: {") || !strings.Contains(out, `calling_codes: ["44"]`) {
+			t.Fatal("the example's identifiers changed; update the test")
+		}
+		return out
+	})
+	// The stub's 501 is outside the contract, so the answer is read without its check.
+	resp, err := http.Post(s.api+"/v1/password-resets", "application/json", //nolint:noctx // a test
+		strings.NewReader(`{"client_id":"web","value":"+447700900123"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Errorf("request: %d, want the stub's 501", resp.StatusCode)
 	}
 }

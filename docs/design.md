@@ -516,6 +516,7 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - **Possession of the mailbox alone never resets an account with TOTP.** That would let whoever holds the email bypass MFA.
 - **An account without TOTP** resets with the link alone, unless the SMS step-up applies. For such an account the mailbox is the recovery factor: the residual risk is in §12, and a person who wants more protection enables TOTP.
 - A person who lost **both the password and the second factor** goes through the product's support and `POST /v1/accounts/{id}/mfa/reset` (D-8), then resets.
+- **The reset link goes only by email**, like every link. `recovery.via` must be an identifier type of the email channel, and a request names a client with a `link_base_url`. A deployment with no email type has no password reset: its operations answer 501, and its people reset through the product's support.
 
 | Option | Verdict |
 |---|---|

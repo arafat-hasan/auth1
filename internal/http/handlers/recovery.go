@@ -46,7 +46,7 @@ func (a *API) StartPasswordReset(ctx context.Context, req gen.StartPasswordReset
 		return nil, err
 	}
 	resp := gen.StartPasswordReset200JSONResponse{FlowId: s.FlowID, Proof: gen.ResetStartedProof(s.Proof)}
-	if s.MaskedPhone != "" {
+	if s.Proof == flow.ProofSMS {
 		resp.MaskedPhone = &s.MaskedPhone
 	}
 	return resp, nil

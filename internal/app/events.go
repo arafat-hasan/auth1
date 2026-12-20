@@ -101,9 +101,25 @@ type RegistrationExpired struct {
 
 // PasswordReset is the data of account.password_reset: a password reset completed, every session
 // was revoked, and the status and TOTP factor did not change (TDD-02 §6). SecondFactor is the
-// proof passed: totp, recovery_code, sms or none.
+// proof passed.
 type PasswordReset struct {
-	AccountID    uuid.UUID  `json:"account_id"`
-	SecondFactor string     `json:"second_factor"`
-	Actor        EventActor `json:"actor"`
+	AccountID    uuid.UUID   `json:"account_id"`
+	SecondFactor ResetFactor `json:"second_factor"`
+	Actor        EventActor  `json:"actor"`
+}
+
+// ResetFactor is the proof a password reset passed: account.password_reset's second_factor.
+type ResetFactor string
+
+// The proofs of a password reset, as account.password_reset names them (TDD-06 §4).
+const (
+	ResetFactorTOTP         ResetFactor = "totp"
+	ResetFactorRecoveryCode ResetFactor = "recovery_code"
+	ResetFactorSMS          ResetFactor = "sms"
+	ResetFactorNone         ResetFactor = "none"
+)
+
+// ResetFactors returns every ResetFactor, for the contract test.
+func ResetFactors() []ResetFactor {
+	return []ResetFactor{ResetFactorTOTP, ResetFactorRecoveryCode, ResetFactorSMS, ResetFactorNone}
 }
