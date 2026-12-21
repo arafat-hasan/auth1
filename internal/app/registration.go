@@ -35,6 +35,8 @@ type RegistrationClient struct {
 type RegistrationOptions struct {
 	// Clients are the configured clients, by id.
 	Clients map[string]RegistrationClient
+	// Origins are the clients' own origins (TDD-04 §4.2).
+	Origins ClientOrigins
 	// Locales are locales.allowed.
 	Locales []string
 	// FlowTTL is flows.pending_registration_ttl; above 0.
@@ -114,7 +116,7 @@ func NewRegistration(d RegistrationDeps, o RegistrationOptions) (*Registration, 
 	if o.FactorLimit.Limit < 1 || o.FactorLimit.Window <= 0 {
 		return nil, errors.New("registration: the factor failure limit and window must be above 0")
 	}
-	o.Clients, o.Locales = maps.Clone(o.Clients), slices.Clone(o.Locales)
+	o.Clients, o.Locales, o.Origins = maps.Clone(o.Clients), slices.Clone(o.Locales), o.Origins.clone()
 	for id, c := range o.Clients {
 		c.DefaultRoles = slices.Clone(c.DefaultRoles)
 		o.Clients[id] = c
@@ -140,6 +142,7 @@ type StartRegistration struct {
 	Locale      string
 	Identifiers map[string]string // raw value by type
 	Password    flow.Secret
+	Origin      string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP          netip.Addr
 }
 
@@ -181,6 +184,9 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 		IP: cmd.IP}
 	if c, ok := r.o.Clients[cmd.ClientID]; !ok || !c.SelfRegistration {
 		return RegistrationStarted{}, r.fail(ctx, entry, op, invalidField("client_id", domain.FieldUnknown))
+	}
+	if err := r.o.Origins.Check(cmd.ClientID, cmd.Origin); err != nil {
+		return RegistrationStarted{}, r.fail(ctx, entry, op, err)
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleRegistrationIP, cmd.IP); err != nil {
 		return RegistrationStarted{}, err // not audited: the per-IP limits bound the volume, not audit rows
@@ -342,6 +348,7 @@ type VerifyRegistrationCode struct {
 	Handle         flow.Secret
 	IdentifierType string
 	Code           flow.Secret
+	Origin         string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP             netip.Addr
 }
 
@@ -356,13 +363,15 @@ type ResendRegistration struct {
 	FlowID         uuid.UUID
 	Handle         flow.Secret
 	IdentifierType string
+	Origin         string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP             netip.Addr
 }
 
 // ConfirmLink is an emailed link's token (POST /v1/verification-links/confirm).
 type ConfirmLink struct {
-	Token flow.Secret
-	IP    netip.Addr
+	Token  flow.Secret
+	Origin string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP     netip.Addr
 }
 
 // LinkConfirmed is a confirmed link: its purpose, its flow, whether the flow needs nothing more
@@ -484,6 +493,9 @@ func (r *Registration) VerifyCode(ctx context.Context, cmd VerifyRegistrationCod
 		return RegistrationProgress{}, r.fail(ctx, entry, op, err)
 	}
 	entry.withFlow(f)
+	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return RegistrationProgress{}, r.fail(ctx, entry, op, err)
+	}
 	var (
 		answer   error
 		progress RegistrationProgress
@@ -589,6 +601,9 @@ func (r *Registration) Resend(ctx context.Context, cmd ResendRegistration) error
 		return r.fail(ctx, entry, op, err)
 	}
 	entry.withFlow(f)
+	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return r.fail(ctx, entry, op, err)
+	}
 	var answer error
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		l, miss, err := r.lock(ctx, f)
@@ -658,6 +673,9 @@ func (r *Registration) ConfirmLink(ctx context.Context, cmd ConfirmLink) (LinkCo
 	entry.withFlow(f)
 	if found.Purpose == flow.PurposeResume {
 		entry.Action = auditResume // a resume is audited as one, by link or by code
+	}
+	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return LinkConfirmed{}, r.fail(ctx, entry, op, err)
 	}
 	var (
 		answer error
@@ -754,6 +772,7 @@ func challengeClosed() error {
 type CompleteRegistration struct {
 	FlowID uuid.UUID
 	Handle flow.Secret
+	Origin string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP     netip.Addr
 }
 
@@ -791,6 +810,9 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 	entry.withFlow(f)
 	if f.Kind != flow.KindRegistration {
 		return SignInResult{}, r.fail(ctx, entry, op, challengeClosed())
+	}
+	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return SignInResult{}, r.fail(ctx, entry, op, err)
 	}
 	c, ok := r.o.Clients[f.ClientID]
 	if !ok {

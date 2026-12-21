@@ -39,6 +39,16 @@ func newRefresh(p registrationParts, signer app.TokenSigner) (*app.Refresh, erro
 	}, app.RefreshOptions{Clients: clients, Grace: cfg.Tokens.RefreshReuseGrace, IdleTTL: cfg.Tokens.RefreshIdleTTL})
 }
 
+// clientOrigins are each client's own origins, which the use cases that know the client check
+// (TDD-04 §4.2).
+func clientOrigins(cfg *config.Config) app.ClientOrigins {
+	out := app.ClientOrigins{}
+	for _, c := range cfg.Clients {
+		out[c.ID] = c.Origins
+	}
+	return out
+}
+
 // allowedOrigins is the union of the clients' origins: the CORS allow-list (TDD-04 §4.2).
 func allowedOrigins(cfg *config.Config) []string {
 	var out []string

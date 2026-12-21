@@ -36,6 +36,7 @@ type RequestResume struct {
 	ClientID       string
 	IdentifierType string
 	Value          string // raw
+	Origin         string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP             netip.Addr
 }
 
@@ -70,6 +71,10 @@ func (r *Registration) RequestResume(ctx context.Context, cmd RequestResume) err
 	if _, ok := r.o.Clients[cmd.ClientID]; !ok {
 		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResumeRequest, ClientID: cmd.ClientID, IP: cmd.IP},
 			op, invalidField("client_id", domain.FieldUnknown))
+	}
+	if err := r.o.Origins.Check(cmd.ClientID, cmd.Origin); err != nil {
+		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResumeRequest, ClientID: cmd.ClientID, IP: cmd.IP},
+			op, err)
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleResumeIP, cmd.IP); err != nil {
 		return nil //nolint:nilerr // always 202: the per-IP limit refuses silently (L-14)
@@ -237,6 +242,7 @@ type VerifyResume struct {
 	IdentifierType string
 	Value          string // raw
 	Code           flow.Secret
+	Origin         string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP             netip.Addr
 }
 
@@ -292,6 +298,12 @@ func (r *Registration) VerifyResume(ctx context.Context, cmd VerifyResume) (Flow
 			return FlowResumed{}, fmt.Errorf("%s: %w", op, err)
 		}
 	}
+	// The body names no client: each candidate's is its flow's. One whose client does not admit
+	// the Origin is no candidate (TDD-04 §4.2), so it is not tried, and the miss stays the same
+	// CODE_INVALID (I-20).
+	cands = slices.DeleteFunc(cands, func(c ResumeCandidate) bool {
+		return r.o.Origins.Check(c.Flow.ClientID, cmd.Origin) != nil
+	})
 	matches := make([]bool, len(cands))
 	for i := range maxResumeFlows {
 		id, want := r.d.IDs.New(), []byte(nil)

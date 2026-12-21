@@ -181,7 +181,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 		Rand: rand.Reader, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Factors: e.factors,
 	}
 	e.opts = app.SignInOptions{
-		Clients: signInClients, FlowTTL: 10 * time.Minute, IdleTTL: 168 * time.Hour, AbsoluteTTL: 720 * time.Hour,
+		Clients: signInClients, Origins: testOrigins, FlowTTL: 10 * time.Minute, IdleTTL: 168 * time.Hour, AbsoluteTTL: 720 * time.Hour,
 		KnownDeviceWindow: 90 * 24 * time.Hour, RestrictedSignIn: true,
 		Throttle: account.ThrottlePolicy{Threshold: 5, FirstDelay: time.Second, MaxDelay: 15 * time.Minute},
 	}
