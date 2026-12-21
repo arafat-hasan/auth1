@@ -112,6 +112,7 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 	}
 	e.opts = app.RegistrationOptions{
 		Clients:     map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}, "console": {ID: "console"}},
+		Origins:     testOrigins,
 		Locales:     []string{"en-GB"},
 		FlowTTL:     24 * time.Hour,
 		Password:    password.Policy{MinLength: 12, MaxLength: 128},

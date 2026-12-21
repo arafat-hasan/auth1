@@ -68,7 +68,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Access: issuer, Devices: devices,
 		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,
 	}, app.SignInOptions{
-		Clients: clients, FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,
+		Clients: clients, Origins: clientOrigins(cfg), FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,
 		AbsoluteTTL: cfg.Tokens.RefreshAbsoluteTTL, KnownDeviceWindow: knownDeviceWindow,
 		RestrictedSignIn: cfg.Statuses.RestrictedSignIn,
 		Throttle:         account.ThrottlePolicy{Threshold: f.Threshold, FirstDelay: f.FirstDelay, MaxDelay: f.MaxDelay},

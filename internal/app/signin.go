@@ -35,6 +35,8 @@ type SignInClient struct {
 type SignInOptions struct {
 	// Clients are the configured clients, by id.
 	Clients map[string]SignInClient
+	// Origins are the clients' own origins (TDD-04 §4.2).
+	Origins ClientOrigins
 	// FlowTTL is mfa.sign_in_flow_ttl, IdleTTL and AbsoluteTTL are tokens.refresh_idle_ttl and
 	// tokens.refresh_absolute_ttl; each above 0.
 	FlowTTL, IdleTTL, AbsoluteTTL time.Duration
@@ -112,7 +114,7 @@ func NewSignIn(d SignInDeps, o SignInOptions) (*SignIn, error) {
 	if t := o.Throttle; t.Threshold < 1 || t.FirstDelay <= 0 || t.MaxDelay < t.FirstDelay {
 		return nil, errors.New("sign-in: the failure throttle needs a threshold of at least 1 and 0 < first delay ≤ max delay")
 	}
-	o.Clients = maps.Clone(o.Clients)
+	o.Clients, o.Origins = maps.Clone(o.Clients), o.Origins.clone()
 	return &SignIn{d: d, o: o}, nil
 }
 
@@ -131,6 +133,7 @@ type SignInPassword struct {
 	Password     flow.Secret
 	DeviceCookie string // the __Host-auth1_dev cookie's value, if any
 	UserAgent    string
+	Origin       string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP           netip.Addr
 }
 
@@ -187,6 +190,9 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (SignInResult
 	c, ok := s.o.Clients[cmd.ClientID]
 	if !ok {
 		return SignInResult{}, s.fail(ctx, entry, op, invalidField("client_id", domain.FieldUnknown))
+	}
+	if err := s.o.Origins.Check(cmd.ClientID, cmd.Origin); err != nil {
+		return SignInResult{}, s.fail(ctx, entry, op, err)
 	}
 	if !c.Password {
 		return SignInResult{}, s.fail(ctx, entry, op, invalidField("client_id", domain.FieldNotAllowed))

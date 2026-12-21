@@ -75,8 +75,8 @@ func TestOperations(t *testing.T) {
 
 	ok := []op{
 		{ID: "introspectToken", Method: "POST", Path: "/v1/introspect", Scope: "tokens:introspect", Security: []string{"serviceToken", "workload"}},
-		{ID: "revokeMySession", Method: "DELETE", Path: "/v1/me/sessions/{sessionId}", Security: []string{"bearer"}},
-		{ID: "startRegistration", Method: "POST", Path: "/v1/registrations", Security: []string{}},
+		{ID: "revokeMySession", Method: "DELETE", Path: "/v1/me/sessions/{sessionId}", Security: []string{"bearer"}, Browser: true},
+		{ID: "startRegistration", Method: "POST", Path: "/v1/registrations", Security: []string{}, Browser: true},
 	}
 	tests := []struct {
 		name    string
@@ -233,5 +233,35 @@ func TestStub(t *testing.T) {
 		if !bytes.Contains(src, []byte(want)) {
 			t.Errorf("stub source does not contain %q:\n%s", want, src)
 		}
+	}
+}
+
+// TestOperationsBrowser: an operation is a browser operation, under TDD-04 §4.2's Origin and
+// Content-Type rules, when it is not a service operation and its body, if any, is JSON; the
+// form-encoded client-credentials token endpoint is not one.
+func TestOperationsBrowser(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := operations(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"signIn": true, "refreshSession": true, "signOut": true, "getMe": true, "completeSignIn": true,
+		"issueServiceToken": false, "introspectToken": false, "setAccountStatus": false}
+	seen := 0
+	for _, o := range ops {
+		if w, ok := want[o.ID]; ok {
+			seen++
+			if o.Browser != w {
+				t.Errorf("%s: Browser = %v, want %v", o.ID, o.Browser, w)
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("found %d of the %d operations", seen, len(want))
 	}
 }

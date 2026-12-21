@@ -30,6 +30,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/http/handlers"
 	"github.com/arafat-hasan/auth1/internal/http/health"
 	"github.com/arafat-hasan/auth1/internal/http/middleware"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/caller"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/idempotency"
 	"github.com/arafat-hasan/auth1/internal/http/problem"
@@ -275,6 +276,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	refresh, err := newRefresh(parts, kr)
+	if err != nil {
+		return err
+	}
 	var recovery *app.Recovery
 	if recoveryOn {
 		if recovery, err = newRecovery(parts); err != nil {
@@ -301,6 +306,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	}
 	api.WithEnrolment(enrolment)
 	api.WithDirectory(directory)
+	api.WithRefresh(refresh)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {
@@ -344,6 +350,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	web, err := browser.New(browser.Options{Origins: allowedOrigins(cfg), Match: gen.Match(cfg.HTTP.BasePath), Problems: pw})
+	if err != nil {
+		return err
+	}
 	router := server.NewRouter(server.Options{
 		BasePath:        cfg.HTTP.BasePath,
 		Logger:          logger,
@@ -354,8 +364,13 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		Health:          checks,
 		Routes:          gen.Routes(api, pw),
 		ClientIP:        ips,
+		// CORS first, so every answer (429 and refusals too) carries the headers a browser needs to
+		// read it; Guard after the rate limit, so refused cross-origin requests still count toward
+		// L-1 (TDD-04 §4.2).
 		APIMiddleware: []func(http.Handler) http.Handler{
+			web.CORS,
 			middleware.RateLimit(limits, pw, gen.ServiceRoute(cfg.HTTP.BasePath)),
+			web.Guard,
 			services.Middleware,
 			idempotent,
 		},
