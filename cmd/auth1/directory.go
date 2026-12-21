@@ -15,6 +15,6 @@ func newDirectory(p registrationParts) (*app.Directory, error) {
 	}
 	return app.NewDirectory(app.DirectoryDeps{
 		Store:    postgres.NewDirectory(p.db, crypto.NewFieldCrypto(p.keys.fields), bidx),
-		Registry: p.registry, Audit: postgres.NewAudit(p.db),
+		Registry: p.registry, Audit: postgres.NewAudit(p.db), Logger: p.logger,
 	})
 }

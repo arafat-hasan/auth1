@@ -32,8 +32,10 @@ type ListFilter struct {
 const filterHashDomain = "auth1|directory.list|v1"
 
 // Hash is the SHA-256 of the filter's canonical form: statuses and roles sorted and without
-// repeats, times in UTC with nanoseconds, so two filters that select the same accounts hash the
-// same. Each part is length-prefixed, so no value can pass for another field's.
+// repeats, times in UTC as RFC 3339 to the nanosecond, so filters that differ only in the order or
+// repeats of their sets, or in the time zone of their times, hash the same. Filters written
+// differently that happen to select the same accounts (no statuses and every status, say) do not.
+// Each part is length-prefixed, so no value can pass for another field's.
 func (f ListFilter) Hash() [32]byte {
 	statuses := make([]string, 0, len(f.Statuses))
 	for _, s := range f.Statuses {
@@ -63,7 +65,7 @@ func writePart(b *strings.Builder, name, value string) {
 	b.WriteString("|" + name + "|" + strconv.Itoa(len(value)) + "|" + value)
 }
 
-// canonicalTime is t in UTC, RFC 3339 with nanoseconds, or "" for nil.
+// canonicalTime is t in UTC, RFC 3339 to the nanosecond (trailing zeros dropped), or "" for nil.
 func canonicalTime(t *time.Time) string {
 	if t == nil {
 		return ""
@@ -89,7 +91,9 @@ func EncodeCursor(last uuid.UUID, f ListFilter) string {
 	return base64.RawURLEncoding.EncodeToString(body)
 }
 
-// errCursor refuses a cursor that is malformed, altered or issued for other filters.
+// errCursor refuses a cursor that is malformed or was not issued for these filters. The cursor
+// carries no MAC: a caller can build one for any last_id, which only moves where the page starts,
+// as created_from already can.
 var errCursor = &domain.Error{
 	Code:   domain.CodeValidationFailed,
 	Detail: "The cursor is not valid for these filters.",

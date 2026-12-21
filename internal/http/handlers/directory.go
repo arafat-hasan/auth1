@@ -51,7 +51,7 @@ func serviceCaller(ctx context.Context) (app.ServiceCaller, error) {
 		// The caller middleware resolves every service operation; without it, answer nothing.
 		return app.ServiceCaller{}, errNoCaller
 	}
-	return app.ServiceCaller{Kind: string(c.Kind), ID: c.ID, Scopes: c.Scopes, Actor: c.Actor}, nil
+	return app.ServiceCaller{ID: c.ID, Scopes: c.Scopes, Actor: c.Actor}, nil
 }
 
 // invalid is VALIDATION_FAILED listing fields, or nil when there are none.

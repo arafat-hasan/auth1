@@ -34,6 +34,8 @@ type dirStore struct {
 	// verified maps "type|normalised value" to the id holding it verified and current.
 	verified map[string]uuid.UUID
 	err      error
+	// raw returns records as stored, identifiers and all, whatever the query: a careless store.
+	raw bool
 
 	queries []app.DirectoryQuery
 	calls   []string
@@ -43,7 +45,7 @@ type dirStore struct {
 }
 
 func (s *dirStore) shape(r app.DirectoryRecord, q app.DirectoryQuery) app.DirectoryRecord {
-	if !q.Values {
+	if !q.Values && !s.raw {
 		r.Identifiers = nil
 	}
 	return r
@@ -94,6 +96,7 @@ type dirEnv struct {
 	dir   *app.Directory
 	store *dirStore
 	audit *recordingAudit
+	logs  *strings.Builder
 	ids   []uuid.UUID
 }
 
@@ -103,14 +106,20 @@ func dirID(n int) uuid.UUID {
 
 func newDirEnv(t *testing.T) *dirEnv {
 	t.Helper()
-	registry, err := identifier.NewRegistry(identifier.Builtin(), map[string]identifier.Policy{
+	return newDirEnvTypes(t, identifier.Builtin())
+}
+
+// newDirEnvTypes is newDirEnv with the identifier types given.
+func newDirEnvTypes(t *testing.T, types []identifier.Type) *dirEnv {
+	t.Helper()
+	registry, err := identifier.NewRegistry(types, map[string]identifier.Policy{
 		"email": emailPol, "phone": phonePol,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	verified := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	e := &dirEnv{store: &dirStore{records: map[uuid.UUID]app.DirectoryRecord{}, verified: map[string]uuid.UUID{}}, audit: &recordingAudit{}}
+	e := &dirEnv{store: &dirStore{records: map[uuid.UUID]app.DirectoryRecord{}, verified: map[string]uuid.UUID{}}, audit: &recordingAudit{}, logs: &strings.Builder{}}
 	for i := 1; i <= 5; i++ {
 		id := dirID(i)
 		e.ids = append(e.ids, id)
@@ -122,7 +131,9 @@ func newDirEnv(t *testing.T) *dirEnv {
 		}
 	}
 	e.store.verified["email|"+dirEmailNorm] = e.ids[0]
-	e.dir, err = app.NewDirectory(app.DirectoryDeps{Store: e.store, Registry: registry, Audit: e.audit})
+	e.dir, err = app.NewDirectory(app.DirectoryDeps{
+		Store: e.store, Registry: registry, Audit: e.audit, Logger: slog.New(slog.NewJSONHandler(e.logs, nil)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,18 +141,20 @@ func newDirEnv(t *testing.T) *dirEnv {
 }
 
 var (
-	plainCaller = app.ServiceCaller{Kind: "workload", ID: "spiffe://test/plain", Scopes: []string{"directory:read"}, Actor: "staff:7"}
-	fullCaller  = app.ServiceCaller{Kind: "client", ID: "reports", Scopes: []string{"directory:read", app.ScopeDirectoryIdentifiers}}
+	plainCaller = app.ServiceCaller{ID: "spiffe://test/plain", Scopes: []string{"directory:read"}, Actor: "staff:7"}
+	fullCaller  = app.ServiceCaller{ID: "reports", Scopes: []string{"directory:read", app.ScopeDirectoryIdentifiers}}
 )
 
 func TestNewDirectoryRefuses(t *testing.T) {
 	t.Parallel()
 	e := newDirEnv(t)
 	reg, _ := identifier.NewRegistry(identifier.Builtin(), map[string]identifier.Policy{"email": emailPol})
+	log := slog.New(slog.DiscardHandler)
 	for name, d := range map[string]app.DirectoryDeps{
-		"store":    {Registry: reg, Audit: e.audit},
-		"registry": {Store: e.store, Audit: e.audit},
-		"audit":    {Store: e.store, Registry: reg},
+		"store":    {Registry: reg, Audit: e.audit, Logger: log},
+		"registry": {Store: e.store, Audit: e.audit, Logger: log},
+		"audit":    {Store: e.store, Registry: reg, Logger: log},
+		"logger":   {Store: e.store, Registry: reg, Audit: e.audit},
 	} {
 		if _, err := app.NewDirectory(d); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("missing %s: err = %v", name, err)
@@ -410,20 +423,171 @@ func TestDirectoryAuditFailClosed(t *testing.T) {
 			if s := fmt.Sprint(got); strings.Contains(s, e.ids[0].String()) {
 				t.Errorf("answered records with the audit down: %s", s)
 			}
+			logs := e.logs.String()
+			if !strings.Contains(logs, "audit write failed") || !strings.Contains(logs, "audit down") {
+				t.Errorf("lost audit entry not logged: %q", logs)
+			}
+			for _, leak := range []string{"user1@example.com", dirEmailNorm, dirSecretName} {
+				if strings.Contains(logs, leak) {
+					t.Errorf("log holds %q: %s", leak, logs)
+				}
+			}
 		})
 	}
 }
 
 func TestDirectoryStoreFailure(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
+	ops := map[string]struct {
+		action string
+		run    func(e *dirEnv) error
+	}{
+		"batch-get": {app.AuditDirectoryBatchGet, func(e *dirEnv) error {
+			_, err := e.dir.BatchGet(ctx, plainCaller, []uuid.UUID{e.ids[0]}, false)
+			return err
+		}},
+		"search": {app.AuditDirectorySearch, func(e *dirEnv) error {
+			_, err := e.dir.Search(ctx, plainCaller, "email", dirEmail, false)
+			return err
+		}},
+		"list": {app.AuditDirectoryList, func(e *dirEnv) error {
+			_, err := e.dir.List(ctx, plainCaller, app.ListFilter{}, "", 2)
+			return err
+		}},
+	}
+	for name, op := range ops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDirEnv(t)
+			down := errors.New("connection lost")
+			e.store.err = down
+			if err := op.run(e); !errors.Is(err, down) {
+				t.Fatalf("err = %v, want the store's", err)
+			}
+			want := []app.AuditEntry{{
+				ActorKind: app.ActorService, ActorID: plainCaller.ID, OnBehalf: plainCaller.Actor, Action: op.action,
+				Outcome: app.OutcomeFailure, Details: map[string]any{"code": string(domain.CodeUnavailable)},
+			}}
+			if diff := cmp.Diff(want, e.audit.entries, cmpopts.EquateComparable(netip.Addr{})); diff != "" {
+				t.Errorf("audit (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestDirectoryStoreFailureAuditLost checks that a failed read whose failure entry is lost too
+// still answers the read's error, and logs the lost entry.
+func TestDirectoryStoreFailureAuditLost(t *testing.T) {
+	t.Parallel()
 	e := newDirEnv(t)
-	down := &domain.Error{Code: domain.CodeUnavailable}
-	e.store.err = down
+	down := errors.New("connection lost")
+	e.store.err, e.audit.err = down, errors.New("audit down")
 	if _, err := e.dir.BatchGet(context.Background(), plainCaller, []uuid.UUID{e.ids[0]}, false); !errors.Is(err, down) {
 		t.Fatalf("err = %v, want the store's", err)
 	}
-	if len(e.audit.entries) != 0 {
-		t.Errorf("audited a store failure: %+v", e.audit.entries)
+	if !strings.Contains(e.logs.String(), "audit write failed") {
+		t.Errorf("lost audit entry not logged: %q", e.logs.String())
+	}
+}
+
+// failingEmail is the email type with a Normalise that fails with err.
+type failingEmail struct {
+	identifier.Email
+	err error
+}
+
+func (f failingEmail) Normalise(string, identifier.Policy) (string, error) { return "", f.err }
+
+func TestDirectorySearchNormaliseErrors(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	t.Run("IDENTIFIER_NOT_ALLOWED finds none", func(t *testing.T) {
+		t.Parallel()
+		e := newDirEnvTypes(t, []identifier.Type{failingEmail{err: &domain.Error{Code: domain.CodeIdentifierNotAllowed}}, identifier.Phone{}})
+		recs, err := e.dir.Search(ctx, plainCaller, "email", dirEmail, false)
+		if err != nil || len(recs) != 0 {
+			t.Fatalf("Search = %v, %v; want none", recs, err)
+		}
+		if len(e.audit.entries) != 1 || e.audit.entries[0].Outcome != app.OutcomeSuccess {
+			t.Errorf("audit = %+v, want one success", e.audit.entries)
+		}
+	})
+	for name, tc := range map[string]struct {
+		err  error
+		code domain.Code
+	}{
+		"another code":       {&domain.Error{Code: domain.CodeValidationFailed}, domain.CodeValidationFailed},
+		"not a domain error": {errors.New("broken type"), domain.CodeUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newDirEnvTypes(t, []identifier.Type{failingEmail{err: tc.err}, identifier.Phone{}})
+			if _, err := e.dir.Search(ctx, plainCaller, "email", dirEmail, false); !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if len(e.store.calls) != 0 {
+				t.Errorf("store called: %v", e.store.calls)
+			}
+			want := map[string]any{"code": string(tc.code)}
+			if len(e.audit.entries) != 1 || e.audit.entries[0].Outcome != app.OutcomeFailure ||
+				!cmp.Equal(want, e.audit.entries[0].Details) {
+				t.Errorf("audit = %+v, want one failure with %v", e.audit.entries, want)
+			}
+		})
+	}
+}
+
+func TestDirectoryListLimitBelowOne(t *testing.T) {
+	t.Parallel()
+	for _, limit := range []int{0, -1} {
+		e := newDirEnv(t)
+		_, err := e.dir.List(context.Background(), plainCaller, app.ListFilter{}, "", limit)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeValidationFailed || len(de.Fields) != 1 || de.Fields[0].Field != "limit" {
+			t.Fatalf("limit %d: err = %v, want VALIDATION_FAILED on limit", limit, err)
+		}
+		if len(e.store.calls) != 0 {
+			t.Errorf("limit %d: store called: %v", limit, e.store.calls)
+		}
+		if len(e.audit.entries) != 1 || e.audit.entries[0].Outcome != app.OutcomeFailure {
+			t.Errorf("limit %d: audit = %+v, want one failure", limit, e.audit.entries)
+		}
+	}
+}
+
+// TestDirectoryShapesIdentifiers checks that the use case, not the store, decides whether records
+// carry identifiers: none for a caller without the scope even from a careless store, and an empty
+// list, not none, for a caller with it whose account has no identifiers.
+func TestDirectoryShapesIdentifiers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newDirEnv(t)
+	e.store.raw = true
+	bare := e.store.records[e.ids[1]]
+	bare.Identifiers = nil
+	e.store.records[e.ids[1]] = bare
+	for name, c := range map[string]app.ServiceCaller{"plain": plainCaller, "full": fullCaller} {
+		b, err := e.dir.BatchGet(ctx, c, []uuid.UUID{e.ids[0], e.ids[1]}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := e.dir.List(ctx, c, app.ListFilter{}, "", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := e.dir.Search(ctx, c, "email", dirEmail, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range append(append(b.Accounts, p.Accounts...), s...) {
+			switch {
+			case name == "plain" && r.Identifiers != nil:
+				t.Errorf("plain caller: %s carries identifiers", r.ID)
+			case name == "full" && r.Identifiers == nil:
+				t.Errorf("full caller: %s carries no identifier list", r.ID)
+			}
+		}
 	}
 }
 

@@ -59,8 +59,9 @@ func (i DirectoryIdentifier) LogValue() slog.Value { return slog.StringValue(i.S
 func (i DirectoryIdentifier) MarshalText() ([]byte, error) { return []byte(i.String()), nil }
 
 // DirectoryRecord is an account as the directory answers it (TDD-05 §5). Identifiers is nil
-// unless the read asked for values; then it holds the current identifiers, sorted by type. It
-// prints, logs and marshals without the display name and the identifiers.
+// unless the read asked for values; then it holds the current identifiers, in the order the store
+// gives (DirectoryStore: by type), and is never nil, which Directory ensures whatever the store
+// returns. It prints, logs and marshals without the display name and the identifiers.
 type DirectoryRecord struct {
 	ID           uuid.UUID
 	DisplayName  string
@@ -109,7 +110,7 @@ type DirectoryPage struct {
 
 // DirectoryStore reads directory records (TDD-05 §5). Each method reads one snapshot, takes no
 // lock and writes nothing. Deleted accounts are read only with q.IncludeDeleted; identifiers are
-// read, and their values decrypted, only with q.Values.
+// read, and their values decrypted, only with q.Values, and then sorted by type.
 type DirectoryStore interface {
 	// Records returns the records of the accounts ids names, in any order; an id with no account
 	// (or a deleted one, without q.IncludeDeleted) is left out.
@@ -127,13 +128,15 @@ type DirectoryDeps struct {
 	Store    DirectoryStore
 	Registry *identifier.Registry
 	Audit    AuditWriter
+	Logger   *slog.Logger
 }
 
 // Directory serves the directory operations (SDD D-14, TDD-05 §5) to service callers that hold
 // directory:read, which the caller middleware has checked. Values are read only for callers with
-// directory:read:identifiers. Every call that reaches it is audited once, outside any transaction,
-// with counts only (G-6); a call whose audit entry cannot be written fails UNAVAILABLE and
-// answers nothing. Reads open no transaction.
+// directory:read:identifiers. Every call that reaches it writes one audit entry, outside any
+// transaction, with counts and the values flag, or the code of its failure, never a value (G-6).
+// A call whose audit entry cannot be written is logged; a call that would have succeeded then
+// fails UNAVAILABLE and answers nothing. Reads open no transaction.
 type Directory struct {
 	d DirectoryDeps
 }
@@ -144,7 +147,7 @@ func NewDirectory(d DirectoryDeps) (*Directory, error) {
 	for _, m := range []struct {
 		name string
 		nil  bool
-	}{{"store", d.Store == nil}, {"registry", d.Registry == nil}, {"audit", d.Audit == nil}} {
+	}{{"store", d.Store == nil}, {"registry", d.Registry == nil}, {"audit", d.Audit == nil}, {"logger", d.Logger == nil}} {
 		if m.nil {
 			missing = append(missing, m.name)
 		}
@@ -159,19 +162,51 @@ func NewDirectory(d DirectoryDeps) (*Directory, error) {
 var errAuditLost = &domain.Error{Code: domain.CodeUnavailable, Detail: "The service is temporarily unavailable.",
 	RetryAfter: time.Second}
 
+// errLimit refuses a list limit below 1. The handler checks the contract's bounds first, so only
+// a caller of the use case that skips them sees it.
+var errLimit = &domain.Error{
+	Code:   domain.CodeValidationFailed,
+	Detail: "The limit must be at least 1.",
+	Fields: []domain.FieldError{{Field: "limit", Code: domain.FieldNotAllowed}},
+}
+
 // query is the store query for c.
 func query(c ServiceCaller, includeDeleted bool) DirectoryQuery {
 	return DirectoryQuery{IncludeDeleted: includeDeleted, Values: c.Has(ScopeDirectoryIdentifiers)}
 }
 
-// audit writes the call's entry; a lost entry fails the call.
+// shape makes the records say what q asked for, whatever the store returned: Identifiers is nil
+// without q.Values and never nil with it, so a record with no identifiers still answers
+// "identifiers": [] to a caller that may see them, and none leaks to one that may not.
+func shape(recs []DirectoryRecord, q DirectoryQuery) []DirectoryRecord {
+	for i := range recs {
+		switch {
+		case !q.Values:
+			recs[i].Identifiers = nil
+		case recs[i].Identifiers == nil:
+			recs[i].Identifiers = []DirectoryIdentifier{}
+		}
+	}
+	return recs
+}
+
+// audit writes the call's entry. An entry that cannot be written is logged, and fails the call.
 func (d *Directory) audit(ctx context.Context, c ServiceCaller, action string, outcome Outcome, details map[string]any) error {
 	if err := d.d.Audit.Write(ctx, AuditEntry{
 		ActorKind: ActorService, ActorID: c.ID, OnBehalf: c.Actor, Action: action, Outcome: outcome, Details: details,
 	}); err != nil {
+		d.d.Logger.LogAttrs(ctx, slog.LevelError, "audit write failed",
+			slog.String("action", action), slog.String("outcome", string(outcome)), slog.String("error", err.Error()))
 		return fmt.Errorf("%w: audit: %w", errAuditLost, err)
 	}
 	return nil
+}
+
+// fail audits a call that fails with err as a failure with code, and returns err: the call's
+// answer stays err even when the entry cannot be written (audit logs that).
+func (d *Directory) fail(ctx context.Context, c ServiceCaller, action string, code domain.Code, err error) error {
+	_ = d.audit(ctx, c, action, OutcomeFailure, map[string]any{"code": string(code)})
+	return err
 }
 
 // BatchGet returns the accounts ids names (TDD-05 §5), in request order, and the ids not found.
@@ -179,10 +214,11 @@ func (d *Directory) BatchGet(ctx context.Context, c ServiceCaller, ids []uuid.UU
 	q := query(c, includeDeleted)
 	recs, err := d.d.Store.Records(ctx, ids, q)
 	if err != nil {
-		return DirectoryBatch{}, fmt.Errorf("directory batch get: %w", err)
+		return DirectoryBatch{}, d.fail(ctx, c, AuditDirectoryBatchGet, domain.CodeUnavailable,
+			fmt.Errorf("directory batch get: %w", err))
 	}
 	byID := make(map[uuid.UUID]DirectoryRecord, len(recs))
-	for _, r := range recs {
+	for _, r := range shape(recs, q) {
 		byID[r.ID] = r
 	}
 	b := DirectoryBatch{Accounts: []DirectoryRecord{}, NotFound: []uuid.UUID{}}
@@ -203,18 +239,23 @@ func (d *Directory) BatchGet(ctx context.Context, c ServiceCaller, ids []uuid.UU
 
 // Search returns the account holding value, normalised as idType, as a verified, current
 // identifier (TDD-05 §5): none or one. A type the policy does not configure, or a value that does
-// not normalise, returns none.
+// not normalise (IDENTIFIER_NOT_ALLOWED), returns none; any other error fails the call.
 func (d *Directory) Search(ctx context.Context, c ServiceCaller, idType, value string, includeDeleted bool) ([]DirectoryRecord, error) {
 	q := query(c, includeDeleted)
 	recs := []DirectoryRecord{}
 	if normalised, err := d.d.Registry.Normalise(idType, value); err == nil {
 		found, err := d.d.Store.FindVerified(ctx, idType, normalised, q)
 		if err != nil {
-			return nil, fmt.Errorf("directory search: %w", err)
+			return nil, d.fail(ctx, c, AuditDirectorySearch, domain.CodeUnavailable,
+				fmt.Errorf("directory search: %w", err))
 		}
-		recs = append(recs, found...)
-	} else if de := (*domain.Error)(nil); !errors.As(err, &de) {
-		return nil, fmt.Errorf("directory search: %w", err)
+		recs = append(recs, shape(found, q)...)
+	} else if de := (*domain.Error)(nil); !errors.As(err, &de) || de.Code != domain.CodeIdentifierNotAllowed {
+		code := domain.CodeUnavailable
+		if de != nil {
+			code = de.Code
+		}
+		return nil, d.fail(ctx, c, AuditDirectorySearch, code, fmt.Errorf("directory search: %w", err))
 	}
 	if err := d.audit(ctx, c, AuditDirectorySearch, OutcomeSuccess, map[string]any{
 		"count": len(recs), "values": q.Values,
@@ -225,28 +266,27 @@ func (d *Directory) Search(ctx context.Context, c ServiceCaller, idType, value s
 }
 
 // List returns a page of at most limit accounts matching f, after cursor ("" for the first
-// page), by id ascending (TDD-05 §5). A cursor not issued for exactly f is VALIDATION_FAILED, and
-// audited as a failure.
+// page), by id ascending (TDD-05 §5). A cursor not issued for exactly f, or a limit below 1, is
+// VALIDATION_FAILED, and audited as a failure.
 func (d *Directory) List(ctx context.Context, c ServiceCaller, f ListFilter, cursor string, limit int) (DirectoryPage, error) {
+	if limit < 1 {
+		return DirectoryPage{}, d.refuse(ctx, c, errLimit)
+	}
 	after := uuid.Nil
 	if cursor != "" {
 		last, err := DecodeCursor(cursor, f)
 		if err != nil {
-			if aerr := d.audit(ctx, c, AuditDirectoryList, OutcomeFailure, map[string]any{
-				"code": string(domain.CodeValidationFailed),
-			}); aerr != nil {
-				return DirectoryPage{}, aerr
-			}
-			return DirectoryPage{}, err
+			return DirectoryPage{}, d.refuse(ctx, c, err)
 		}
 		after = last
 	}
 	q := query(c, f.IncludeDeleted)
 	recs, err := d.d.Store.List(ctx, f, after, limit+1, q)
 	if err != nil {
-		return DirectoryPage{}, fmt.Errorf("directory list: %w", err)
+		return DirectoryPage{}, d.fail(ctx, c, AuditDirectoryList, domain.CodeUnavailable,
+			fmt.Errorf("directory list: %w", err))
 	}
-	p := DirectoryPage{Accounts: recs}
+	p := DirectoryPage{Accounts: shape(recs, q)}
 	if p.Accounts == nil {
 		p.Accounts = []DirectoryRecord{}
 	}
@@ -260,4 +300,15 @@ func (d *Directory) List(ctx context.Context, c ServiceCaller, f ListFilter, cur
 		return DirectoryPage{}, err
 	}
 	return p, nil
+}
+
+// refuse audits a list refused with the VALIDATION_FAILED err and returns err, or UNAVAILABLE
+// when the entry cannot be written: a refusal is an answer, which a lost entry withholds.
+func (d *Directory) refuse(ctx context.Context, c ServiceCaller, err error) error {
+	if aerr := d.audit(ctx, c, AuditDirectoryList, OutcomeFailure, map[string]any{
+		"code": string(domain.CodeValidationFailed),
+	}); aerr != nil {
+		return aerr
+	}
+	return err
 }

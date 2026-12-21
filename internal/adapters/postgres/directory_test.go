@@ -402,3 +402,57 @@ func TestDirectoryNoWrites(t *testing.T) {
 		t.Errorf("the directory wrote: before %s, after %s", before, after)
 	}
 }
+
+// TestDirectoryListValuesPagesByAccount lists with values, so one row per identifier, and checks
+// that the limit counts accounts, not rows: each page holds limit accounts, each with all its
+// identifiers, and the next page starts after the last of them.
+func TestDirectoryListValuesPagesByAccount(t *testing.T) {
+	t.Parallel()
+	e := directoryDB(t)
+	ctx := t.Context()
+	var want []uuid.UUID
+	for i := range 4 {
+		want = append(want, e.fixture(t, account.StatusActive, nil, map[string]string{
+			"email": fmt.Sprintf("user%d@example.com!", i), "phone": fmt.Sprintf("+44740012345%d", i),
+		}))
+	}
+	bare := e.fixture(t, account.StatusActive, nil, map[string]string{})
+	want = append(want, bare)
+	values := app.DirectoryQuery{Values: true}
+
+	var got []uuid.UUID
+	after := uuid.Nil
+	for page := 0; ; page++ {
+		recs, err := e.dir.List(ctx, app.ListFilter{}, after, 2, values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page > 3 {
+			t.Fatalf("still paging after %d pages", page)
+		}
+		if len(recs) == 0 {
+			break
+		}
+		if len(recs) > 2 || (len(recs) < 2 && len(got)+len(recs) != len(want)) {
+			t.Fatalf("page %d: %d records, want 2 (or the rest)", page, len(recs))
+		}
+		for _, r := range recs {
+			types := []string{}
+			for _, i := range r.Identifiers {
+				types = append(types, i.Type)
+			}
+			wantTypes := []string{"email", "phone"}
+			if r.ID == bare {
+				wantTypes = []string{}
+			}
+			if diff := cmp.Diff(wantTypes, types); diff != "" {
+				t.Errorf("page %d, %s: identifier types (-want +got):\n%s", page, r.ID, diff)
+			}
+		}
+		got = append(got, recordIDs(recs)...)
+		after = recs[len(recs)-1].ID
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("listed (-want +got):\n%s", diff)
+	}
+}

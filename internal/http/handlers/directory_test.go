@@ -227,7 +227,7 @@ func TestDirectoryHandlersPassCaller(t *testing.T) {
 	t.Parallel()
 	d := &fakeDirectory{}
 	h := directoryRig(t, d)
-	wantCaller := app.ServiceCaller{Kind: "workload", ID: dirReader,
+	wantCaller := app.ServiceCaller{ID: dirReader,
 		Scopes: []string{"directory:read", "directory:read:identifiers"}, Actor: "staff:9"}
 
 	serveDirectory(t, h, "batch-get", `{"ids":["`+dirAcc2.String()+`","`+dirAcc1.String()+`"],"include_deleted":true}`)
