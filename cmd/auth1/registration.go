@@ -75,7 +75,7 @@ func newRegistration(p registrationParts, signIn *app.SignIn) (*app.Registration
 		Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
 		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn,
 	}, app.RegistrationOptions{
-		Clients: clients, Locales: cfg.Locales.Allowed, FlowTTL: cfg.Flows.PendingRegistrationTTL, Password: p.policy,
+		Clients: clients, Origins: clientOrigins(cfg), Locales: cfg.Locales.Allowed, FlowTTL: cfg.Flows.PendingRegistrationTTL, Password: p.policy,
 		FactorLimit: account.FactorLimit{Limit: cfg.RateLimits.FactorFailures.Limit, Window: cfg.RateLimits.FactorFailures.Window},
 	})
 }

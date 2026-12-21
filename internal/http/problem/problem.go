@@ -125,11 +125,32 @@ func (pw *Writer) Write(w http.ResponseWriter, r *http.Request, err error) {
 
 	h := w.Header()
 	h.Set("Content-Type", ContentType)
+	var sc *setCookie
+	if errors.As(err, &sc) {
+		for _, c := range sc.cookies {
+			h.Add("Set-Cookie", c)
+		}
+	}
 	if b.RetryAfter > 0 {
 		h.Set("Retry-After", strconv.FormatInt(b.RetryAfter, 10))
 	}
 	w.WriteHeader(b.Status)
 	_ = json.NewEncoder(w).Encode(b) // the status is sent; a failed write cannot be reported
+}
+
+// setCookie is an error whose problem answer also sets cookies.
+type setCookie struct {
+	err     error
+	cookies []string
+}
+
+func (e *setCookie) Error() string { return e.err.Error() }
+func (e *setCookie) Unwrap() error { return e.err }
+
+// WithSetCookie returns err such that Write renders it as err, adding each cookie (a Set-Cookie
+// header value) to the answer: the refresh cookie a SESSION_INVALID answer clears (TDD-04 §4.1).
+func WithSetCookie(err error, cookies ...string) error {
+	return &setCookie{err: err, cookies: cookies}
 }
 
 // WriteBindError renders a request the generated code cannot bind (a path, query or header

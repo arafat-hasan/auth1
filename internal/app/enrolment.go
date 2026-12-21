@@ -122,6 +122,7 @@ func NewEnrolment(d EnrolmentDeps, o EnrolmentOptions) (*Enrolment, error) {
 // without its handle.
 type StartEnrolment struct {
 	Handle flow.Secret
+	Origin string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP     netip.Addr
 }
 
@@ -170,6 +171,9 @@ func (e *Enrolment) Start(ctx context.Context, cmd StartEnrolment) (TOTPSetup, e
 	}
 	entry.withFlow(f)
 	entry.AccountID = f.AccountID
+	if err := e.d.SignIn.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return TOTPSetup{}, e.fail(ctx, entry, op, err)
+	}
 	secret, err := mfa.NewSecret(e.d.Rand)
 	if err != nil {
 		return TOTPSetup{}, fmt.Errorf("%s: %w", op, err)
@@ -302,6 +306,7 @@ func (e *Enrolment) settle(ctx context.Context, entry AuditEntry, op string, err
 type ConfirmEnrolment struct {
 	Handle flow.Secret
 	Code   flow.Secret
+	Origin string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP     netip.Addr
 }
 
@@ -366,6 +371,9 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 	}
 	entry.withFlow(f)
 	entry.AccountID = f.AccountID
+	if err := e.d.SignIn.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return Enrolled{}, e.fail(ctx, entry, op, err)
+	}
 	c, ok := e.d.SignIn.o.Clients[f.ClientID]
 	if !ok {
 		return Enrolled{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)
