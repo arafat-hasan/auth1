@@ -635,3 +635,19 @@ answered `SESSION_INVALID` clears the cookie through `problem.WithSetCookie`. Te
 `internal/app/refresh_*_pg_test.go` (`newRefreshEnv` over `newMFAEnv`, `backdate`),
 `internal/app/successors_pg_test.go`, `internal/http/middleware/browser`, `cmd/auth1/refresh_test.go`
 (`startRefreshServer`) and `cmd/auth1/successors_test.go`.
+
+Client origins (TDD-04 §4.2): beyond `Guard`'s union, each browser use case that knows the client
+checks the `Origin` against that client's own with `app.ClientOrigins.Check` (`ORIGIN_NOT_ALLOWED`
+for an `Origin` present and not the client's; none passes, as a native call; a client with no
+origins admits none). The handler passes `browser.Origin(ctx)` as the command's `Origin`;
+`clientOrigins` in `cmd/auth1/refresh.go` fills `RegistrationOptions`, `SignInOptions` (enrolment
+uses its sign-in's) and `RecoveryOptions.Origins`. The client comes from the body (`client_id`:
+sign-in, registration start, resume request, reset request; checked right after the client is
+known) or from the flow found by handle or link (registration verify, resend, link confirm and
+complete, sign-in second step, enrolment start and confirm, reset start and complete; checked after
+the unlocked find, before any transaction). Each refusal is audited like the step's other refusals
+and writes nothing else. A resume code names no client: `VerifyResume` drops the candidates whose
+flow's client refuses the `Origin` before any try, so the answer stays the same `CODE_INVALID`
+(I-20). Tests: `internal/app/registration_origin_test.go` (`testOrigins`, also in the pg
+environments), `internal/app/origin_pg_test.go` (`tables` digests every table but the audit) and
+`cmd/auth1/origin_test.go` (`regServer.postFrom`).

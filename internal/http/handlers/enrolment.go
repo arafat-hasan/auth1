@@ -8,6 +8,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 )
 
 // Enrolment is forced TOTP enrolment inside a sign-in (TDD-03 §4.1): app.Enrolment.
@@ -24,7 +25,8 @@ func (a *API) StartEnrolment(ctx context.Context, req gen.StartEnrolmentRequestO
 	if a.enrolment == nil {
 		return nil, gen.ErrNotImplemented
 	}
-	s, err := a.enrolment.Start(ctx, app.StartEnrolment{Handle: flow.Secret(req.Body.Handle), IP: clientip.From(ctx)})
+	s, err := a.enrolment.Start(ctx, app.StartEnrolment{Handle: flow.Secret(req.Body.Handle), Origin: browser.Origin(ctx),
+		IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +41,7 @@ func (a *API) ConfirmEnrolment(ctx context.Context, req gen.ConfirmEnrolmentRequ
 	}
 	b := req.Body
 	e, err := a.enrolment.Confirm(ctx, app.ConfirmEnrolment{Handle: flow.Secret(b.Handle), Code: flow.Secret(b.Code),
-		IP: clientip.From(ctx)})
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}

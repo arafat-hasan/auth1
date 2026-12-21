@@ -85,7 +85,7 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 		Outbox: outbox, Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
 		IDs: ids, Clock: clock, MAC: mac, Rand: rand.Reader, Logger: p.logger,
 	}, app.RecoveryOptions{
-		Clients: clients, Via: cfg.Recovery.Via, SMSStepUp: cfg.Recovery.SMSStepUp, FlowTTL: cfg.Links.ResetTTL,
+		Clients: clients, Origins: clientOrigins(cfg), Via: cfg.Recovery.Via, SMSStepUp: cfg.Recovery.SMSStepUp, FlowTTL: cfg.Links.ResetTTL,
 		AccountLimit: app.RateLimit{Limit: ra.Limit, Window: ra.Window}, Password: p.policy,
 	})
 }

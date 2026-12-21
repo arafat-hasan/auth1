@@ -57,6 +57,8 @@ type RecoveryDeps struct {
 type RecoveryOptions struct {
 	// Clients are the ids of the clients with a link_base_url: a link needs it.
 	Clients map[string]bool
+	// Origins are the clients' own origins (TDD-04 §4.2).
+	Origins ClientOrigins
 	// Via is recovery.via: the identifier type resets are requested with, of the email channel.
 	Via string
 	// SMSStepUp is recovery.sms_step_up (SDD D-10).
@@ -116,7 +118,7 @@ func NewRecovery(d RecoveryDeps, o RecoveryOptions) (*Recovery, error) {
 	if o.AccountLimit.Limit < 1 || o.AccountLimit.Window <= 0 {
 		return nil, errors.New("recovery: the per-account limit needs a limit and a window above 0")
 	}
-	o.Clients = maps.Clone(o.Clients)
+	o.Clients, o.Origins = maps.Clone(o.Clients), o.Origins.clone()
 	return &Recovery{d: d, o: o, via: via}, nil
 }
 
@@ -125,6 +127,7 @@ func NewRecovery(d RecoveryDeps, o RecoveryOptions) (*Recovery, error) {
 type RequestReset struct {
 	ClientID string
 	Value    string // raw, as typed
+	Origin   string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP       netip.Addr
 }
 
@@ -160,6 +163,10 @@ func (r *Recovery) Request(ctx context.Context, cmd RequestReset) error {
 	if !r.o.Clients[cmd.ClientID] {
 		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResetRequest, ClientID: cmd.ClientID,
 			IP: cmd.IP}, op, invalidField("client_id", domain.FieldUnknown))
+	}
+	if err := r.o.Origins.Check(cmd.ClientID, cmd.Origin); err != nil {
+		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResetRequest, ClientID: cmd.ClientID,
+			IP: cmd.IP}, op, err)
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleResetIP, cmd.IP); err != nil {
 		return nil //nolint:nilerr // always 202: the per-IP limit refuses silently (L-5)
@@ -304,8 +311,9 @@ func (r *Recovery) audit(ctx context.Context, e AuditEntry) {
 // StartReset opens a reset link (POST /v1/password-resets/start). It formats and logs without
 // its token.
 type StartReset struct {
-	Token flow.Secret
-	IP    netip.Addr
+	Token  flow.Secret
+	Origin string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP     netip.Addr
 }
 
 // ResetStarted is the proof completing the reset needs; MaskedPhone is set for ProofSMS only.
@@ -347,6 +355,9 @@ func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, err
 	}
 	entry.AccountID = f.AccountID
 	entry.withFlow(f)
+	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return ResetStarted{}, r.fail(ctx, entry, op, err)
+	}
 	var (
 		out    ResetStarted
 		answer error
@@ -525,6 +536,7 @@ type CompleteReset struct {
 	NewPassword flow.Secret
 	Factor      SecondFactorValue
 	Code        flow.Secret
+	Origin      string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP          netip.Addr
 }
 
@@ -575,6 +587,9 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 	}
 	entry.AccountID = f.AccountID
 	entry.withFlow(f)
+	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return r.fail(ctx, entry, op, err)
+	}
 	if err := proofFields(st.Proof, cmd); err != nil {
 		return r.fail(ctx, entry, op, err)
 	}

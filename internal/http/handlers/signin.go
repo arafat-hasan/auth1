@@ -13,6 +13,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 )
 
 // SignIn is the sign-in the handlers call (TDD-02 §5): app.SignIn.
@@ -28,7 +29,7 @@ func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.Sign
 	}
 	b := req.Body
 	cmd := app.SignInPassword{ClientID: b.ClientId, Type: string(b.Identifier.Type), Value: b.Identifier.Value,
-		Password: flow.Secret(b.Password), IP: clientip.From(ctx)}
+		Password: flow.Secret(b.Password), Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
 	if p := req.Params.UnderscoreUnderscoreHostAuth1Dev; p != nil {
 		cmd.DeviceCookie = *p
 	}
@@ -56,7 +57,8 @@ func (a *API) CompleteSignIn(ctx context.Context, req gen.CompleteSignInRequestO
 	if err != nil {
 		return nil, err
 	}
-	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, IP: clientip.From(ctx)}
+	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, Origin: browser.Origin(ctx),
+		IP: clientip.From(ctx)}
 	if p := req.Params.UserAgent; p != nil {
 		cmd.UserAgent = *p
 	}

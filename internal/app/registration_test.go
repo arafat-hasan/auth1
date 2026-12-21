@@ -367,6 +367,7 @@ func newRegEnvEmail(t *testing.T, email identifier.Policy) *regEnv {
 		Clients: map[string]app.RegistrationClient{
 			"web": {ID: "web", SelfRegistration: true}, "console": {ID: "console"},
 		},
+		Origins:     testOrigins,
 		Locales:     []string{"en", "en-GB"},
 		FlowTTL:     24 * time.Hour,
 		Password:    password.Policy{MinLength: 12, MaxLength: 128, DenyList: deny},

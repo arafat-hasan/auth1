@@ -26,6 +26,7 @@ type SignInSecondFactor struct {
 	Handle    flow.Secret
 	Value     SecondFactorValue
 	UserAgent string
+	Origin    string // the request's Origin header, empty when absent (TDD-04 §4.2)
 	IP        netip.Addr
 }
 
@@ -76,6 +77,9 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 	}
 	entry.AccountID, entry.ClientID = f.AccountID, f.ClientID
 	entry.Details["flow_id"], entry.Details["kind"] = f.ID.String(), string(f.Kind)
+	if err := s.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return SignedIn{}, s.fail(ctx, entry, op, err)
+	}
 	c, ok := s.o.Clients[f.ClientID]
 	if !ok {
 		return SignedIn{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)

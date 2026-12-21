@@ -80,7 +80,7 @@ func newRecoveryEnv(t *testing.T, opts ...recoveryOption) *recoveryEnv {
 		rules[r] = app.RateLimit{Limit: 1000, Window: time.Hour}
 	}
 	e.opts = app.RecoveryOptions{
-		Clients: map[string]bool{"web": true}, Via: "email", FlowTTL: recoveryTTL,
+		Clients: map[string]bool{"web": true}, Origins: testOrigins, Via: "email", FlowTTL: recoveryTTL,
 		AccountLimit: app.RateLimit{Limit: 3, Window: time.Hour},
 		Password:     password.Policy{MinLength: 12, MaxLength: 128},
 	}
