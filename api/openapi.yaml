@@ -161,6 +161,7 @@ paths:
             schema: { $ref: '#/components/schemas/ResumeRequest' }
       responses:
         '202': { description: 'If an open flow holds the value, a message is on its way' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -184,6 +185,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FlowResumed' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -211,6 +213,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RegistrationProgress' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -233,6 +236,7 @@ paths:
             schema: { $ref: '#/components/schemas/RegistrationResend' }
       responses:
         '202': { description: The verification is on its way }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -264,6 +268,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MfaStep' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -288,6 +293,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LinkConfirmed' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -425,6 +431,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TotpSetup' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -479,7 +486,8 @@ paths:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
       responses:
         '200': { $ref: '#/components/responses/Tokens' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401': { $ref: '#/components/responses/SessionInvalid' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -498,7 +506,8 @@ paths:
           description: Signed out. The refresh cookie is cleared
           headers:
             Set-Cookie: { $ref: '#/components/headers/ClearRefreshCookie' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401': { $ref: '#/components/responses/SessionInvalid' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/me:
@@ -583,6 +592,7 @@ paths:
       responses:
         '204': { description: Revoked }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -684,6 +694,7 @@ paths:
         '204': { description: Applied }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -707,6 +718,7 @@ paths:
       responses:
         '202': { description: The code is on its way }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -838,6 +850,7 @@ paths:
         '204': { description: Replaced }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -886,6 +899,7 @@ paths:
             schema: { $ref: '#/components/schemas/ResetRequest' }
       responses:
         '202': { description: 'If the value belongs to an account, a link is on its way' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -908,6 +922,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ResetStarted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -930,6 +945,7 @@ paths:
       responses:
         '204': { description: Password changed }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
@@ -959,6 +975,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RegistrationStarted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -1505,8 +1522,15 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    SessionInvalid:
+      description: '`SESSION_INVALID`, `TOKEN_INVALID`. A request that carried the refresh cookie has it cleared'
+      headers:
+        Set-Cookie: { $ref: '#/components/headers/ClearRefreshCookie' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     Forbidden:
-      description: '`REGISTRATION_INCOMPLETE`, `ROLE_NOT_PERMITTED`, `ACCOUNT_RESTRICTED`, `REAUTHENTICATION_REQUIRED`'
+      description: '`REGISTRATION_INCOMPLETE`, `ROLE_NOT_PERMITTED`, `ACCOUNT_RESTRICTED`, `REAUTHENTICATION_REQUIRED`, `ORIGIN_NOT_ALLOWED` (a state-changing browser request whose `Origin` is not allowed, or that carries the refresh cookie without `Origin`)'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1570,7 +1594,7 @@ components:
                  VERIFICATION_INCOMPLETE, CODE_INVALID, CHALLENGE_CLOSED, RESEND_TOO_SOON,
                  INVALID_CREDENTIALS, SIGN_IN_DELAYED, REGISTRATION_INCOMPLETE, ROLE_NOT_PERMITTED,
                  ACCOUNT_RESTRICTED, SESSION_INVALID, TOKEN_INVALID, REAUTHENTICATION_REQUIRED,
-                 CALLER_NOT_ALLOWED, IDEMPOTENCY_KEY_REUSED, STATUS_TRANSITION_INVALID,
+                 CALLER_NOT_ALLOWED, ORIGIN_NOT_ALLOWED, IDEMPOTENCY_KEY_REUSED, STATUS_TRANSITION_INVALID,
                  MFA_STATE_INVALID, ROLE_UNKNOWN, NOT_FOUND, RATE_LIMITED, UNAVAILABLE]
         detail: { type: string }
         instance: { type: string }

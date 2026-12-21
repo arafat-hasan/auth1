@@ -31,8 +31,14 @@ type openAPI struct {
 }
 
 type operation struct {
-	RequestBody any            `yaml:"requestBody"`
-	Responses   map[string]any `yaml:"responses"`
+	OperationID string           `yaml:"operationId"`
+	Security    []map[string]any `yaml:"security"`
+	RequestBody *struct {
+		Content map[string]any `yaml:"content"`
+	} `yaml:"requestBody"`
+	Responses map[string]struct {
+		Ref string `yaml:"$ref"`
+	} `yaml:"responses"`
 }
 
 func loadOpenAPI(t *testing.T) openAPI {
@@ -109,4 +115,70 @@ func TestContractBodyLimit(t *testing.T) {
 	if n == 0 {
 		t.Error("found no operation with a request body")
 	}
+}
+
+// TestContractOriginRefusal checks that every state-changing browser operation (an unsafe method,
+// not a service operation, with no body or a JSON body) documents the 403 that answers
+// ORIGIN_NOT_ALLOWED (TDD-04 §4.2), and that the cookie-bearing operations' 401 documents the
+// cookie it clears (TDD-04 §4.1).
+func TestContractOriginRefusal(t *testing.T) {
+	t.Parallel()
+
+	doc := loadOpenAPI(t)
+	unsafe := map[string]bool{"post": true, "put": true, "patch": true, "delete": true}
+	n := 0
+	for path, ops := range doc.Paths {
+		for method, op := range ops {
+			if !unsafe[method] || isService(op) {
+				continue
+			}
+			if op.RequestBody != nil {
+				if _, ok := op.RequestBody.Content["application/json"]; !ok {
+					continue
+				}
+			}
+			n++
+			if r, ok := op.Responses["403"]; !ok || r.Ref != "#/components/responses/Forbidden" {
+				t.Errorf("%s %s: a browser operation must list 403 Forbidden (ORIGIN_NOT_ALLOWED)", method, path)
+			}
+		}
+	}
+	if n == 0 {
+		t.Error("found no browser operation")
+	}
+	for _, id := range []string{"refreshSession", "signOut"} {
+		op, ok := operationByID(doc, id)
+		if !ok {
+			t.Errorf("operation %s is missing", id)
+			continue
+		}
+		if r := op.Responses["401"]; r.Ref != "#/components/responses/SessionInvalid" {
+			t.Errorf("%s: 401 is %q, want the SessionInvalid response, which clears the cookie", id, r.Ref)
+		}
+	}
+}
+
+// isService reports whether op is a service operation: one whose security is workload or
+// serviceToken.
+func isService(op operation) bool {
+	for _, req := range op.Security {
+		if _, ok := req["workload"]; ok {
+			return true
+		}
+		if _, ok := req["serviceToken"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func operationByID(doc openAPI, id string) (operation, bool) {
+	for _, ops := range doc.Paths {
+		for _, op := range ops {
+			if op.OperationID == id {
+				return op, true
+			}
+		}
+	}
+	return operation{}, false
 }

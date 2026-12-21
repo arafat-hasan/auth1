@@ -3,8 +3,8 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.1 |
-| Date | 2026-10-26 |
+| Version | 0.2 |
+| Date | 2026-12-21 |
 | SDD | [design.md](../design.md) 0.4: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
 | Owner | Arafat Hasan |
 
@@ -100,11 +100,14 @@ answer clear the cookie (`Max-Age=0`).
   - `Access-Control-Allow-Headers: Content-Type, Authorization, Idempotency-Key`;
   - `Access-Control-Max-Age: 600`;
   - `Vary: Origin`.
-- **Unsafe methods on browser endpoints:**
-  - `Content-Type` must be `application/json`;
-  - `Origin` must be one of the **client's** origins (the client from the body, the token or the flow);
-  - a request that carries the refresh cookie and no `Origin` is refused.
+- **Unsafe methods on browser endpoints** (every operation that is not a service operation and takes no body or a JSON body):
+  - a request with a body must have `Content-Type: application/json` (parameters such as `charset` allowed), else `422 VALIDATION_FAILED` without `errors`, as a body that does not bind; a request without a body has no `Content-Type` rule;
+  - `Origin`, when sent, must be one of the allowed origins, and one of the **client's** origins where the client is known (the client from the body, the token or the flow; for refresh, the session's client);
+  - a request that carries the refresh cookie and no `Origin` is refused;
+  - a refusal answers `403 ORIGIN_NOT_ALLOWED` (SDD §10).
 - **Native clients** (`refresh_transport: body`) send no cookie and need no `Origin`.
+- **Preflight** is answered by the middleware, before the rate limits, like the probes outside the contract. A disallowed origin gets `204` with no `Access-Control-*` headers.
+- Every API answer carries `Vary: Origin`, and, for an allowed `Origin`, `Access-Control-Allow-Origin` (the origin itself, never `*`) and `Access-Control-Allow-Credentials: true`, so a browser can read errors and `429`s.
 
 ## 5. Signing keyring
 

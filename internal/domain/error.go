@@ -28,6 +28,7 @@ const (
 	CodeTokenInvalid             Code = "TOKEN_INVALID"
 	CodeReauthenticationRequired Code = "REAUTHENTICATION_REQUIRED"
 	CodeCallerNotAllowed         Code = "CALLER_NOT_ALLOWED"
+	CodeOriginNotAllowed         Code = "ORIGIN_NOT_ALLOWED"
 	CodeIdempotencyKeyReused     Code = "IDEMPOTENCY_KEY_REUSED"
 	CodeStatusTransitionInvalid  Code = "STATUS_TRANSITION_INVALID"
 	CodeMFAStateInvalid          Code = "MFA_STATE_INVALID"
@@ -43,7 +44,7 @@ var codes = []Code{
 	CodeVerificationIncomplete, CodeCodeInvalid, CodeChallengeClosed, CodeResendTooSoon,
 	CodeInvalidCredentials, CodeSignInDelayed, CodeRegistrationIncomplete, CodeRoleNotPermitted,
 	CodeAccountRestricted, CodeSessionInvalid, CodeTokenInvalid, CodeReauthenticationRequired,
-	CodeCallerNotAllowed, CodeIdempotencyKeyReused, CodeStatusTransitionInvalid,
+	CodeCallerNotAllowed, CodeOriginNotAllowed, CodeIdempotencyKeyReused, CodeStatusTransitionInvalid,
 	CodeMFAStateInvalid, CodeRoleUnknown, CodeNotFound, CodeRateLimited, CodeUnavailable,
 }
 
