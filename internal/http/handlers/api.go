@@ -27,6 +27,8 @@ type API struct {
 	resolverRequests metric.Int64Counter
 
 	recovery Recovery // nil: the password reset operations answer 501
+
+	directory Directory // nil: the directory operations answer 501
 }
 
 // NewAPI returns the API serving keys as the JWKS, the metadata m describes, the registration
