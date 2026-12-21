@@ -7,6 +7,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 )
 
 // Registration is the registration flow the handlers call (TDD-02 §3): app.Registration.
@@ -28,7 +29,7 @@ func (a *API) StartRegistration(ctx context.Context, req gen.StartRegistrationRe
 	b := req.Body
 	s, err := a.registration.Start(ctx, app.StartRegistration{
 		ClientID: b.ClientId, DisplayName: b.DisplayName, Locale: b.Locale, Identifiers: b.Identifiers,
-		Password: flow.Secret(b.Password), IP: clientip.From(ctx),
+		Password: flow.Secret(b.Password), Origin: browser.Origin(ctx), IP: clientip.From(ctx),
 	})
 	if err != nil {
 		return nil, err
@@ -46,7 +47,7 @@ func (a *API) VerifyRegistrationCode(ctx context.Context, req gen.VerifyRegistra
 	b := req.Body
 	p, err := a.registration.VerifyCode(ctx, app.VerifyRegistrationCode{
 		FlowID: req.FlowId, Handle: flow.Secret(b.Handle), IdentifierType: b.IdentifierType, Code: flow.Secret(b.Code),
-		IP: clientip.From(ctx),
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx),
 	})
 	if err != nil {
 		return nil, err
@@ -61,7 +62,8 @@ func (a *API) ResendRegistrationVerification(ctx context.Context, req gen.Resend
 	}
 	b := req.Body
 	if err := a.registration.Resend(ctx, app.ResendRegistration{
-		FlowID: req.FlowId, Handle: flow.Secret(b.Handle), IdentifierType: b.IdentifierType, IP: clientip.From(ctx),
+		FlowID: req.FlowId, Handle: flow.Secret(b.Handle), IdentifierType: b.IdentifierType,
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx),
 	}); err != nil {
 		return nil, err
 	}
@@ -73,7 +75,8 @@ func (a *API) ConfirmVerificationLink(ctx context.Context, req gen.ConfirmVerifi
 	if a.registration == nil {
 		return nil, gen.ErrNotImplemented
 	}
-	c, err := a.registration.ConfirmLink(ctx, app.ConfirmLink{Token: flow.Secret(req.Body.Token), IP: clientip.From(ctx)})
+	c, err := a.registration.ConfirmLink(ctx, app.ConfirmLink{Token: flow.Secret(req.Body.Token), Origin: browser.Origin(ctx),
+		IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +98,8 @@ func (a *API) RequestRegistrationResume(ctx context.Context, req gen.RequestRegi
 	}
 	b := req.Body
 	if err := a.registration.RequestResume(ctx, app.RequestResume{
-		ClientID: b.ClientId, IdentifierType: b.Identifier.Type, Value: b.Identifier.Value, IP: clientip.From(ctx),
+		ClientID: b.ClientId, IdentifierType: b.Identifier.Type, Value: b.Identifier.Value,
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx),
 	}); err != nil {
 		return nil, err
 	}
@@ -109,7 +113,8 @@ func (a *API) VerifyRegistrationResume(ctx context.Context, req gen.VerifyRegist
 	}
 	b := req.Body
 	r, err := a.registration.VerifyResume(ctx, app.VerifyResume{
-		IdentifierType: b.Identifier.Type, Value: b.Identifier.Value, Code: flow.Secret(b.Code), IP: clientip.From(ctx),
+		IdentifierType: b.Identifier.Type, Value: b.Identifier.Value, Code: flow.Secret(b.Code),
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx),
 	})
 	if err != nil {
 		return nil, err
@@ -127,7 +132,7 @@ func (a *API) CompleteRegistration(ctx context.Context, req gen.CompleteRegistra
 		return nil, gen.ErrNotImplemented
 	}
 	res, err := a.registration.Complete(ctx, app.CompleteRegistration{FlowID: req.FlowId, Handle: flow.Secret(req.Body.Handle),
-		IP: clientip.From(ctx)})
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 )
 
 // Recovery is the password reset the handlers call (TDD-02 §6): app.Recovery.
@@ -28,7 +29,8 @@ func (a *API) RequestPasswordReset(ctx context.Context, req gen.RequestPasswordR
 	if a.recovery == nil {
 		return nil, gen.ErrNotImplemented
 	}
-	err := a.recovery.Request(ctx, app.RequestReset{ClientID: req.Body.ClientId, Value: req.Body.Value, IP: clientip.From(ctx)})
+	err := a.recovery.Request(ctx, app.RequestReset{ClientID: req.Body.ClientId, Value: req.Body.Value,
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +43,8 @@ func (a *API) StartPasswordReset(ctx context.Context, req gen.StartPasswordReset
 	if a.recovery == nil {
 		return nil, gen.ErrNotImplemented
 	}
-	s, err := a.recovery.Start(ctx, app.StartReset{Token: flow.Secret(req.Body.Token), IP: clientip.From(ctx)})
+	s, err := a.recovery.Start(ctx, app.StartReset{Token: flow.Secret(req.Body.Token), Origin: browser.Origin(ctx),
+		IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +63,7 @@ func (a *API) CompletePasswordReset(ctx context.Context, req gen.CompletePasswor
 	}
 	b := req.Body
 	cmd := app.CompleteReset{FlowID: req.FlowId, Token: flow.Secret(b.Token), NewPassword: flow.Secret(b.NewPassword),
-		IP: clientip.From(ctx)}
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
 	if b.SecondFactor != nil {
 		v, err := secondFactorValue(*b.SecondFactor)
 		if err != nil {

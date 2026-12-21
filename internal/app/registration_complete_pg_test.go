@@ -52,7 +52,7 @@ func newCompleteEnv(t *testing.T) *completeEnv {
 			"web":    {ID: "web", SelfRegistration: true, DefaultRoles: []string{"member"}},
 			"secure": {ID: "secure", SelfRegistration: true, DefaultRoles: []string{"member"}},
 		},
-		Locales: []string{"en-GB"}, FlowTTL: 24 * time.Hour, Password: password.Policy{MinLength: 12, MaxLength: 128},
+		Origins: testOrigins, Locales: []string{"en-GB"}, FlowTTL: 24 * time.Hour, Password: password.Policy{MinLength: 12, MaxLength: 128},
 		FactorLimit: account.FactorLimit{Limit: 10, Window: time.Hour},
 	}
 	if e.reg, err = app.NewRegistration(e.regDeps, e.regOpts); err != nil {

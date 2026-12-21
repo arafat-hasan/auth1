@@ -304,3 +304,21 @@ func TestWriteBindError(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteSetCookie: an error wrapped by WithSetCookie renders as the error it wraps, with each
+// cookie in its own Set-Cookie header (TDD-04 §4.1: a SESSION_INVALID answer clears the refresh
+// cookie).
+func TestWriteSetCookie(t *testing.T) {
+	t.Parallel()
+	err := WithSetCookie(&domain.Error{Code: domain.CodeSessionInvalid, Detail: "d"}, "a=; Max-Age=0", "b=1")
+	rec, body := write(t, &bytes.Buffer{}, err)
+	if rec.Code != http.StatusUnauthorized || body["code"] != "SESSION_INVALID" {
+		t.Errorf("status %d, code %v; want 401 SESSION_INVALID", rec.Code, body["code"])
+	}
+	if got := rec.Header().Values("Set-Cookie"); len(got) != 2 || got[0] != "a=; Max-Age=0" || got[1] != "b=1" {
+		t.Errorf("Set-Cookie = %q", got)
+	}
+	if !errors.Is(err, err) || !strings.Contains(err.Error(), "SESSION_INVALID") {
+		t.Errorf("Error() = %q, want the wrapped error's text", err)
+	}
+}

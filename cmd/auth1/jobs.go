@@ -17,11 +17,17 @@ import (
 )
 
 // The advisory lock ids of the leader-elected jobs (TDD-08 §7). An id is never reused. Reserved:
-// 2 successor erasure, 3 purge, 4 audit detail clearing, 5 audit partitions, 6 bootstrap.
-const lockFlowExpiry int32 = 1
+// 3 purge, 4 audit detail clearing, 5 audit partitions, 6 bootstrap.
+const (
+	lockFlowExpiry       int32 = 1
+	lockSuccessorErasure int32 = 2
+)
 
-// flowExpiryEvery is the flow-expiry job's interval (TDD-08 §7).
-const flowExpiryEvery = time.Minute
+// The jobs' intervals (TDD-08 §7).
+const (
+	flowExpiryEvery       = time.Minute
+	successorErasureEvery = 30 * time.Second
+)
 
 // jobParts are what the jobs are built from.
 type jobParts struct {
@@ -57,6 +63,10 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	erasure, err := app.NewSuccessorErasure(postgres.NewSessions(p.db, fc), p.cfg.Tokens.RefreshReuseGrace, p.logger)
+	if err != nil {
+		return nil, nil, err
+	}
 	lastSuccess, err := p.metrics.Gauge("auth1_job_last_success_timestamp")
 	if err != nil {
 		return nil, nil, err
@@ -71,6 +81,7 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 		Elector: leader, Logger: p.logger, LastSuccess: lastSuccess,
 		Jobs: []jobs.Job{
 			{Name: app.FlowExpiryJob, Lock: lockFlowExpiry, Every: every(flowExpiryEvery), Run: expiry.Run},
+			{Name: app.SuccessorErasureJob, Lock: lockSuccessorErasure, Every: every(successorErasureEvery), Run: erasure.Run},
 		},
 	})
 	if err != nil {

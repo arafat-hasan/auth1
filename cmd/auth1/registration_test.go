@@ -100,11 +100,20 @@ type answer struct {
 // post sends body to path and checks the exchange against the contract.
 func (s regServer) post(t *testing.T, path, body string) answer {
 	t.Helper()
+	return s.postFrom(t, "", path, body)
+}
+
+// postFrom is post with the Origin header origin, none when empty.
+func (s regServer) postFrom(t *testing.T, origin, path, body string) answer {
+	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, s.api+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST %s: %v", path, err)

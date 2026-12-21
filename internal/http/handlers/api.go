@@ -29,6 +29,7 @@ type API struct {
 	recovery Recovery // nil: the password reset operations answer 501
 
 	directory Directory // nil: the directory operations answer 501
+	refresh   Refresh   // nil: refresh answers 501
 }
 
 // NewAPI returns the API serving keys as the JWKS, the metadata m describes, the registration

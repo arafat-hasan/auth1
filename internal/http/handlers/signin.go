@@ -13,6 +13,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 )
 
 // SignIn is the sign-in the handlers call (TDD-02 §5): app.SignIn.
@@ -21,9 +22,6 @@ type SignIn interface {
 	SecondFactor(ctx context.Context, cmd app.SignInSecondFactor) (app.SignedIn, error)
 }
 
-// refreshCookieName is the refresh token's cookie (TDD-04 §4.1).
-const refreshCookieName = "__Secure-auth1_rt"
-
 // SignIn serves POST /v1/sessions.
 func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.SignInResponseObject, error) {
 	if a.signIn == nil {
@@ -31,7 +29,7 @@ func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.Sign
 	}
 	b := req.Body
 	cmd := app.SignInPassword{ClientID: b.ClientId, Type: string(b.Identifier.Type), Value: b.Identifier.Value,
-		Password: flow.Secret(b.Password), IP: clientip.From(ctx)}
+		Password: flow.Secret(b.Password), Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
 	if p := req.Params.UnderscoreUnderscoreHostAuth1Dev; p != nil {
 		cmd.DeviceCookie = *p
 	}
@@ -59,7 +57,8 @@ func (a *API) CompleteSignIn(ctx context.Context, req gen.CompleteSignInRequestO
 	if err != nil {
 		return nil, err
 	}
-	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, IP: clientip.From(ctx)}
+	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, Origin: browser.Origin(ctx),
+		IP: clientip.From(ctx)}
 	if p := req.Params.UserAgent; p != nil {
 		cmd.UserAgent = *p
 	}
@@ -121,10 +120,7 @@ func (a *API) tokens(s *app.SignedIn) signInTokens {
 		refresh := string(s.Refresh)
 		t.body.RefreshToken = &refresh
 	} else {
-		t.cookies = append(t.cookies, (&http.Cookie{
-			Name: refreshCookieName, Value: string(s.Refresh), Path: a.basePath + "/v1/sessions",
-			MaxAge: int(s.RefreshMaxAge.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-		}).String())
+		t.cookies = append(t.cookies, a.refreshCookie(string(s.Refresh), int(s.RefreshMaxAge.Seconds())))
 	}
 	if s.DeviceCookie != "" {
 		t.cookies = append(t.cookies, (&http.Cookie{
