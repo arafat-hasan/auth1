@@ -91,7 +91,17 @@ func (b *Browser) CORS(next http.Handler) http.Handler {
 	})
 }
 
-type cookieKey struct{}
+type (
+	cookieKey struct{}
+	originKey struct{}
+)
+
+// Origin returns the request's Origin header from a request that passed Guard, empty when it
+// carried none: the use cases that know the client check it against the client's own origins.
+func Origin(ctx context.Context) string {
+	v, _ := ctx.Value(originKey{}).(string)
+	return v
+}
 
 // RefreshCookie returns the refresh cookie's value from a request that passed Guard, and false
 // when it carried none.
@@ -115,7 +125,7 @@ func unsafe(method string) bool {
 // application/json with 422 VALIDATION_FAILED. A request with neither cookie nor Origin (a
 // native client) passes; safe methods, service operations and unknown routes are not checked.
 // The client's own origins are checked by the use case that knows the client. It keeps the
-// refresh cookie for RefreshCookie.
+// refresh cookie for RefreshCookie and the Origin for Origin.
 func (b *Browser) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(CookieName)
@@ -128,9 +138,14 @@ func (b *Browser) Guard(next http.Handler) http.Handler {
 				}
 			}
 		}
+		ctx := r.Context()
 		if hasCookie {
-			r = r.WithContext(context.WithValue(r.Context(), cookieKey{}, c.Value))
+			ctx = context.WithValue(ctx, cookieKey{}, c.Value)
 		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			ctx = context.WithValue(ctx, originKey{}, origin)
+		}
+		r = r.WithContext(ctx)
 		next.ServeHTTP(w, r)
 	})
 }

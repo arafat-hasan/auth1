@@ -261,3 +261,14 @@ func TestNewRefuses(t *testing.T) {
 		t.Error("a wildcard origin: New succeeded")
 	}
 }
+
+func TestOriginStored(t *testing.T) {
+	t.Parallel()
+	b := newBrowser(t)
+	var got string
+	h := b.Guard(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = browser.Origin(r.Context()) }))
+	h.ServeHTTP(httptest.NewRecorder(), req{method: http.MethodPost, path: "/v1/sessions/refresh", origin: allowed}.build())
+	if got != allowed {
+		t.Errorf("Origin = %q, want %q", got, allowed)
+	}
+}

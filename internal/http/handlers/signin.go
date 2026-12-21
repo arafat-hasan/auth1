@@ -21,9 +21,6 @@ type SignIn interface {
 	SecondFactor(ctx context.Context, cmd app.SignInSecondFactor) (app.SignedIn, error)
 }
 
-// refreshCookieName is the refresh token's cookie (TDD-04 §4.1).
-const refreshCookieName = "__Secure-auth1_rt"
-
 // SignIn serves POST /v1/sessions.
 func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.SignInResponseObject, error) {
 	if a.signIn == nil {
@@ -121,10 +118,7 @@ func (a *API) tokens(s *app.SignedIn) signInTokens {
 		refresh := string(s.Refresh)
 		t.body.RefreshToken = &refresh
 	} else {
-		t.cookies = append(t.cookies, (&http.Cookie{
-			Name: refreshCookieName, Value: string(s.Refresh), Path: a.basePath + "/v1/sessions",
-			MaxAge: int(s.RefreshMaxAge.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-		}).String())
+		t.cookies = append(t.cookies, a.refreshCookie(string(s.Refresh), int(s.RefreshMaxAge.Seconds())))
 	}
 	if s.DeviceCookie != "" {
 		t.cookies = append(t.cookies, (&http.Cookie{
