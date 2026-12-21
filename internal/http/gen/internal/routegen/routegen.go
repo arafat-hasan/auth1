@@ -31,6 +31,9 @@ type op struct {
 	Security []string // the names of the schemes the operation accepts, sorted
 	// Idempotent is true when the operation takes the Idempotency-Key header.
 	Idempotent bool
+	// Browser is true when a browser may call the operation: it is not a service operation, and
+	// its request body, if any, is JSON (TDD-04 §4.2).
+	Browser bool
 }
 
 // operations reads the served operations of an OpenAPI document, sorted by id, and checks the
@@ -105,6 +108,7 @@ func operations(spec []byte) ([]op, error) {
 			case cur.Scope != "" && !declared[cur.Scope]:
 				errs = append(errs, fmt.Errorf("%s: %s %q is not a scope of the serviceToken scheme", cur.ID, scopeExtension, cur.Scope))
 			}
+			cur.Browser = !service && (o.RequestBody == nil || o.RequestBody.Content.GetOrZero("application/json") != nil)
 			if cur.Idempotent && !service {
 				errs = append(errs, fmt.Errorf("%s: %s on an operation that is not a service operation", cur.ID, idempotencyHeader))
 			}
@@ -130,12 +134,15 @@ type Operation struct {
 	Security []string // the security schemes the operation accepts; empty for a public one
 	// Idempotent is true for an operation taking the Idempotency-Key header (TDD-05 §4).
 	Idempotent bool
+	// Browser is true for an operation a browser may call: not a service operation, and its
+	// request body, if any, is JSON. TDD-04 §4.2's Origin and Content-Type rules apply to it.
+	Browser bool
 }
 
 // Operations maps each served operation's id to its route metadata.
 var Operations = map[string]Operation{
 {{- range .}}
-	{{printf "%q" .ID}}: {Method: {{printf "%q" .Method}}, Path: {{printf "%q" .Path}}, Scope: {{printf "%q" .Scope}}, Security: []string{ {{- range $i, $s := .Security}}{{if $i}}, {{end}}{{printf "%q" $s}}{{end -}} }{{if .Idempotent}}, Idempotent: true{{end}}},
+	{{printf "%q" .ID}}: {Method: {{printf "%q" .Method}}, Path: {{printf "%q" .Path}}, Scope: {{printf "%q" .Scope}}, Security: []string{ {{- range $i, $s := .Security}}{{if $i}}, {{end}}{{printf "%q" $s}}{{end -}} }{{if .Idempotent}}, Idempotent: true{{end}}{{if .Browser}}, Browser: true{{end}}},
 {{- end}}
 }
 `))
