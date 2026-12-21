@@ -58,6 +58,7 @@ func TestEveryCodeRenders(t *testing.T) {
 		domain.CodeTokenInvalid:             401,
 		domain.CodeReauthenticationRequired: 403,
 		domain.CodeCallerNotAllowed:         403,
+		domain.CodeOriginNotAllowed:         403,
 		domain.CodeIdempotencyKeyReused:     422,
 		domain.CodeStatusTransitionInvalid:  409,
 		domain.CodeMFAStateInvalid:          409,

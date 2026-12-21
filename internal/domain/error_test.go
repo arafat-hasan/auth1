@@ -17,7 +17,7 @@ func TestCodes(t *testing.T) {
 		"VERIFICATION_INCOMPLETE", "CODE_INVALID", "CHALLENGE_CLOSED", "RESEND_TOO_SOON",
 		"INVALID_CREDENTIALS", "SIGN_IN_DELAYED", "REGISTRATION_INCOMPLETE", "ROLE_NOT_PERMITTED",
 		"ACCOUNT_RESTRICTED", "SESSION_INVALID", "TOKEN_INVALID", "REAUTHENTICATION_REQUIRED",
-		"CALLER_NOT_ALLOWED", "IDEMPOTENCY_KEY_REUSED", "STATUS_TRANSITION_INVALID",
+		"CALLER_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED", "IDEMPOTENCY_KEY_REUSED", "STATUS_TRANSITION_INVALID",
 		"MFA_STATE_INVALID", "ROLE_UNKNOWN", "NOT_FOUND", "RATE_LIMITED", "UNAVAILABLE",
 	}
 	if diff := cmp.Diff(want, Codes()); diff != "" {
@@ -29,7 +29,7 @@ func TestCodes(t *testing.T) {
 		CodeVerificationIncomplete, CodeCodeInvalid, CodeChallengeClosed, CodeResendTooSoon,
 		CodeInvalidCredentials, CodeSignInDelayed, CodeRegistrationIncomplete, CodeRoleNotPermitted,
 		CodeAccountRestricted, CodeSessionInvalid, CodeTokenInvalid, CodeReauthenticationRequired,
-		CodeCallerNotAllowed, CodeIdempotencyKeyReused, CodeStatusTransitionInvalid,
+		CodeCallerNotAllowed, CodeOriginNotAllowed, CodeIdempotencyKeyReused, CodeStatusTransitionInvalid,
 		CodeMFAStateInvalid, CodeRoleUnknown, CodeNotFound, CodeRateLimited, CodeUnavailable,
 	}
 	if diff := cmp.Diff(want, constants); diff != "" {

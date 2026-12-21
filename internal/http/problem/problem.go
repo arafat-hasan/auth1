@@ -43,6 +43,7 @@ var statuses = map[domain.Code]int{
 	domain.CodeTokenInvalid:             http.StatusUnauthorized,
 	domain.CodeReauthenticationRequired: http.StatusForbidden,
 	domain.CodeCallerNotAllowed:         http.StatusForbidden,
+	domain.CodeOriginNotAllowed:         http.StatusForbidden,
 	domain.CodeIdempotencyKeyReused:     http.StatusUnprocessableEntity,
 	domain.CodeStatusTransitionInvalid:  http.StatusConflict,
 	domain.CodeMFAStateInvalid:          http.StatusConflict,
