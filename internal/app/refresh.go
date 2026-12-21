@@ -23,8 +23,11 @@ import (
 // MaxRefreshReuseGrace is the floor of tokens.refresh_reuse_grace (TDD-08 §3.1).
 const MaxRefreshReuseGrace = 60 * time.Second
 
-// The audit action of a session revoked by a refresh for a reason other than reuse.
-const auditSessionRevoke = "session.revoke"
+// The audit actions of a refresh: a session revoked for a reason other than reuse, and reuse.
+const (
+	auditSessionRevoke = "session.revoke"
+	auditRefreshReuse  = "refresh_reuse"
+)
 
 // RefreshTransport is how a refresh token came (TDD-04 §4): in the refresh cookie (a browser
 // client) or in the body (a native client).
@@ -224,7 +227,7 @@ func (r *Refresh) run(ctx context.Context, c *refreshCall) error {
 		return r.revoke(ctx, c, s, cl, session.RevokeRolesRemoved)
 	}
 	if !tok.Current() {
-		return c.refuse(sessionInvalid())
+		return r.rotated(ctx, c, tok, s, cl, a, names)
 	}
 	successor, err := refreshToken(r.d.Rand)
 	if err != nil {
@@ -238,6 +241,33 @@ func (r *Refresh) run(ctx context.Context, c *refreshCall) error {
 		return errors.New("a current token did not rotate under the session lock")
 	}
 	return r.issue(c, s, cl, a, names, successor)
+}
+
+// rotated answers a token that was rotated already (TDD-04 §3 steps 4, 5). Within the grace
+// window (Token.InGrace, the database's judgement) the chain is followed to its current token and
+// that token is answered again with a new access token, storing nothing. Anything else is reuse:
+// the session is revoked (refresh_reuse) and audited, and the answer is SESSION_INVALID. A broken
+// chain (a stored successor gone missing) is a fault, returned as an error, never reuse.
+func (r *Refresh) rotated(ctx context.Context, c *refreshCall, tok session.Token, s session.Session, cl RefreshClient, a account.Account, roles []string) error {
+	if tok.InGrace {
+		successor, found, err := r.d.Sessions.Successor(ctx, s.ID, c.hash, r.o.Grace)
+		if err != nil {
+			return err
+		}
+		if found {
+			return r.issue(c, s, cl, a, roles, successor)
+		}
+	}
+	if _, err := r.d.Sessions.Revoke(ctx, s.ID, session.RevokeRefreshReuse); err != nil {
+		return err
+	}
+	if err := r.d.Audit.Write(ctx, AuditEntry{AccountID: s.AccountID, ActorKind: ActorAnonymous,
+		Action: auditRefreshReuse, Outcome: OutcomeFailure, ClientID: cl.ID, IP: c.cmd.IP,
+		Details: map[string]any{"session_id": s.ID.String()}}); err != nil {
+		return err
+	}
+	c.answer = sessionInvalid()
+	return nil
 }
 
 // issue fills the answer: an access token from the account's status now, and successor.
