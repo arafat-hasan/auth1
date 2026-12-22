@@ -410,7 +410,7 @@ func (s *SignIn) recheck(ctx context.Context, la account.Account, c SignInClient
 // secondStep returns the second step the account must take on client c (TDD-03 §3.4), empty for
 // none.
 func (s *SignIn) secondStep(ctx context.Context, accountID uuid.UUID, c SignInClient) (StepCode, error) {
-	confirmed, err := s.confirmedTOTP(ctx, accountID)
+	confirmed, err := confirmedTOTP(ctx, s.d.Accounts, accountID)
 	switch {
 	case err != nil:
 		return "", err
@@ -420,18 +420,6 @@ func (s *SignIn) secondStep(ctx context.Context, accountID uuid.UUID, c SignInCl
 		return StepMFAEnrolmentRequired, nil
 	}
 	return "", nil
-}
-
-// confirmedTOTP reports whether the account has a confirmed TOTP factor.
-func (s *SignIn) confirmedTOTP(ctx context.Context, accountID uuid.UUID) (bool, error) {
-	f, err := s.d.Accounts.TOTPFactor(ctx, accountID)
-	if hasCode(err, domain.CodeNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return f.ConfirmedAt != nil, nil
 }
 
 // FirstFactorPassed is a sign-in whose first factor passed: the account, locked by the caller in

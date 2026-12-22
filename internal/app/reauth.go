@@ -1,0 +1,447 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/domain/flow"
+)
+
+// ReauthDeps are the ports the reauthentication uses. Every field is required.
+type ReauthDeps struct {
+	UnitOfWork UnitOfWork
+	Accounts   Accounts
+	Sessions   IntrospectionStore
+	Throttles  SignInThrottles
+	Factors    *SecondFactor
+	Audit      AuditWriter
+	Hasher     PasswordHasher
+	Limits     *RateLimits
+	Logger     *slog.Logger
+}
+
+// missing returns the names of the fields of d that are nil.
+func (d ReauthDeps) missing() []string {
+	var out []string
+	for _, f := range []struct {
+		name string
+		nil  bool
+	}{
+		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Sessions", d.Sessions == nil},
+		{"Throttles", d.Throttles == nil}, {"Factors", d.Factors == nil}, {"Audit", d.Audit == nil},
+		{"Hasher", d.Hasher == nil}, {"Limits", d.Limits == nil}, {"Logger", d.Logger == nil},
+	} {
+		if f.nil {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
+// ReauthOptions are the reauthentication settings from configuration.
+type ReauthOptions struct {
+	Origins  ClientOrigins          // each client's own origins (TDD-04 §4.2)
+	Throttle account.ThrottlePolicy // sign_in_throttle, the same as the sign-in's
+}
+
+// Reauthentication is the check of a sensitive operation (TDD-03 §5.1, SDD D-17): the current
+// password and, for an account with a confirmed TOTP factor, the second factor. Every such
+// operation uses it, in two calls with its own slow work between them:
+//
+//	passed, err := reauth.Password(ctx, req) // limits, throttle, password: no transaction (G-4)
+//	// hash a new password, draw a secret
+//	err = reauth.Do(ctx, passed, func(ctx context.Context, in Reauthenticated) (answer, err error) {
+//		// the operation's writes, under the account lock, and its success audit from in.Entry
+//	})
+//
+// Whichever part fails, the answer is the same REAUTHENTICATION_REQUIRED; the audit says which
+// part it was, as a code. The password's failures count in the sign-in throttle's bucket of the
+// session's device (TDD-07 §4), the second factor's in factor_failures (L-11).
+type Reauthentication struct {
+	d ReauthDeps
+	o ReauthOptions
+}
+
+// NewReauthentication returns the reauthentication, or an error naming the missing dependencies
+// or the bad option.
+func NewReauthentication(d ReauthDeps, o ReauthOptions) (*Reauthentication, error) {
+	if m := d.missing(); len(m) > 0 {
+		return nil, fmt.Errorf("reauthentication: missing %s", strings.Join(m, ", "))
+	}
+	if t := o.Throttle; t.Threshold < 1 || t.FirstDelay <= 0 || t.MaxDelay < t.FirstDelay {
+		return nil, errors.New("reauthentication: the failure throttle needs a threshold of at least 1 and 0 < first delay ≤ max delay")
+	}
+	o.Origins = o.Origins.clone()
+	return &Reauthentication{d: d, o: o}, nil
+}
+
+// ReauthProof is what the request of a sensitive operation carries: the current password and the
+// second factor, nil when none was sent. It formats and logs without them.
+type ReauthProof struct {
+	CurrentPassword flow.Secret
+	SecondFactor    *SecondFactorValue
+}
+
+// String describes the proof by whether it holds a second factor.
+func (p ReauthProof) String() string {
+	return fmt.Sprintf("ReauthProof{second factor: %t}", p.SecondFactor != nil)
+}
+
+// GoString is String.
+func (p ReauthProof) GoString() string { return p.String() }
+
+// Format writes String for every verb.
+func (p ReauthProof) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, p.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (p ReauthProof) LogValue() slog.Value { return slog.StringValue(p.String()) }
+
+// ReauthRequest is one reauthentication, for the operation audited as Action. It formats and logs
+// as the action only.
+type ReauthRequest struct {
+	Current CurrentSession
+	Proof   ReauthProof
+	Meta    RequestMeta
+	Action  string
+	// Require, if set, refuses an account by whether it has a confirmed TOTP factor
+	// (MFA_STATE_INVALID). It runs before the password is verified and again under the lock.
+	Require func(hasTOTP bool) error
+	// Shadow, if set, does the slow work a success does next, so that a wrong password or a
+	// missing second factor takes as long. Its error is the operation's.
+	Shadow func(ctx context.Context) error
+}
+
+// String describes the request by its action.
+func (r ReauthRequest) String() string { return fmt.Sprintf("ReauthRequest{action: %s}", r.Action) }
+
+// GoString is String.
+func (r ReauthRequest) GoString() string { return r.String() }
+
+// Format writes String for every verb.
+func (r ReauthRequest) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, r.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (r ReauthRequest) LogValue() slog.Value { return slog.StringValue(r.String()) }
+
+// PasswordPassed is a reauthentication whose password was right; the second factor is still to
+// be verified, by Do. Only Password makes one. It formats and logs as its action only.
+type PasswordPassed struct {
+	req       ReauthRequest
+	bucket    account.Bucket
+	changedAt time.Time // the verified password's changed_at
+}
+
+// String describes the pass by its action.
+func (p PasswordPassed) String() string {
+	return fmt.Sprintf("PasswordPassed{action: %s}", p.req.Action)
+}
+
+// GoString is String.
+func (p PasswordPassed) GoString() string { return p.String() }
+
+// Format writes String for every verb.
+func (p PasswordPassed) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, p.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (p PasswordPassed) LogValue() slog.Value { return slog.StringValue(p.String()) }
+
+// Reauthenticated is what Do gives the operation, inside its transaction: the account, locked;
+// the second factor that passed, none for an account without TOTP; and a success audit entry with
+// the details bucket and second_factor, which the operation completes and writes.
+type Reauthenticated struct {
+	Account account.Account
+	Second  flow.SecondFactor
+	Entry   AuditEntry
+}
+
+// The part of a reauthentication that failed, in the audit's failed detail.
+const (
+	failedPassword        = "password"
+	failedPasswordChanged = "password_changed"      // since Password verified it
+	failedFactor          = "second_factor"         // wrong or used already
+	failedFactorMissing   = "second_factor_missing" // a confirmed TOTP and none sent
+)
+
+// reauthenticationRequired is the one answer of every failed part (TDD-03 §5.1).
+func reauthenticationRequired() error {
+	return &domain.Error{Code: domain.CodeReauthenticationRequired,
+		Detail: "Confirm the current password and, with an authenticator set up, a second factor."}
+}
+
+// entry is an audit entry of req's operation, by the account through its session.
+func (r *Reauthentication) entry(req ReauthRequest) AuditEntry {
+	return AuditEntry{AccountID: req.Current.AccountID, ActorKind: ActorAccount, ActorID: req.Current.AccountID.String(),
+		Action: req.Action, Outcome: OutcomeSuccess, ClientID: req.Current.ClientID, IP: req.Meta.IP, Details: map[string]any{}}
+}
+
+// Password is the first half: everything up to the password, outside any transaction. In order:
+// the Origin; L-2, and L-12 when a second factor was sent; the account's status; the caller's
+// session; Require; L-11 for an account with TOTP; the throttle's delay (SIGN_IN_DELAYED); the
+// password. L-11 comes first so that reaching it does not tell that a password was right. A wrong
+// password counts in the bucket and is audited in one transaction that locks no account; a
+// missing second factor counts as a wrong one. Refusals are audited, but for the per-IP limits.
+func (r *Reauthentication) Password(ctx context.Context, req ReauthRequest) (*PasswordPassed, error) {
+	op, e, id := req.Action, r.entry(req), req.Current.AccountID
+	fail := func(err error) (*PasswordPassed, error) {
+		return nil, refuse(ctx, r.d.Audit, r.d.Logger, e, op, err)
+	}
+	if err := r.o.Origins.Check(req.Current.ClientID, req.Meta.Origin); err != nil {
+		return fail(err)
+	}
+	if err := r.d.Limits.CheckIP(ctx, RuleSignInIP, req.Meta.IP); err != nil {
+		return nil, err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	if req.Proof.SecondFactor != nil {
+		if err := r.d.Limits.CheckIP(ctx, RuleVerifyIP, req.Meta.IP); err != nil {
+			return nil, err
+		}
+	}
+
+	a, err := r.d.Accounts.Get(ctx, id)
+	if hasCode(err, domain.CodeNotFound) {
+		return nil, tokenInvalid() // purged since the middleware's check: no account to audit
+	} else if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if err := fullAccess(a.Status); err != nil {
+		return fail(err)
+	}
+	s, err := r.session(ctx, req.Current)
+	if err != nil {
+		return fail(err)
+	}
+	bucket := account.UntrustedBucket
+	if s.DeviceID != uuid.Nil {
+		bucket = account.DeviceBucket(s.DeviceID)
+	}
+	e.Details["bucket"] = bucketKind(bucket)
+	hasTOTP, err := confirmedTOTP(ctx, r.d.Accounts, id)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if req.Require != nil {
+		if err := req.Require(hasTOTP); err != nil {
+			return fail(err)
+		}
+	}
+	if hasTOTP {
+		if err := r.d.Factors.Limited(a); err != nil {
+			return fail(err)
+		}
+	}
+	delay, err := r.d.Throttles.Delay(ctx, id, bucket)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if delay > 0 {
+		return fail(&domain.Error{Code: domain.CodeSignInDelayed,
+			Detail: "too many wrong passwords; try again later", RetryAfter: ceilSecond(delay)})
+	}
+
+	cred, err := r.d.Accounts.PasswordCredential(ctx, id)
+	if hasCode(err, domain.CodeNotFound) {
+		return fail(tokenInvalid()) // every account has a password until it is deleted
+	} else if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	ok, _, err := r.d.Hasher.Verify(ctx, cred.Hash, cred.PepperKID, req.Proof.CurrentPassword)
+	if errors.Is(err, ErrPasswordHashInvalid) || errors.Is(err, ErrPepperKeyUnknown) {
+		r.d.Logger.LogAttrs(ctx, slog.LevelError, "stored password unusable", slog.String("account_id", id.String()),
+			slog.String("pepper_kid", cred.PepperKID), slog.String("error", err.Error()))
+		return nil, fmt.Errorf("%s: verify the password of account %s: %w", op, id, err)
+	} else if err != nil {
+		return fail(err)
+	}
+	if !ok {
+		if err := r.wrongPassword(ctx, e, bucket); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		return nil, r.shadowed(ctx, req, reauthenticationRequired())
+	}
+	if hasTOTP && req.Proof.SecondFactor == nil {
+		if _, err := r.d.Factors.Fail(ctx, id, nil); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		e.Details["failed"] = failedFactorMissing
+		_, err := fail(reauthenticationRequired())
+		return nil, r.shadowed(ctx, req, err)
+	}
+	return &PasswordPassed{req: req, bucket: bucket, changedAt: cred.ChangedAt}, nil
+}
+
+// shadowed runs the request's Shadow and returns answer, or the Shadow's error.
+func (r *Reauthentication) shadowed(ctx context.Context, req ReauthRequest, answer error) error {
+	if req.Shadow != nil {
+		if err := req.Shadow(ctx); err != nil {
+			return fmt.Errorf("%s: %w", req.Action, err)
+		}
+	}
+	return answer
+}
+
+// session reads the caller's session, which must still back its token: else TOKEN_INVALID. It
+// locks nothing, so the operation may still lock flows and challenges (G-5).
+func (r *Reauthentication) session(ctx context.Context, cur CurrentSession) (IntrospectedSession, error) {
+	s, found, err := r.d.Sessions.IntrospectSession(ctx, cur.SessionID)
+	if err != nil {
+		return IntrospectedSession{}, err
+	}
+	if TokenSession(s, found, cur.AccountID, cur.ClientID) != "" {
+		return IntrospectedSession{}, tokenInvalid()
+	}
+	return s, nil
+}
+
+// wrongPassword counts the failure in the bucket and audits it, in one transaction that locks no
+// account, as the sign-in does (TDD-02 §5.1 step 5).
+func (r *Reauthentication) wrongPassword(ctx context.Context, e AuditEntry, b account.Bucket) error {
+	e.Outcome = OutcomeFailure
+	e.Details = maps.Clone(e.Details)
+	e.Details["code"], e.Details["failed"] = string(domain.CodeReauthenticationRequired), failedPassword
+	return r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		if _, err := r.d.Throttles.Fail(ctx, e.AccountID, b, r.o.Throttle); err != nil {
+			return err
+		}
+		return r.d.Audit.Write(ctx, e)
+	})
+}
+
+// Do is the second half and the operation itself, in one transaction. Under the account lock it
+// checks again the status, the session, that the password has not changed, Require and L-11,
+// verifies the second factor of an account with TOTP, resets the bucket and runs op, which must
+// not lock the caller's session before a flow (G-5).
+//
+// op refuses with its answer and fails with its err. Either rolls everything back: a code the
+// request carried was not accepted, and may be used again. A refusal is audited; a wrong code,
+// once rolled back, counts in factor_failures and answers REAUTHENTICATION_REQUIRED even when it
+// is the failure that passes L-11, as RATE_LIMITED would tell that the password was right.
+func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ctx context.Context, in Reauthenticated) (answer, err error)) error {
+	var (
+		req    = p.req
+		id     = req.Current.AccountID
+		failed string // the part that failed, when answer is REAUTHENTICATION_REQUIRED
+		answer error
+	)
+	details := func(e AuditEntry) AuditEntry {
+		e.Details["bucket"] = bucketKind(p.bucket)
+		return e
+	}
+	err := r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		a, err := r.d.Accounts.GetForUpdate(ctx, id)
+		if hasCode(err, domain.CodeNotFound) {
+			answer = tokenInvalid()
+			return errRefused
+		} else if err != nil {
+			return err
+		}
+		in := Reauthenticated{Account: a, Second: flow.SecondNone, Entry: details(r.entry(req))}
+		if failed, answer, err = r.recheck(ctx, p, a, &in); err != nil {
+			return err
+		} else if answer != nil {
+			return errRefused
+		}
+		if err := r.d.Throttles.Reset(ctx, id, p.bucket); err != nil {
+			return err
+		}
+		in.Entry.Details["second_factor"] = secondFactorName(in.Second)
+		if answer, err = op(ctx, in); err != nil {
+			return err
+		} else if answer != nil {
+			return errRefused
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		return nil
+	case err != errRefused: //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		return fmt.Errorf("%s: %w", req.Action, err)
+	}
+	e := details(r.entry(req))
+	if failed != "" {
+		e.Details["failed"] = failed
+	}
+	if failed == failedFactor || failed == failedFactorMissing {
+		if _, err := r.d.Factors.Fail(ctx, id, nil); err != nil {
+			return fmt.Errorf("%s: %w", req.Action, err)
+		}
+	}
+	return refuse(ctx, r.d.Audit, r.d.Logger, e, req.Action, answer)
+}
+
+// recheck decides p again on the locked account a and verifies its second factor into in. It
+// returns the refusal, with the part that failed when that is REAUTHENTICATION_REQUIRED.
+func (r *Reauthentication) recheck(ctx context.Context, p *PasswordPassed, a account.Account, in *Reauthenticated) (failed string, answer, err error) {
+	if err := fullAccess(a.Status); err != nil {
+		return "", err, nil
+	}
+	if _, err := r.session(ctx, p.req.Current); hasCode(err, domain.CodeTokenInvalid) {
+		return "", err, nil
+	} else if err != nil {
+		return "", nil, err
+	}
+	cred, err := r.d.Accounts.PasswordCredential(ctx, a.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	if !cred.ChangedAt.Equal(p.changedAt) {
+		return failedPasswordChanged, reauthenticationRequired(), nil
+	}
+	hasTOTP, err := confirmedTOTP(ctx, r.d.Accounts, a.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	if p.req.Require != nil {
+		if err := p.req.Require(hasTOTP); err != nil {
+			return "", err, nil
+		}
+	}
+	if !hasTOTP {
+		return "", nil, nil
+	}
+	if err := r.d.Factors.Limited(a); err != nil {
+		return "", err, nil
+	}
+	if p.req.Proof.SecondFactor == nil {
+		return failedFactorMissing, reauthenticationRequired(), nil // confirmed since Password
+	}
+	kind, ok, err := r.d.Factors.Verify(ctx, a, *p.req.Proof.SecondFactor)
+	if err != nil {
+		return "", nil, err
+	}
+	if !ok {
+		return failedFactor, reauthenticationRequired(), nil
+	}
+	in.Second = kind
+	return "", nil, nil
+}
+
+// secondFactorName is the factor for the audit: none when there was none to pass.
+func secondFactorName(f flow.SecondFactor) string {
+	if f == flow.SecondNone {
+		return "none"
+	}
+	return string(f)
+}
+
+// confirmedTOTP reports whether the account has a confirmed TOTP factor.
+func confirmedTOTP(ctx context.Context, accounts Accounts, accountID uuid.UUID) (bool, error) {
+	f, err := accounts.TOTPFactor(ctx, accountID)
+	if hasCode(err, domain.CodeNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	clear(f.Secret)
+	return f.ConfirmedAt != nil, nil
+}

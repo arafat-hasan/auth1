@@ -100,7 +100,7 @@ func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 	if err != nil {
 		return SignedIn{}, err
 	}
-	totp, err := s.confirmedTOTP(ctx, a.ID)
+	totp, err := confirmedTOTP(ctx, s.d.Accounts, a.ID)
 	if err != nil {
 		return SignedIn{}, err
 	}
