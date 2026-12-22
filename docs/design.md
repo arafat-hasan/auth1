@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.14 (design of auth1 1.0) |
-| Date | 2026-12-21 |
+| Version | 0.15 (design of auth1 1.0) |
+| Date | 2026-12-22 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.14 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.15 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -1010,7 +1010,7 @@ The other flows are in TDD-02 and TDD-03.
 | `CALLER_NOT_ALLOWED` | 403 | The workload identity or client lacks the scope | No |
 | `ORIGIN_NOT_ALLOWED` | 403 | A state-changing browser request's `Origin` is not allowed, or it carries the refresh cookie without `Origin` | No |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | The key was used for a different request | No |
-| `STATUS_TRANSITION_INVALID` | 409 | For example, suspending a `pending` or `deleted` account | No |
+| `STATUS_TRANSITION_INVALID` | 409 | For example, suspending a `pending` or `deleted` account, or changing its roles | No |
 | `MFA_STATE_INVALID` | 409 | The operation does not fit the account's MFA state: enabling TOTP when it is on, replacing it or regenerating codes when it is off | No |
 | `ROLE_UNKNOWN` | 422 | A role outside the catalog | No |
 | `NOT_FOUND` | 404 | The account or flow does not exist | No |
@@ -1248,3 +1248,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.12 | 2026-10-29 | D-4 lists the `totp_replacement` flow kind, which TDD-02 §2.1 and the schema already have |
 | 0.13 | 2026-10-30 | D-16: a display-name reference, `auth1:display-name:<account id>`, so the invitation can carry the display name without a plain personal value in the outbox; before, TDD-06 §7 called it a reference but none was defined. `api/openapi.yaml` names the reference forms |
 | 0.14 | 2026-12-21 | §10: `ORIGIN_NOT_ALLOWED` (403) answers a state-changing browser request refused by the `Origin` rules of TDD-04 §4.2; before, no code was named. `api/openapi.yaml` lists `403` on every state-changing browser operation, and the refresh and sign-out `401` (`SessionInvalid`) declares the cookie it clears (TDD-04 §4.1) |
+| 0.15 | 2026-12-22 | §10: `STATUS_TRANSITION_INVALID` also answers a role change on a `pending` or `deleted` account; before, no code was named for it |
