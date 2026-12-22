@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/delivery/capture"
+	"github.com/arafat-hasan/auth1/internal/adapters/delivery/notification"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
 	"github.com/arafat-hasan/auth1/internal/app"
@@ -51,8 +52,14 @@ func TestNewDeliveryRefusesCaptureOutsideDevelopment(t *testing.T) {
 	}
 
 	cfg.Delivery.Adapter = config.DeliveryNotification
-	if d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}, nil, slog.New(slog.DiscardHandler)); d != nil || dev != nil || err != nil {
-		t.Errorf("notification: newDelivery = %v, %v, %v; want nothing until WP-44", d, dev != nil, err)
+	if d, dev, err := newDelivery(&cfg, resolveAll{}, system.Clock{}, nil, slog.New(slog.DiscardHandler)); dev != nil || err != nil {
+		t.Errorf("notification: newDelivery = %v, %v, %v; want the notification adapter alone", d, dev != nil, err)
+	} else if _, ok := d.(*notification.Adapter); !ok {
+		t.Errorf("notification: newDelivery = %T, want *notification.Adapter", d)
+	}
+	cfg.App.Environment = config.EnvProduction
+	if d, _, err := newDelivery(&cfg, resolveAll{}, system.Clock{}, nil, slog.New(slog.DiscardHandler)); err != nil || d == nil {
+		t.Errorf("notification in production: newDelivery = %v, %v; want the adapter", d, err)
 	}
 }
 
@@ -100,30 +107,6 @@ func TestServeCaptureInDevelopment(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" ||
 		strings.TrimSpace(string(b)) != `{"messages":[]}` {
 		t.Errorf("GET /dev/messages = %d %v %s", resp.StatusCode, resp.Header, b)
-	}
-}
-
-// TestServeRefusesMissingAdapter: serve does not start with a delivery adapter that is not built
-// yet (notification until WP-44), since its relay could send nothing.
-func TestServeRefusesMissingAdapter(t *testing.T) {
-	t.Chdir(filepath.Join("..", ".."))
-	restoreDefaults(t)
-
-	var bound atomic.Bool
-	deps := serveDeps{listen: func(string, string) (net.Listener, error) {
-		bound.Store(true)
-		return nil, errors.New("must not bind")
-	}}
-	for _, adapter := range []string{"notification"} {
-		env := append(slices.Clone(developmentEnv), "AUTH1_DELIVERY_ADAPTER="+adapter)
-		var out bytes.Buffer
-		err := newTestServeCmd(deps, &out, env, "--config", "config.example.yaml")(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "delivery.adapter: "+adapter+" has no adapter yet") {
-			t.Errorf("%s: serve = %v, want the missing adapter refused\n%s", adapter, err, out.String())
-		}
-	}
-	if bound.Load() {
-		t.Error("serve bound a listener without a delivery adapter")
 	}
 }
 

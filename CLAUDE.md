@@ -270,10 +270,9 @@ ones; it wakes on
 `postgres.Listener` (a pgx connection of its own on `auth1_outbox`, reconnecting, so `max_conns` + 2
 per instance) and on `outbox.poll_interval`, and records `auth1_outbox_age_seconds` /
 `auth1_outbox_parked` (destination `delivery`) every 15 s, from the partial indexes
-`outbox_delivery_pending` and `outbox_parked` (migration `000003`). `serve` runs both in its errgroup and
-refuses a `delivery.adapter` with no adapter yet, so until WP-44 run it with
-`AUTH1_DELIVERY_ADAPTER=capture` (the serve tests use `serveEnv`); `serveDeps.resolver` replaces
-the in-process resolver in tests.
+`outbox_delivery_pending` and `outbox_parked` (migration `000003`). `serve` runs both in its
+errgroup. The serve tests use `serveEnv` (development with `capture`, since they read
+`/dev/messages`); `serveDeps.resolver` replaces the in-process resolver in tests.
 
 Jobs (TDD-08 §7, TDD-02 §2.5): `internal/worker/jobs.Scheduler` (`jobs.New(Options)`, `Run`) runs
 each `jobs.Job{Name, Lock, Every, Run}` (`Lock` above 0) only on the instance that leads its lock:
@@ -548,6 +547,28 @@ by email alone when email is in use), which `config check` prints to stderr with
 server (STARTTLS, implicit or none, AUTH PLAIN, scripted `Reply`, `Hang`). The example templates
 are `testdata/example/templates` (`TestExampleTemplatesComplete`); `cmd/auth1/direct_test.go`
 runs `serve` end to end (`directEnv`, `captureStdout` for the logs).
+
+Notification adapter (TDD-06 §8.1): `internal/adapters/delivery/notification.Adapter`
+(`notification.New`, refusing a URL that is not absolute http or https or holds user information)
+POSTs the row's `DeliveryRequest` plus `resolver: "auth1"`, references only (it never resolves:
+the notification service calls the resolver hook), with `Content-Type: application/json`,
+`Idempotency-Key: <request_id>`, `User-Agent: auth1/<version>` and the stored `traceparent`
+(`app.DeliveryRequest.Traceparent`, kept by the claim) when there is one that is a valid header
+value (the body carries it either way). Authentication is the
+mesh's (`workload`): no token, and plain http to a sidecar is allowed in every environment. One
+send, bounded by its context and `DefaultTimeout` (10 s; `Options.Timeout`), no redirect followed,
+the answer read up to 64 KiB and discarded: the status decides. A 2xx is sent, or retried when its
+body is cut off; 408, 429, 5xx, a network or TLS failure or a send the context or timeout ends
+(`notification: timed out`) retry; any other status, 409 and 3xx included, parks, as does a
+request id that is not visible ASCII (before sending). Reasons are fixed texts with the status or
+the failure's class (`failure`: dns, refused, reset, tls certificate, tls) at most; `Options` and the adapter print the URL as scheme and host
+alone. `newDelivery` builds it, so `serve` accepts `adapter: notification` in every environment;
+`config.Validate` checks `delivery.notification.request_url` only for that adapter, and
+`warnResolverCallers` (logged by `serve`, printed by `config check`) warns when `service_auth.mode`
+is unset or no `service_auth.callers` entry has the hook's scope (`resolveScope`, from
+`gen.Operations`; the example has one). Tests:
+`internal/adapters/delivery/notification` (httptest) and `cmd/auth1/notification_test.go`
+(`TestServeNotificationAdapter`: `newNotificationStub`, 202 / 409 / 503 end to end).
 
 Events (TDD-06 §3.1, §4): `app.EventTypes` / `app.EventDataVersion` are the catalogue of the 14
 types (`test/contract` keeps it equal to `api/asyncapi.yaml`'s messages). `postgres.EventOutbox`

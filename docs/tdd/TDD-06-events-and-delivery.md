@@ -272,9 +272,21 @@ identifier by type name, by that type's channel. A notice to an identifier retir
 
 ### 8.1 `notification`
 
-The relay `POST`s the request to `delivery.notification.request_url` over the mesh, with the
+For each row the relay hands it, the adapter `POST`s the request to `delivery.notification.request_url` over the mesh, with the
 request id as the idempotency key (`Idempotency-Key` header). The notification service later calls
 the resolver (§6).
+
+- **Request:** the stored request (§5) with `resolver: "auth1"` added, references only; the adapter never resolves a reference. Headers `Content-Type: application/json`, `Idempotency-Key: <request_id>`, `User-Agent: auth1/<version>`, and `traceparent` when the row has one that is a valid header value (the body carries it either way).
+- **Authentication** is the mesh's workload identity (the contract's `workload` scheme): no token. The URL may be http, as to a local sidecar that adds mTLS, in every environment.
+- Redirects are not followed, and the response body is read, up to a small limit, and discarded.
+- The send is bounded by the relay's context and by a fixed client timeout, so a service that hangs is a retry, never a stuck sender. No configuration key.
+- **Outcomes** (§3.2):
+  - A 2xx is sent. A request sent again after a lost lease carries the same body; auth1 expects the service to answer it as a duplicate with a 2xx (part of the proposal below).
+  - 408, 429, a 5xx, a network or TLS failure, or a send the context or the timeout ends, is retry. So is a 2xx whose body is cut off, since the service may not have kept the request. `Retry-After` is not read: the relay owns backoff.
+  - Any other status is parked: a redirect, and every other 4xx, including `409`, a different request under the same id (the contract's answer). A body cut off after such a status changes nothing.
+  - A request id that cannot be a header value is parked without sending.
+- Each outcome's reason is a fixed string, holding at most the status code or the failure's class (DNS, connection refused or reset, TLS certificate, TLS); never the response, a header value, the host or the URL. The adapter and its options print the URL as its scheme and host alone.
+- This is auth1's proposal for the notification service's request API (SDD O-1).
 
 ### 8.2 `direct`
 

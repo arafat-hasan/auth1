@@ -143,6 +143,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	logger := tel.Logger()
 	slog.SetDefault(logger)
 	warnSidecars(logger, cfg.ServiceAuth.Mesh.TrustedSidecarCIDRs)
+	warnResolverCallers(logger, cfg)
 	otel.SetTextMapPropagator(tel.Propagator())
 
 	keys, problems := loadCryptoKeys(cfg, logger)
@@ -232,9 +233,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	delivery, devRoutes, err := newDelivery(cfg, inProcess, system.Clock{}, directParts, logger)
 	if err != nil {
 		return err
-	}
-	if delivery == nil {
-		return fmt.Errorf("delivery.adapter: %s has no adapter yet", cfg.Delivery.Adapter)
 	}
 	resolverRequests, err := metrics.Counter("auth1_resolver_requests_total")
 	if err != nil {

@@ -164,17 +164,19 @@ func openChallenges(ctx context.Context, db bun.IDB, ids []uuid.UUID) (map[uuid.
 
 // decodeDelivery decodes a delivery row's body (deliveryBody) and returns the challenge its
 // request_id names, "<challenge id>:<send number>"; zero for a notice, whose request_id has no
-// colon. Integer variables come back as int64; a variable that is neither a string nor an
-// integer is refused, as Messages refuses it when building (TDD-06 §5).
+// colon. The stored traceparent is kept, for the notification adapter. Integer variables come
+// back as int64; a variable that is neither a string nor an integer is refused, as Messages
+// refuses it when building (TDD-06 §5).
 func decodeDelivery(body string) (app.DeliveryRequest, uuid.UUID, error) {
 	var b struct {
-		RequestID string                     `json:"request_id"`
-		Type      string                     `json:"type"`
-		Channel   string                     `json:"channel"`
-		Locale    string                     `json:"locale"`
-		Recipient string                     `json:"recipient"`
-		Variables map[string]json.RawMessage `json:"variables"`
-		Deadline  *time.Time                 `json:"deadline"`
+		RequestID   string                     `json:"request_id"`
+		Type        string                     `json:"type"`
+		Channel     string                     `json:"channel"`
+		Locale      string                     `json:"locale"`
+		Recipient   string                     `json:"recipient"`
+		Variables   map[string]json.RawMessage `json:"variables"`
+		Deadline    *time.Time                 `json:"deadline"`
+		Traceparent string                     `json:"traceparent"`
 	}
 	if err := json.Unmarshal([]byte(body), &b); err != nil {
 		return app.DeliveryRequest{}, uuid.Nil, errBody
@@ -215,7 +217,7 @@ func decodeDelivery(body string) (app.DeliveryRequest, uuid.UUID, error) {
 	}
 	return app.DeliveryRequest{
 		RequestID: b.RequestID, Type: b.Type, Channel: b.Channel, Locale: b.Locale,
-		Recipient: b.Recipient, Variables: vars, Deadline: b.Deadline,
+		Recipient: b.Recipient, Variables: vars, Deadline: b.Deadline, Traceparent: b.Traceparent,
 	}, challenge, nil
 }
 
