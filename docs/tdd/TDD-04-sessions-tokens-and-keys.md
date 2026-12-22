@@ -30,7 +30,9 @@ introspection, and what relying services must check.
 | `auth_time` | Seconds since epoch of the sign-in | same |
 
 auth1's own bearer-protected endpoints accept tokens whose `aud` is one of the clients' audiences or
-the self audience. A restricted token is accepted only on `GET /v1/me`, `GET /v1/me/sessions`,
+the self audience. Each request also reads the token's session and account (one join on primary
+keys, no lock): a session revoked or expired, of another account, or an account `deleted`, is
+`TOKEN_INVALID`. A restricted token is accepted only on `GET /v1/me`, `GET /v1/me/sessions`,
 `DELETE /v1/me/sessions/{id}` and `DELETE /v1/sessions/current`. Everywhere else it gets
 `ACCOUNT_RESTRICTED`.
 
@@ -45,7 +47,7 @@ It carries `Cache-Control: no-store`.
 
 - **Created** when a sign-in completes (TDD-02 §5.3), from the flow. The session records `client_id`, `amr` and `auth_time`, and the `device_id` from the device cookie (TDD-07 §4). Its `idle_expires_at` is now + `refresh_idle_ttl` and its `absolute_expires_at` is now + `refresh_absolute_ttl`.
 - **Full or restricted** is decided each time tokens are issued, from the account's status at that moment.
-- **Listing:** `GET /v1/me/sessions` returns `id`, `client_id`, `created_at`, `last_used_at`, `user_agent` and `current` (true for the caller's own session).
+- **Listing:** `GET /v1/me/sessions` returns `session_id`, `client_id`, `created_at`, `last_used_at`, `user_agent` and `current` (true for the caller's own session).
 - **Revoking one:** `DELETE /v1/me/sessions/{id}` revokes one of the caller's own sessions (`user_revoked`).
 - **Revoking the others:** `DELETE /v1/me/sessions` revokes every session but the caller's (`user_revoked`). Not available to a restricted session.
 - **Sign-out:** `DELETE /v1/sessions/current` takes the bearer token or the refresh cookie, revokes that session (`signed_out`) and clears the cookie.
