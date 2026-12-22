@@ -191,19 +191,24 @@ identity or a client-credentials bearer token.
 ## 6. Introspection
 
 `POST /v1/introspect` (`tokens:introspect`), form `token` (the contract accepts only
-`application/x-www-form-urlencoded`).
+`application/x-www-form-urlencoded`). A missing or empty `token` is `422 VALIDATION_FAILED` naming
+it, so a caller sending another body (JSON, say) learns of it rather than reading every token as
+inactive. A query string is `422` too: the form binder would read a `token` from the URL, where
+proxies log it.
 
 1. Parse the JWT, with `typ` `at+jwt`. Find the key by `kid` among the published keys. Verify the signature with the key's own `alg`; there is no algorithm negotiation.
-2. Check `iss`. Check `exp` and `nbf` with 30 s leeway. `aud` must be a client's audience or the self audience.
+2. Check `iss`. Check `exp` and `nbf` with 30 s leeway. `aud` must be the self audience for a restricted status (`suspended`, `banned`) and a client's audience for an active one.
 3. Load the session by `sid`, with the account's status: one join on primary keys, outside any transaction, locking nothing; whether the session is live is decided at the database's `now()`.
-4. `active` is false if any check fails, the session is unknown, revoked or expired, it is not the token's account or client, or the account is `deleted`. Answer `{"active": false}` and nothing else, whatever the reason.
+4. `active` is false if any check fails, the token's client is no longer configured, the session is unknown, revoked or expired, it is not the token's account or client, or the account is not `active`, `suspended` or `banned` (it is `deleted`; a `pending` account has no tokens). Answer `{"active": false}` and nothing else, whatever the reason.
 5. Otherwise answer `active: true` with `sub`, `aud`, `sid`, `client_id`, `roles`, `status`, `amr`, `exp`, `iat`, `jti`. `status` is the account's **current** status, which may differ from the token's.
 
 The answer is never cached by auth1, and carries `Cache-Control: no-store`. `roles`, `amr`, `exp`
-and `iat` are the token's. A store failure, or a published key that cannot verify, answers `503`, not
-an inactive token: a relying service must not read an outage as a revocation. Each call is counted
-in `auth1_introspections_total` (`caller`, `active`) and logged without the token; it writes no audit
-row, as introspection is the hot path of relying services.
+and `iat` are the token's. A store failure, a published key that cannot verify, or a `kid` not
+found while the published keys are not yet known (before the keyring's first sync, §5) answers
+`503`, not an inactive token: a relying service must not read an outage as a revocation. Each `200`
+answer is counted in `auth1_introspections_total` (`caller`, `active`); refusals and failures are
+not. Nothing is logged with the token; it writes no audit row, as introspection is the hot path of
+relying services.
 
 ## 7. What relying services check
 

@@ -586,7 +586,8 @@ rule holds across restarts and replicas.
 
 **Introspection** (RFC 7662, `tokens:introspect`). `active` is false if the signature, expiry or
 issuer fails, the audience is neither one of the deployment's clients nor the self audience, the
-session is revoked or expired, or the account is deleted. Otherwise it returns `sub`, `aud`, `sid`,
+token's client is no longer one of the deployment's clients, the session is revoked or expired, or
+the account is deleted. Otherwise it returns `sub`, `aud`, `sid`,
 `client_id`, `roles`, `status`, `amr`, `exp`, `iat`, `jti`. The audience is not compared with the
 caller: the caller decides which audiences its routes accept.
 
