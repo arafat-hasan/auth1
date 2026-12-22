@@ -3,13 +3,17 @@ package notification
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"syscall"
 	"time"
 
 	"github.com/arafat-hasan/auth1/internal/app"
@@ -19,8 +23,8 @@ import (
 // and never a stuck sender.
 const DefaultTimeout = 10 * time.Second
 
-// maxResponse is how much of the service's answer is read, and discarded, so the connection can
-// be reused.
+// maxResponse is how much of the service's answer is read and discarded; an answer that fits
+// leaves the connection reusable, a longer one closes it.
 const maxResponse = 64 << 10
 
 // resolver names the namespace whose hook resolves the request's references (TDD-06 §5). It is
@@ -83,9 +87,11 @@ type body struct {
 
 // Send POSTs row's request, references only, once, with its request id as Idempotency-Key, so the
 // service drops a send repeated after a lost lease (TDD-06 §3.2, §8.1). A 2xx is sent; 408, 429, a
-// 5xx, a failed request or a send that ctx or the timeout ends is a retry; any other status, a
-// redirect included, is parked, and so is a request id that cannot be a header value. The reason
-// holds the status at most: never the reply, a header or the URL (G-6).
+// 5xx, a failed request or a send that ctx or the timeout ends is a retry, and so is a 2xx whose
+// reply is cut off; any other status, a redirect included, is parked whatever follows it, and so
+// is a request id that cannot be a header value. The traceparent header is left out when the
+// stored value is not one. The reason holds the status or the failure's class at most: never the
+// reply, a header or the URL (G-6).
 func (a *Adapter) Send(ctx context.Context, row app.DeliveryRow) app.DeliveryOutcome {
 	r := row.Request
 	if !headerValue(r.RequestID) {
@@ -125,24 +131,29 @@ func (a *Adapter) Send(ctx context.Context, row app.DeliveryRow) app.DeliveryOut
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		// The error names the URL: it is not kept.
-		return failed(ctx)
+		// The error names the URL: only its class is kept.
+		return failed(ctx, err)
 	}
 	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
 	_ = resp.Body.Close()
-	if err != nil {
-		// The answer was cut off: the service may not have kept the request, so it is sent again
-		// under the same Idempotency-Key.
-		return failed(ctx)
-	}
 	code := resp.StatusCode
+	answered := fmt.Sprintf("notification: service answered %d", code)
 	switch {
 	case code >= 200 && code < 300:
+		if err != nil {
+			// The answer was cut off: the service may not have kept the request, so it is sent
+			// again under the same Idempotency-Key.
+			if ctx.Err() != nil {
+				return timedOut()
+			}
+			return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: answered + ", reply cut off"}
+		}
 		return app.DeliveryOutcome{Result: app.DeliverySent}
 	case code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500:
-		return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: fmt.Sprintf("notification: service answered %d", code)}
+		return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: answered}
 	}
-	return parked(fmt.Sprintf("notification: service answered %d", code))
+	// The status decides: a reply cut off after it does not make a refusal worth sending again.
+	return parked(answered)
 }
 
 // headerValue reports whether s is a non-empty run of visible ASCII, as a request id or a
@@ -168,12 +179,39 @@ func timedOut() app.DeliveryOutcome {
 }
 
 // failed is the retry for a request that did not complete: timed out when ctx (the send's, bounded
-// by the timeout) has ended, else failed (network or TLS).
-func failed(ctx context.Context) app.DeliveryOutcome {
+// by the timeout) has ended, else the failure's class, a fixed text that never holds the host, the
+// URL or a server's words (G-6).
+func failed(ctx context.Context, err error) app.DeliveryOutcome {
 	if ctx.Err() != nil {
 		return timedOut()
 	}
-	return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: "notification: request failed"}
+	return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: "notification: " + failure(err)}
+}
+
+// failure names the class of a request error.
+func failure(err error) string {
+	var (
+		dns       *net.DNSError
+		verify    *tls.CertificateVerificationError
+		authority x509.UnknownAuthorityError
+		hostname  x509.HostnameError
+		invalid   x509.CertificateInvalidError
+		record    tls.RecordHeaderError
+		alert     tls.AlertError
+	)
+	switch {
+	case errors.As(err, &dns):
+		return "dns lookup failed"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.As(err, &verify), errors.As(err, &authority), errors.As(err, &hostname), errors.As(err, &invalid):
+		return "tls certificate not verified"
+	case errors.As(err, &record), errors.As(err, &alert):
+		return "tls failed"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection reset"
+	}
+	return "request failed"
 }
 
 // endpoint is u's scheme and host alone: a service may take a key in its path or query.

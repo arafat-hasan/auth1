@@ -191,7 +191,8 @@ func TestServeNotificationAdapter(t *testing.T) {
 }
 
 // TestWarnResolverCallers: with the notification adapter, a configuration whose service callers
-// hold no delivery:resolve is warned of, since the service could resolve nothing; otherwise not.
+// hold no delivery:resolve, or whose service_auth.mode is unset, is warned of, since the service
+// could resolve nothing; otherwise not.
 func TestWarnResolverCallers(t *testing.T) {
 	t.Parallel()
 	resolve := config.Caller{Identity: "spiffe://cluster.local/ns/example/sa/notification", Scopes: []string{"delivery:resolve"}}
@@ -199,22 +200,30 @@ func TestWarnResolverCallers(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		adapter config.DeliveryAdapter
+		mode    config.ServiceAuthMode
 		callers []config.Caller
-		warn    bool
+		warn    string
 	}{
-		{"notification without a resolver caller", config.DeliveryNotification, []config.Caller{other}, true},
-		{"notification without callers", config.DeliveryNotification, nil, true},
-		{"notification with a resolver caller", config.DeliveryNotification, []config.Caller{other, resolve}, false},
-		{"direct without a resolver caller", config.DeliveryDirect, []config.Caller{other}, false},
+		{"notification without a resolver caller", config.DeliveryNotification, config.ServiceAuthMesh, []config.Caller{other}, "delivery:resolve"},
+		{"notification without callers", config.DeliveryNotification, config.ServiceAuthBoth, nil, "delivery:resolve"},
+		{"notification with a resolver caller", config.DeliveryNotification, config.ServiceAuthMesh, []config.Caller{other, resolve}, ""},
+		{"notification with a resolver client", config.DeliveryNotification, config.ServiceAuthClientCredentials, []config.Caller{resolve}, ""},
+		{"notification without a mode", config.DeliveryNotification, "", []config.Caller{resolve}, "service_auth.mode is unset"},
+		{"direct without a resolver caller", config.DeliveryDirect, config.ServiceAuthMesh, []config.Caller{other}, ""},
+		{"direct without a mode", config.DeliveryDirect, "", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := config.Default()
-			cfg.Delivery.Adapter, cfg.ServiceAuth.Callers = tc.adapter, tc.callers
+			cfg.Delivery.Adapter, cfg.ServiceAuth.Mode, cfg.ServiceAuth.Callers = tc.adapter, tc.mode, tc.callers
 			var out bytes.Buffer
 			warnResolverCallers(slog.New(slog.NewTextHandler(&out, nil)), &cfg)
-			if got := strings.Contains(out.String(), "level=WARN") && strings.Contains(out.String(), "delivery:resolve"); got != tc.warn {
-				t.Errorf("warned = %v, want %v:\n%s", got, tc.warn, out.String())
+			if tc.warn == "" {
+				if out.Len() != 0 {
+					t.Errorf("warned, want nothing:\n%s", out.String())
+				}
+			} else if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), tc.warn) {
+				t.Errorf("logged %q, want a warning naming %q", out.String(), tc.warn)
 			}
 		})
 	}

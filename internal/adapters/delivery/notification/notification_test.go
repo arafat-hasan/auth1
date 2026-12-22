@@ -1,12 +1,14 @@
 package notification_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -315,20 +317,139 @@ func TestSendNotice(t *testing.T) {
 	}
 }
 
-// TestSendNetworkAndTLS checks that a refused connection and a certificate that does not verify
-// are retries.
+// TestSendNetworkAndTLS checks that a refused connection, a certificate that does not verify, a
+// connection closed before any answer and a failed DNS lookup are retries, each named by its class
+// alone (G-6).
 func TestSendNetworkAndTLS(t *testing.T) {
 	t.Parallel()
-	want := app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: "notification: request failed"}
+	retry := func(reason string) app.DeliveryOutcome {
+		return app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: "notification: " + reason}
+	}
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	if got := send(t, newAdapter(t, notification.Options{URL: closed.URL}), row("")); got != want {
+	if got, want := send(t, newAdapter(t, notification.Options{URL: closed.URL}), row("")), retry("connection refused"); got != want {
 		t.Errorf("closed server: outcome = %+v, want %+v", got, want)
 	}
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
 	t.Cleanup(tlsSrv.Close)
-	if got := send(t, newAdapter(t, notification.Options{URL: tlsSrv.URL}), row("")); got != want {
+	if got, want := send(t, newAdapter(t, notification.Options{URL: tlsSrv.URL}), row("")), retry("tls certificate not verified"); got != want {
 		t.Errorf("untrusted certificate: outcome = %+v, want %+v", got, want)
+	}
+	reset := raw(t, func(net.Conn) {})
+	if got, want := send(t, newAdapter(t, notification.Options{URL: reset}), row("")), retry("connection reset"); got != want {
+		t.Errorf("connection closed unanswered: outcome = %+v, want %+v", got, want)
+	}
+	dns := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: "SECRETHOST", IsNotFound: true}
+	}}}
+	got := send(t, newAdapter(t, notification.Options{URL: "http://SECRETHOST/v1", Client: dns}), row(""))
+	if want := retry("dns lookup failed"); got != want {
+		t.Errorf("failed lookup: outcome = %+v, want %+v", got, want)
+	}
+}
+
+// raw is a server that reads one request and hands the connection to answer, then closes it: for
+// answers net/http would not write.
+func raw(t *testing.T, answer func(net.Conn)) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = http.ReadRequest(bufio.NewReader(c))
+			answer(c)
+			_ = c.Close()
+		}
+	}()
+	return "http://" + l.Addr().String() + "/v1/requests"
+}
+
+// TestSendReplyCutOff checks that the status decides when the reply is cut off after it, with the
+// send's context still live: a 2xx is sent again, since the service may not have kept the request,
+// a retryable status retries and a refusal parks rather than being sent again.
+func TestSendReplyCutOff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status int
+		want   app.DeliveryOutcome
+	}{
+		{202, app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: "notification: service answered 202, reply cut off"}},
+		{409, app.DeliveryOutcome{Result: app.DeliveryParked, Reason: "notification: service answered 409"}},
+		{422, app.DeliveryOutcome{Result: app.DeliveryParked, Reason: "notification: service answered 422"}},
+		{503, app.DeliveryOutcome{Result: app.DeliveryRetry, Reason: "notification: service answered 503"}},
+	} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			t.Parallel()
+			u := raw(t, func(c net.Conn) {
+				_, _ = fmt.Fprintf(c, "HTTP/1.1 %d X\r\nContent-Length: 100\r\n\r\n0123456789", tc.status)
+			})
+			if got := send(t, newAdapter(t, notification.Options{URL: u}), row("")); got != tc.want {
+				t.Errorf("outcome = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSendLongReply checks that a reply longer than the part read is still classified by its
+// status.
+func TestSendLongReply(t *testing.T) {
+	t.Parallel()
+	s := newStub(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
+	})
+	if got := send(t, newAdapter(t, notification.Options{URL: s.srv.URL}), row("")); got != (app.DeliveryOutcome{Result: app.DeliverySent}) {
+		t.Errorf("outcome = %+v, want sent", got)
+	}
+}
+
+// TestSendBadTraceparent checks that a stored traceparent that cannot be a header value is left
+// out of the headers, so the request still goes, and stays in the body.
+func TestSendBadTraceparent(t *testing.T) {
+	t.Parallel()
+	s := answering(t, http.StatusAccepted)
+	const bad = "00-abc\nInjected: yes"
+	if got := send(t, newAdapter(t, notification.Options{URL: s.srv.URL}), row(bad)); got.Result != app.DeliverySent {
+		t.Fatalf("outcome = %+v, want sent", got)
+	}
+	c := s.recorded()[0]
+	if got := c.header.Values("Traceparent"); len(got) != 0 {
+		t.Errorf("traceparent header = %q, want none", got)
+	}
+	if got := c.header.Get("Injected"); got != "" {
+		t.Errorf("Injected header = %q, want none", got)
+	}
+	var b map[string]any
+	if err := json.Unmarshal(c.body, &b); err != nil {
+		t.Fatal(err)
+	}
+	if b["traceparent"] != bad {
+		t.Errorf("body traceparent = %q, want the stored value", b["traceparent"])
+	}
+}
+
+// TestSendOwnClient checks that a client given in Options is used and still follows no redirect,
+// whatever its own CheckRedirect says.
+func TestSendOwnClient(t *testing.T) {
+	t.Parallel()
+	s := answering(t, http.StatusFound)
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }}
+	got := send(t, newAdapter(t, notification.Options{URL: s.srv.URL + "/v1/requests", Client: c}), row(""))
+	if want := (app.DeliveryOutcome{Result: app.DeliveryParked, Reason: "notification: service answered 302"}); got != want {
+		t.Errorf("outcome = %+v, want %+v", got, want)
+	}
+	if calls := s.recorded(); len(calls) != 1 {
+		t.Errorf("calls = %d, want 1: no redirect followed", len(calls))
+	}
+	if c.CheckRedirect(nil, nil) != nil {
+		t.Error("New changed the caller's client")
 	}
 }
 

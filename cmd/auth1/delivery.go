@@ -12,6 +12,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/adapters/delivery/notification"
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
+	"github.com/arafat-hasan/auth1/internal/http/gen"
 )
 
 // newDelivery builds the delivery adapter delivery.adapter names (SDD D-16), with the
@@ -48,17 +49,26 @@ func newDelivery(cfg *config.Config, resolver app.DeliveryResolver, clock app.Cl
 	return inbox, inbox.Routes, nil
 }
 
-// warnResolverCallers warns when the notification adapter is in use and no service_auth.callers
-// entry holds delivery:resolve: the notification service could then resolve no reference, so
-// nothing would be delivered (TDD-06 §6, §8.1). serve logs it; config check prints it.
+// resolveScope is the scope the resolver hook needs (x-auth1-scope in api/openapi.yaml).
+var resolveScope = gen.Operations["resolveDeliveryReferences"].Scope
+
+// warnResolverCallers warns when the notification adapter is in use and the notification service
+// could not call the resolver hook: service_auth.mode is unset (development only), so the hook
+// accepts no caller, or no service_auth.callers entry holds its scope. It could then resolve no
+// reference, so nothing would be delivered (TDD-06 §6, §8.1). serve logs it; config check prints
+// it.
 func warnResolverCallers(logger *slog.Logger, cfg *config.Config) {
 	if cfg.Delivery.Adapter != config.DeliveryNotification {
 		return
 	}
+	if cfg.ServiceAuth.Mode == "" {
+		logger.Warn("service_auth.mode is unset, so the resolver hook accepts no caller: the notification service cannot resolve references, so nothing is delivered")
+		return
+	}
 	for _, c := range cfg.ServiceAuth.Callers {
-		if slices.Contains(c.Scopes, "delivery:resolve") {
+		if slices.Contains(c.Scopes, resolveScope) {
 			return
 		}
 	}
-	logger.Warn("no service_auth.callers entry has delivery:resolve: the notification service cannot resolve references, so nothing is delivered")
+	logger.Warn("no service_auth.callers entry has " + resolveScope + ": the notification service cannot resolve references, so nothing is delivered")
 }

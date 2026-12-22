@@ -553,17 +553,20 @@ Notification adapter (TDD-06 §8.1): `internal/adapters/delivery/notification.Ad
 POSTs the row's `DeliveryRequest` plus `resolver: "auth1"`, references only (it never resolves:
 the notification service calls the resolver hook), with `Content-Type: application/json`,
 `Idempotency-Key: <request_id>`, `User-Agent: auth1/<version>` and the stored `traceparent`
-(`app.DeliveryRequest.Traceparent`, kept by the claim) when there is one. Authentication is the
+(`app.DeliveryRequest.Traceparent`, kept by the claim) when there is one that is a valid header
+value (the body carries it either way). Authentication is the
 mesh's (`workload`): no token, and plain http to a sidecar is allowed in every environment. One
 send, bounded by its context and `DefaultTimeout` (10 s; `Options.Timeout`), no redirect followed,
-the answer read up to 64 KiB and discarded: a 2xx is sent; 408, 429, 5xx, a network or TLS failure
-or a send the context or timeout ends (`notification: timed out`) retry; any other status, 409 and
-3xx included, parks, as does a request id that is not visible ASCII (before sending). Reasons are
-fixed texts with the status at most; `Options` and the adapter print the URL as scheme and host
+the answer read up to 64 KiB and discarded: the status decides. A 2xx is sent, or retried when its
+body is cut off; 408, 429, 5xx, a network or TLS failure or a send the context or timeout ends
+(`notification: timed out`) retry; any other status, 409 and 3xx included, parks, as does a
+request id that is not visible ASCII (before sending). Reasons are fixed texts with the status or
+the failure's class (`failure`: dns, refused, reset, tls certificate, tls) at most; `Options` and the adapter print the URL as scheme and host
 alone. `newDelivery` builds it, so `serve` accepts `adapter: notification` in every environment;
 `config.Validate` checks `delivery.notification.request_url` only for that adapter, and
-`warnResolverCallers` (logged by `serve`, printed by `config check`) warns when no
-`service_auth.callers` entry has `delivery:resolve` (the example has one). Tests:
+`warnResolverCallers` (logged by `serve`, printed by `config check`) warns when `service_auth.mode`
+is unset or no `service_auth.callers` entry has the hook's scope (`resolveScope`, from
+`gen.Operations`; the example has one). Tests:
 `internal/adapters/delivery/notification` (httptest) and `cmd/auth1/notification_test.go`
 (`TestServeNotificationAdapter`: `newNotificationStub`, 202 / 409 / 503 end to end).
 
