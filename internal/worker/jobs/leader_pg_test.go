@@ -2,9 +2,11 @@ package jobs_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,9 +28,40 @@ func dbConfig(t *testing.T, dsn string) config.Database {
 	return config.Database{DSNFile: config.NewSecretFile(path), MaxConns: 2}
 }
 
+// errHeldBack is handOver's answer while it keeps a lost replica from competing.
+var errHeldBack = errors.New("held back by the test")
+
+// handOver is a replica's elector that the test can keep from competing again once its connection
+// is lost. Without that, the old leader may reconnect and win its lock again before the other
+// replica tries: still one leader, but no hand-over to check.
+type handOver struct {
+	jobs.Elector
+	hold     atomic.Bool // set before the connection is killed, cleared to let the replica compete
+	lost     atomic.Bool // Lead failed while hold was set
+	heldBack atomic.Bool // Lead was called again since: the run before the loss has ended
+	follower atomic.Bool // Lead answered, after the loss, that another replica leads
+}
+
+func (h *handOver) Lead(ctx context.Context, lock int32) (bool, error) {
+	lost := h.lost.Load()
+	if lost && h.hold.Load() {
+		h.heldBack.Store(true)
+		return false, errHeldBack
+	}
+	ok, err := h.Elector.Lead(ctx, lock)
+	switch {
+	case err != nil && h.hold.Load():
+		h.lost.Store(true)
+	case err == nil && lost && !ok:
+		h.follower.Store(true)
+	}
+	return ok, err
+}
+
 // replica is one instance's scheduler, with its own leader connection and run count.
 type replica struct {
 	runs counting
+	lead *handOver
 	stop func()
 }
 
@@ -38,8 +71,10 @@ func newReplica(t *testing.T, dsn string) *replica {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &replica{}
-	s, err := jobs.New(jobs.Options{Elector: l, CheckEvery: 50 * time.Millisecond,
+	r := &replica{lead: &handOver{Elector: l}}
+	// CheckEvery also bounds each connect, so it stays at its default: 50 ms, the job's interval,
+	// is too short on a loaded machine.
+	s, err := jobs.New(jobs.Options{Elector: r.lead,
 		Jobs: []jobs.Job{{Name: "flow-expiry", Lock: 1, Every: 50 * time.Millisecond, Run: r.runs.run}}})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +109,8 @@ func holder(t *testing.T, su *bun.DB) int {
 }
 
 // TestTwoSchedulersOneLeader checks WP-58's hand-over: of two schedulers, only the leader runs the
-// job; when its lock connection is killed, the other takes over and the old leader stops.
+// job; when its lock connection is killed, the other takes over, and the old leader stops and,
+// connected again, follows.
 func TestTwoSchedulersOneLeader(t *testing.T) {
 	t.Parallel()
 	dsn := pgtest.DSN(t)
@@ -86,7 +122,7 @@ func TestTwoSchedulersOneLeader(t *testing.T) {
 	appDSN := pgtest.As(t, dsn, pgtest.App)
 	a, b := newReplica(t, appDSN), newReplica(t, appDSN)
 
-	eventually(t, 5*time.Second, "a leader runs", func() bool { return a.runs.runs.Load()+b.runs.runs.Load() >= 5 })
+	eventually(t, 30*time.Second, "a leader runs", func() bool { return a.runs.runs.Load()+b.runs.runs.Load() >= 5 })
 	leader, follower := a, b
 	if b.runs.runs.Load() > 0 {
 		leader, follower = b, a
@@ -95,17 +131,22 @@ func TestTwoSchedulersOneLeader(t *testing.T) {
 		t.Fatalf("both ran: %d and %d runs", leader.runs.runs.Load(), n)
 	}
 
+	leader.lead.hold.Store(true)
 	if _, err := su.ExecContext(t.Context(), "SELECT pg_terminate_backend(?, 5000)", holder(t, su)); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 5*time.Second, "the follower takes over", func() bool { return follower.runs.runs.Load() > 0 })
-	time.Sleep(100 * time.Millisecond) // a run the old leader had in flight
+	eventually(t, 30*time.Second, "the follower takes over", func() bool { return follower.runs.runs.Load() > 0 })
+	eventually(t, 30*time.Second, "the old leader notices", leader.lead.heldBack.Load)
 	stopped := leader.runs.runs.Load()
-	time.Sleep(400 * time.Millisecond)
+	keepsRunning := func(when string) {
+		ran := follower.runs.runs.Load()
+		eventually(t, 30*time.Second, "the new leader runs "+when, func() bool { return follower.runs.runs.Load() >= ran+5 })
+	}
+	keepsRunning("while the old one is held back")
+	leader.lead.hold.Store(false)
+	eventually(t, 30*time.Second, "the old leader follows", leader.lead.follower.Load)
+	keepsRunning("beside the old one")
 	if n := leader.runs.runs.Load(); n != stopped {
 		t.Errorf("the old leader ran %d more times after the hand-over", n-stopped)
-	}
-	if n := follower.runs.runs.Load(); n < 3 {
-		t.Errorf("the new leader ran %d times, want it running", n)
 	}
 }
