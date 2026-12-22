@@ -335,17 +335,18 @@ func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.Int
 	var (
 		s      app.IntrospectedSession
 		status string
+		device uuid.NullUUID
 	)
-	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status "+
+	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status, s.device_id "+
 		"FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?", id).
-		Scan(&s.AccountID, &s.ClientID, &s.Live, &status)
+		Scan(&s.AccountID, &s.ClientID, &s.Live, &status, &device)
 	if errors.Is(err, sql.ErrNoRows) {
 		return app.IntrospectedSession{}, false, nil
 	}
 	if err != nil {
 		return app.IntrospectedSession{}, false, fmt.Errorf("introspect session: %w", err)
 	}
-	s.Status = account.Status(status)
+	s.Status, s.DeviceID = account.Status(status), device.UUID
 	return s, true, nil
 }
 

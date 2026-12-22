@@ -42,10 +42,11 @@ func Default() Config {
 			},
 		},
 		MFA: MFA{
-			TOTP:            TOTP{Label: TOTPLabelEmail, SkewSteps: 1},
-			RecoveryCodes:   10,
-			AttemptsPerFlow: 5,
-			SignInFlowTTL:   10 * time.Minute,
+			TOTP:               TOTP{Label: TOTPLabelEmail, SkewSteps: 1},
+			RecoveryCodes:      10,
+			AttemptsPerFlow:    5,
+			SignInFlowTTL:      10 * time.Minute,
+			ReplacementFlowTTL: 10 * time.Minute,
 		},
 		OTP: OTP{
 			Length:          6,

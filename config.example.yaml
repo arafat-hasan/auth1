@@ -73,6 +73,7 @@ mfa:
   recovery_codes: 10                      # recovery codes issued at a time
   attempts_per_flow: 5                    # wrong second-factor codes before a sign-in flow closes
   sign_in_flow_ttl: 10m                   # time to give the second factor
+  replacement_flow_ttl: 10m               # time to confirm a new authenticator
 
 otp:
   length: 6                               # floor: at least 6

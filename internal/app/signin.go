@@ -514,10 +514,16 @@ func (s *SignIn) roleNames(ctx context.Context, accountID uuid.UUID) ([]string, 
 	return names, nil
 }
 
-// fail answers a step that did not go through, as Registration.fail does: a domain error is
-// audited outside any transaction with its code and returned alone, but for ErrOverloaded, which
-// is returned unaudited; any other error is returned wrapped with op, unaudited.
+// fail answers a step that did not go through, as refuse does.
 func (s *SignIn) fail(ctx context.Context, e AuditEntry, op string, err error) error {
+	return refuse(ctx, s.d.Audit, s.d.Logger, e, op, err)
+}
+
+// refuse answers an operation that did not go through: a domain error is audited outside any
+// transaction with its code and returned alone, but for ErrOverloaded, which is returned
+// unaudited; any other error is returned wrapped with op, unaudited. An audit entry that cannot
+// be written is logged, and the refusal stands.
+func refuse(ctx context.Context, audit AuditWriter, logger *slog.Logger, e AuditEntry, op string, err error) error {
 	if errors.Is(err, ErrOverloaded) {
 		return err // a server condition, not a refusal: no audit rows while overloaded
 	}
@@ -531,8 +537,8 @@ func (s *SignIn) fail(ctx context.Context, e AuditEntry, op string, err error) e
 		e.Details = map[string]any{}
 	}
 	e.Details["code"] = string(de.Code)
-	if aerr := s.d.Audit.Write(ctx, e); aerr != nil {
-		s.d.Logger.LogAttrs(ctx, slog.LevelError, "audit write failed", slog.String("action", e.Action),
+	if aerr := audit.Write(ctx, e); aerr != nil {
+		logger.LogAttrs(ctx, slog.LevelError, "audit write failed", slog.String("action", e.Action),
 			slog.String("code", string(de.Code)), slog.String("account_id", e.AccountID.String()),
 			slog.String("client_id", e.ClientID), slog.String("error", aerr.Error()))
 	}

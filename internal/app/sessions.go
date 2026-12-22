@@ -17,6 +17,7 @@ type IntrospectedSession struct {
 	ClientID  string
 	Live      bool           // not revoked and before both expiries
 	Status    account.Status // the account's status now
+	DeviceID  uuid.UUID      // the device of its sign-in (TDD-07 §4), zero when none
 }
 
 // IntrospectionStore reads the session an access token names, for introspection and for bearer
