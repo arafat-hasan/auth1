@@ -196,7 +196,7 @@ func (h *things) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	render := func(err error) (app.IdempotentResponse, error) {
 		if err != nil {
-			return idempotency.RenderError(h.pw, r, err)
+			return idempotency.RenderError(r.Context(), h.pw, err)
 		}
 		return idempotency.Render(func(w http.ResponseWriter) error {
 			w.Header().Set("Content-Type", "application/json")
