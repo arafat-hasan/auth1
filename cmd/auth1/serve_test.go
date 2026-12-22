@@ -268,8 +268,8 @@ func TestServeRuns(t *testing.T) {
 	}
 }
 
-// serveEnv is development with the capture adapter, the only delivery adapter until WP-44: serve
-// refuses to start without one (TestServeRefusesMissingAdapter).
+// serveEnv is development with the capture adapter, so serve tests read the messages sent at
+// /dev/messages; TestServeNotificationAdapter runs the notification adapter instead.
 var serveEnv = append(slices.Clone(developmentEnv), "AUTH1_DELIVERY_ADAPTER=capture")
 
 // promoteAtOnce lets the example's signing key sign as soon as it is published, so that serve can

@@ -3,25 +3,33 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/delivery/capture"
 	"github.com/arafat-hasan/auth1/internal/adapters/delivery/direct"
+	"github.com/arafat-hasan/auth1/internal/adapters/delivery/notification"
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
 )
 
 // newDelivery builds the delivery adapter delivery.adapter names (SDD D-16), with the
-// development-only routes it serves, if any. The capture adapter exists only in development: it
-// is refused here as well as by Validate (T-17). The direct adapter is built from the parts
-// loadDirect loaded. The notification adapter arrives with WP-44; until then there is no adapter
-// for it and the MessageDelivery is nil, which serve refuses at start-up rather than run the relay
-// without.
+// development-only routes it serves, if any. The notification adapter POSTs references only and
+// never resolves them: the notification service calls the resolver hook (TDD-06 §8.1). The
+// capture adapter exists only in development: it is refused here as well as by Validate (T-17).
+// The direct adapter is built from the parts loadDirect loaded. An adapter it does not know is
+// an error.
 func newDelivery(cfg *config.Config, resolver app.DeliveryResolver, clock app.Clock, parts *directParts,
 	logger *slog.Logger,
 ) (app.MessageDelivery, func(chi.Router), error) {
 	switch cfg.Delivery.Adapter {
+	case config.DeliveryNotification:
+		a, err := notification.New(notification.Options{URL: cfg.Delivery.Notification.RequestURL, UserAgent: "auth1/" + version})
+		if err != nil {
+			return nil, nil, fmt.Errorf("delivery.notification.request_url: %w", err)
+		}
+		return a, nil, nil
 	case config.DeliveryDirect:
 		if parts == nil {
 			return nil, nil, fmt.Errorf("delivery.adapter: direct without its templates and transports")
@@ -31,11 +39,26 @@ func newDelivery(cfg *config.Config, resolver app.DeliveryResolver, clock app.Cl
 		return a, nil, err
 	case config.DeliveryCapture:
 	default:
-		return nil, nil, nil
+		return nil, nil, fmt.Errorf("delivery.adapter: %q has no adapter", cfg.Delivery.Adapter)
 	}
 	if cfg.App.Environment != config.EnvDevelopment {
 		return nil, nil, fmt.Errorf("delivery.adapter: capture is for development only, not %s", cfg.App.Environment)
 	}
 	inbox := capture.New(resolver, clock)
 	return inbox, inbox.Routes, nil
+}
+
+// warnResolverCallers warns when the notification adapter is in use and no service_auth.callers
+// entry holds delivery:resolve: the notification service could then resolve no reference, so
+// nothing would be delivered (TDD-06 §6, §8.1). serve logs it; config check prints it.
+func warnResolverCallers(logger *slog.Logger, cfg *config.Config) {
+	if cfg.Delivery.Adapter != config.DeliveryNotification {
+		return
+	}
+	for _, c := range cfg.ServiceAuth.Callers {
+		if slices.Contains(c.Scopes, "delivery:resolve") {
+			return
+		}
+	}
+	logger.Warn("no service_auth.callers entry has delivery:resolve: the notification service cannot resolve references, so nothing is delivered")
 }

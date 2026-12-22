@@ -116,7 +116,7 @@ locales:
 delivery:
   adapter: notification                   # notification | direct | capture (development only)
   notification:
-    request_url: http://notification/v1/requests   # notification service endpoint
+    request_url: http://notification/v1/requests   # notification service endpoint; http to a mesh sidecar is fine
   direct:
     smtp: { host: "", port: 587, from: "", username: "", password_file: "" }   # mail server for the direct adapter
     sms: { url: "", sender: "", token_file: "" }   # SMS gateway for the direct adapter
@@ -144,6 +144,8 @@ service_auth:
   callers:                                # scopes by service identity; no default
     - identity: spiffe://cluster.local/ns/example/sa/reports
       scopes: [tokens:introspect]
+    - identity: spiffe://cluster.local/ns/example/sa/notification
+      scopes: [delivery:resolve]
 
 rate_limits:
   global_ip:          { limit: 600, window: 1m }   # every request, per IP

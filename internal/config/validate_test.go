@@ -650,6 +650,31 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"delivery.direct.sms.url"}},
 		{name: "direct SMS URL with user information", change: direct(func(d *Direct) { d.SMS.URL = "https://u:p@sms.example.test/send" }),
 			want: []string{"delivery.direct.sms.url"}},
+		// The notification adapter (TDD-06 §8.1): any absolute http or https URL, plain http to a
+		// mesh sidecar included, in every environment; only checked with delivery.adapter
+		// notification.
+		{name: "notification over http", change: func(c *Config) {
+			c.Delivery.Adapter, c.Delivery.Notification.RequestURL = DeliveryNotification, "http://notification/v1/requests"
+		}},
+		{name: "notification over https", change: func(c *Config) {
+			c.Delivery.Adapter, c.Delivery.Notification.RequestURL = DeliveryNotification, "https://n.example.test:8443/v1/requests?tenant=a"
+		}},
+		{name: "notification without URL", change: func(c *Config) {
+			c.Delivery.Adapter, c.Delivery.Notification.RequestURL = DeliveryNotification, ""
+		}, want: []string{"delivery.notification.request_url"}},
+		{name: "notification relative URL", change: func(c *Config) {
+			c.Delivery.Adapter, c.Delivery.Notification.RequestURL = DeliveryNotification, "notification/v1/requests"
+		}, want: []string{"delivery.notification.request_url"}},
+		{name: "notification URL of another scheme", change: func(c *Config) {
+			c.Delivery.Adapter, c.Delivery.Notification.RequestURL = DeliveryNotification, "ftp://notification/v1"
+		}, want: []string{"delivery.notification.request_url"}},
+		{name: "notification URL with user information", change: func(c *Config) {
+			c.Delivery.Adapter, c.Delivery.Notification.RequestURL = DeliveryNotification, "http://u:p@notification/v1"
+		}, want: []string{"delivery.notification.request_url"}},
+		{name: "notification rules ignored without notification delivery", change: func(c *Config) {
+			direct(func(d *Direct) { d.SMTP.Host, d.SMTP.From = "h", "a@example.test" })(c)
+			c.Delivery.Notification.RequestURL = "/requests"
+		}},
 		{name: "direct rules ignored without direct delivery", change: func(c *Config) {
 			c.Delivery.Direct.SMTP = SMTP{Host: "h", Port: 0, Username: "u"}
 			c.Delivery.Direct.SMS.URL = "/send"

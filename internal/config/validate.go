@@ -163,6 +163,13 @@ func (v *validator) files() {
 		}
 		v.direct(d)
 	}
+	// The notification adapter's URL may be plain http in every environment: the mesh's sidecar
+	// adds mTLS and authenticates auth1 (TDD-06 §8.1).
+	if c.Delivery.Adapter == DeliveryNotification {
+		if _, ok := webURL(c.Delivery.Notification.RequestURL); !ok {
+			v.add("delivery.notification.request_url", "not an absolute http or https URL without user information")
+		}
+	}
 	if c.ServiceAuth.Mesh.Source == MeshSourcePeerCert {
 		v.requiredFile("service_auth.mesh.ca_file", c.ServiceAuth.Mesh.CAFile)
 	}

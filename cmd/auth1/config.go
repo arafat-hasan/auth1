@@ -76,6 +76,7 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 		problems = append(problems, passwordProblems...)
 		_, serviceProblems := loadServiceAuth(cfg)
 		problems = append(problems, serviceProblems...)
+		warnResolverCallers(warnings(cmd.ErrOrStderr()), cfg)
 		_, clientKeyProblems := loadClientKeys(cfg, nil, slog.New(slog.DiscardHandler))
 		problems = append(problems, clientKeyProblems...)
 		_, keyProblems := loadCryptoKeys(cfg, slog.New(slog.DiscardHandler))
