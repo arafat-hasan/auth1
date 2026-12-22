@@ -276,6 +276,18 @@ The relay `POST`s the request to `delivery.notification.request_url` over the me
 request id as the idempotency key (`Idempotency-Key` header). The notification service later calls
 the resolver (§6).
 
+- **Request:** the stored request (§5) with `resolver: "auth1"` added, references only; the adapter never resolves a reference. Headers `Content-Type: application/json`, `Idempotency-Key: <request_id>`, `User-Agent: auth1/<version>`, and `traceparent` when the row has one.
+- **Authentication** is the mesh's workload identity (the contract's `workload` scheme): no token. The URL may be http, as to a local sidecar that adds mTLS, in every environment.
+- Redirects are not followed, and the response body is read, up to a small limit, and discarded.
+- The send is bounded by the relay's context and by a fixed client timeout, so a service that hangs is a retry, never a stuck sender. No configuration key.
+- **Outcomes** (§3.2):
+  - A 2xx is sent. A request sent again after a lost lease carries the same body, and the service answers it as a duplicate with a 2xx.
+  - 408, 429, a 5xx, a network or TLS failure, or a send the context or the timeout ends, is retry. `Retry-After` is not read: the relay owns backoff.
+  - Any other status is parked: a redirect, and every other 4xx, including `409`, a different request under the same id (the contract's answer).
+  - A request id that cannot be a header value is parked without sending.
+- Each outcome's reason is a fixed string, holding at most the status code; never the response, a header value or the URL. The adapter and its options print the URL as its scheme and host alone.
+- This is auth1's proposal for the notification service's request API (SDD O-1).
+
 ### 8.2 `direct`
 
 - **Resolution.** The relay resolves the references itself, in process, under the same rules as §6, just before sending. A reference left unresolved drops the message, as in §3.2 step 1.
