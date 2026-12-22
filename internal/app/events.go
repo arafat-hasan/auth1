@@ -2,8 +2,12 @@ package app
 
 import (
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // The lifecycle event types (api/asyncapi.yaml, TDD-06 §4).
@@ -77,6 +81,11 @@ func AccountActor(id uuid.UUID) EventActor {
 // SystemActor is auth1 acting through one of its jobs, the job's name as its id (TDD-08 §7).
 func SystemActor(job string) EventActor {
 	return EventActor{Kind: ActorSystem, ID: job}
+}
+
+// ServiceActor is the calling service c, acting for the person its Auth1-Actor names, if any.
+func ServiceActor(c ServiceCaller) EventActor {
+	return EventActor{Kind: ActorService, ID: c.ID, OnBehalfOf: c.Actor}
 }
 
 // IdentifierVerified is the data of account.identifier_verified: an identifier was verified at
@@ -158,4 +167,37 @@ type MFAEnrolled struct {
 	AccountID uuid.UUID      `json:"account_id"`
 	Via       MFAEnrolledVia `json:"via"`
 	Actor     EventActor     `json:"actor"`
+}
+
+// StatusChanged is the data of account.status_changed: a service changed the account's status, its
+// reason or its until (TDD-05 §6).
+type StatusChanged struct {
+	AccountID      uuid.UUID      `json:"account_id"`
+	Status         account.Status `json:"status"`
+	PreviousStatus account.Status `json:"previous_status"`
+	ReasonCode     string         `json:"reason_code,omitempty"`
+	Until          *time.Time     `json:"until,omitempty"`
+	// SessionsRevoked says whether the caller asked for every session to be revoked at once.
+	SessionsRevoked bool       `json:"sessions_revoked"`
+	Actor           EventActor `json:"actor"`
+}
+
+// RolesChanged is the data of account.roles_changed: a service replaced the account's roles. Every
+// list is sorted and never nil.
+type RolesChanged struct {
+	AccountID     uuid.UUID  `json:"account_id"`
+	Roles         []string   `json:"roles"`
+	PreviousRoles []string   `json:"previous_roles"`
+	Added         []string   `json:"added"`
+	Removed       []string   `json:"removed"`
+	Actor         EventActor `json:"actor"`
+}
+
+// SessionsRevoked is the data of account.sessions_revoked: Count sessions, every one the account
+// had, were revoked at once. Reason is service_revoked, status_change, roles_removed or operator.
+type SessionsRevoked struct {
+	AccountID uuid.UUID            `json:"account_id"`
+	Reason    session.RevokeReason `json:"reason"`
+	Count     int                  `json:"count"`
+	Actor     EventActor           `json:"actor"`
 }
