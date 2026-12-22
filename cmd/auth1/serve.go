@@ -292,6 +292,14 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	introspection, err := newIntrospection(parts, kr)
+	if err != nil {
+		return err
+	}
+	introspections, err := metrics.Counter("auth1_introspections_total")
+	if err != nil {
+		return err
+	}
 	mode := cfg.ServiceAuth.Mode
 	api, err := handlers.NewAPI(kr, handlers.MetadataOptions{
 		Issuer: cfg.HTTP.Issuer, BasePath: cfg.HTTP.BasePath,
@@ -306,6 +314,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	}
 	api.WithEnrolment(enrolment)
 	api.WithDirectory(directory)
+	api.WithIntrospection(introspection, introspections)
 	api.WithRefresh(refresh)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)

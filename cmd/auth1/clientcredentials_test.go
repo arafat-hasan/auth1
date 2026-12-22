@@ -184,8 +184,8 @@ func TestClientCredentialsThroughAPI(t *testing.T) {
 		t.Errorf("claims %v", c)
 	}
 
-	if code, body := introspectBearer(t, s.api, tok); code != http.StatusNotImplemented {
-		t.Errorf("service token on a service operation: %d %s, want the stub's 501", code, body)
+	if code, body := introspectBearer(t, s.api, tok); code != http.StatusOK || body != `{"active":false}`+"\n" {
+		t.Errorf("service token on a service operation: %d %s, want 200 inactive", code, body)
 	}
 	if code, _ := introspectBearer(t, s.api, ""); code != http.StatusUnauthorized {
 		t.Errorf("no token: %d, want 401", code)
