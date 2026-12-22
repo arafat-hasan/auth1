@@ -24,7 +24,7 @@ type Effects struct {
 }
 
 // Decision is the outcome of an accepted status change. When Changed is false the change is a
-// no-op: the caller answers 200 and writes nothing. When it is true, the caller stores Status,
+// no-op: the caller answers 200 and stores no status. When it is true, the caller stores Status,
 // Reason and Until as they are (empty and nil mean NULL) and applies Effects; the row satisfies
 // the accounts CHECKs.
 type Decision struct {
@@ -104,9 +104,12 @@ func Transition(from Status, req Change, allowedReasons []string, now time.Time)
 	}
 }
 
+// maxUntilYear is the last year of a date-time (RFC 3339), which the contracts carry until as.
+const maxUntilYear = 9999
+
 // validate checks a change against the contract and the accounts CHECKs: a known target other
-// than pending; a listed reason exactly for suspended and banned; an until after now, for
-// suspended only. until is the time as it will be stored.
+// than pending; a listed reason exactly for suspended and banned; an until after now, and
+// no later than the year 9999, for suspended only. until is the time as it will be stored, in UTC.
 func validate(target Status, reason string, until *time.Time, allowedReasons []string, now time.Time) error {
 	to, err := ParseStatus(string(target))
 	if err != nil {
@@ -130,6 +133,8 @@ func validate(target Status, reason string, until *time.Time, allowedReasons []s
 		fields = append(fields, domain.FieldError{Field: "until", Code: domain.FieldNotAllowed})
 	case !until.After(now):
 		fields = append(fields, domain.FieldError{Field: "until", Code: domain.FieldNotFuture})
+	case until.Year() > maxUntilYear:
+		fields = append(fields, domain.FieldError{Field: "until", Code: domain.FieldNotAllowed})
 	}
 	if len(fields) > 0 {
 		return fieldError(fields...)

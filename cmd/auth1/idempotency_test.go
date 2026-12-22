@@ -13,8 +13,8 @@ import (
 )
 
 // TestServeIdempotencyKey: serve mounts the Idempotency-Key middleware after the caller check.
-// On a stub account-control operation no credentials is 401 before the key is looked at; a
-// missing or malformed key is 422; a valid one passes to the stub's 501.
+// On an account control operation no credentials is 401 before the key is looked at; a missing or
+// malformed key is 422; a valid one reaches the operation, which answers 404 for an unknown account.
 func TestServeIdempotencyKey(t *testing.T) {
 	dsn := pgtest.DSN(t)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -76,7 +76,7 @@ func TestServeIdempotencyKey(t *testing.T) {
 		{"no key", nil, body, http.StatusUnprocessableEntity},
 		{"a space in the key", []string{"a b"}, body, http.StatusUnprocessableEntity},
 		{"a duplicate member", []string{"k-1"}, `{"status":"active","status":"active"}`, http.StatusUnprocessableEntity},
-		{"valid", []string{"k-1"}, body, http.StatusNotImplemented},
+		{"valid", []string{"k-1"}, body, http.StatusNotFound},
 	} {
 		code, got := setStatus(identity, tc.key, tc.body)
 		if code != tc.want {

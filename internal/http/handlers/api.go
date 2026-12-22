@@ -5,6 +5,7 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/problem"
 )
 
 var _ gen.StrictServerInterface = (*API)(nil)
@@ -35,6 +36,9 @@ type API struct {
 
 	passwordChange PasswordChange // nil: POST /v1/me/password answers 501
 	myTOTP         MyTOTP         // nil: the TOTP replacement and recovery-code operations answer 501
+
+	accountControl AccountControl  // nil: the account control operations answer 501
+	problems       *problem.Writer // renders account control's refusals
 
 	introspection  Introspection // nil: introspection answers 501
 	introspections metric.Int64Counter

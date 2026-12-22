@@ -64,17 +64,16 @@ func TestRenderError(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
 	pw := problem.New(slog.New(slog.NewTextHandler(&logs, nil)))
-	r := httptest.NewRequest(http.MethodPut, path, nil)
 
-	got, err := RenderError(pw, r, &domain.Error{Code: domain.CodeStatusTransitionInvalid})
+	got, err := RenderError(t.Context(), pw, &domain.Error{Code: domain.CodeStatusTransitionInvalid})
 	if err != nil || got.Status != 409 || got.ContentType != problem.ContentType {
 		t.Errorf("RenderError(domain) = %v, %v; want a 409 problem", got, err)
 	}
-	got, err = RenderError(pw, r, &http.MaxBytesError{Limit: 1})
+	got, err = RenderError(t.Context(), pw, &http.MaxBytesError{Limit: 1})
 	if err != nil || got.Status != 413 {
 		t.Errorf("RenderError(MaxBytesError) = %v, %v; want 413", got, err)
 	}
-	got, err = RenderError(pw, r, errors.New("database gone"))
+	got, err = RenderError(t.Context(), pw, errors.New("database gone"))
 	if err != nil || got.Status != 503 || len(got.Body) != 0 {
 		t.Errorf("RenderError(unexpected) = %v, %v; want a bare 503", got, err)
 	}

@@ -110,7 +110,9 @@ type DirectoryPage struct {
 
 // DirectoryStore reads directory records (TDD-05 §5). Each method reads one snapshot, takes no
 // lock and writes nothing. Deleted accounts are read only with q.IncludeDeleted; identifiers are
-// read, and their values decrypted, only with q.Values, and then sorted by type.
+// read, and their values decrypted, only with q.Values, and then sorted by type. Inside
+// UnitOfWork.Do a method reads through the transaction, and the record of an account locked there
+// has the version the commit will set, counting the events written so far.
 type DirectoryStore interface {
 	// Records returns the records of the accounts ids names, in any order; an id with no account
 	// (or a deleted one, without q.IncludeDeleted) is left out.
