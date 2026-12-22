@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -195,6 +196,17 @@ func TestReplaceTOTPWrongCode(t *testing.T) {
 	}
 	if !e.verifies(t, totpValue(e.totpNow())) {
 		t.Error("the old factor stopped working")
+	}
+	var codes []any
+	for _, a := range e.audits(t, replaceAction) {
+		if a["outcome"] != "failure" || (a["code"] == "CODE_INVALID" && a["flow_id"] != r.FlowID.String()) {
+			t.Errorf("audit %v, want a failure naming the flow", a)
+		}
+		codes = append(codes, a["code"])
+	}
+	want := []any{"CODE_INVALID", "CODE_INVALID", "CODE_INVALID", "CODE_INVALID", "CHALLENGE_CLOSED", "CHALLENGE_CLOSED"}
+	if diff := cmp.Diff(want, codes); diff != "" {
+		t.Errorf("audited codes (-want +got):\n%s", diff)
 	}
 }
 
@@ -407,11 +419,115 @@ func TestMyTOTPPrints(t *testing.T) {
 	t.Parallel()
 	r := app.TOTPReplacement{FlowID: uuid.New(), Handle: flow.Secret("handle-value"), Setup: app.TOTPSetup{Secret: "SECRETVALUE", URI: "otpauth://SECRETVALUE"}}
 	c := app.ConfirmReplacement{Handle: flow.Secret("handle-value"), Code: flow.Secret("123456")}
-	for _, v := range []any{r, c} {
+	for _, v := range []any{r, c, app.RecoveryCodes{"SECRETVALUE"}} {
+		j, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, s := range []string{"handle-value", "SECRETVALUE", "123456"} {
-			if out := printed(v); strings.Contains(out, s) {
+			if out := printed(v) + string(j); strings.Contains(out, s) {
 				t.Errorf("%T prints a secret: %s", v, out)
 			}
+		}
+	}
+}
+
+// TestConfirmReplacementVerifyIPLimit: each confirm is one L-12 hit; past the limit it is refused
+// without a try or an audit entry, and the flow stays open.
+func TestConfirmReplacementVerifyIPLimit(t *testing.T) {
+	t.Parallel()
+	e := newMyTOTPEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	r := e.startReplacement(t, cur)
+	key := app.IPKey(mfaIP)
+	hits := e.limiter.Hits(app.RuleVerifyIP, key)
+	checkDomainCode(t, "wrong code", e.confirmWith(t, cur, r, e.wrongCode(r.raw)), domain.CodeCodeInvalid)
+	if n := e.limiter.Hits(app.RuleVerifyIP, key) - hits; n != 1 {
+		t.Errorf("%d L-12 hits, want 1", n)
+	}
+	e.exhaust(t, app.RuleVerifyIP)
+	before, audits := tables(t, e.su), len(e.audits(t, replaceAction))
+	checkDomainCode(t, "past L-12", e.confirmWith(t, cur, r, e.code(r.raw, 0)), domain.CodeRateLimited)
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" || len(e.audits(t, replaceAction)) != audits {
+		t.Errorf("a per-IP refusal was audited or wrote (-before +after):\n%s", diff)
+	}
+}
+
+// TestConfirmReplacementUnderLock: a suspension or an L-11 limit that lands after the unlocked
+// checks still refuses, trying no code.
+func TestConfirmReplacementUnderLock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		set  string
+		code domain.Code
+	}{
+		{"UPDATE accounts SET status = 'suspended', status_reason = 'review' WHERE id = ?", domain.CodeAccountRestricted},
+		{"UPDATE accounts SET factor_failures = 10, factor_failures_since = now() WHERE id = ?", domain.CodeRateLimited},
+	} {
+		e := newMyTOTPEnv(t)
+		cur, _ := e.browser(t, e.accountID)
+		r := e.startReplacement(t, cur)
+		d := e.mdeps
+		var before map[string]string
+		d.UnitOfWork = hookUoW{UnitOfWork: d.UnitOfWork, before: func() { e.exec(t, tc.set, e.accountID); before = tables(t, e.su) }}
+		var err error
+		if e.my, err = app.NewMyTOTP(d, e.mopts); err != nil {
+			t.Fatal(err)
+		}
+		checkDomainCode(t, string(tc.code), e.confirmWith(t, cur, r, e.code(r.raw, 0)), tc.code)
+		if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+			t.Errorf("%s wrote (-before +after):\n%s", tc.code, diff)
+		}
+	}
+}
+
+// TestMyTOTPRollsBack: when the notice or the audit entry cannot be written, neither the factor
+// nor the codes change, and the open flow can still be confirmed.
+func TestMyTOTPRollsBack(t *testing.T) {
+	t.Parallel()
+	for name, fault := range map[string][2]string{
+		"notice": {"outbox", "destination <> 'delivery'"},
+		"audit":  {"auth_audit", "outcome <> 'success'"},
+	} {
+		e := newMyTOTPEnv(t)
+		cur, _ := e.browser(t, e.accountID)
+		r := e.startReplacement(t, cur)
+		e.exec(t, "ALTER TABLE "+fault[0]+" ADD CONSTRAINT broken CHECK ("+fault[1]+") NOT VALID")
+		before := tables(t, e.su)
+		if err := e.confirmWith(t, cur, r, e.code(r.raw, 0)); err == nil {
+			t.Errorf("%s: the confirm succeeded", name)
+		}
+		if codes, err := e.my.RegenerateRecoveryCodes(t.Context(), cur, proof(mfaPassword, totpValue(e.totpNow())),
+			app.RequestMeta{IP: mfaIP}); err == nil || codes != nil {
+			t.Errorf("%s: the regeneration answered %v, %v", name, codes, err)
+		}
+		if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+			t.Errorf("%s: a failed operation wrote (-before +after):\n%s", name, diff)
+		}
+		e.exec(t, "ALTER TABLE "+fault[0]+" DROP CONSTRAINT broken")
+		if err := e.confirmWith(t, cur, r, e.code(r.raw, 0)); err != nil {
+			t.Errorf("%s: confirm once it works again: %v", name, err)
+		}
+	}
+}
+
+// TestMyTOTPNoticeSkipped: an account no notice can reach gets its change, and the audit says that
+// nobody was told.
+func TestMyTOTPNoticeSkipped(t *testing.T) {
+	t.Parallel()
+	e := newMyTOTPEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	e.exec(t, "UPDATE identifiers SET verified_at = NULL WHERE account_id = ?", e.accountID)
+	r := e.startReplacement(t, cur)
+	if err := e.confirmWith(t, cur, r, e.code(r.raw, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.my.RegenerateRecoveryCodes(t.Context(), cur, proof(mfaPassword, recoveryValue(mfaCodes[0])), app.RequestMeta{IP: mfaIP}); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{replaceAction, regenerateAction} {
+		if a := e.last(t, action); a["outcome"] != "success" || a["notice_skipped"] != string(app.NoticeNoRecipient) {
+			t.Errorf("%s audit %v, want notice_skipped", action, a)
 		}
 	}
 }

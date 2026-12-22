@@ -56,6 +56,9 @@ func (s TOTPSetup) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.Stri
 // LogValue implements slog.LogValuer with String.
 func (s TOTPSetup) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
+// MarshalText implements encoding.TextMarshaler with String, so JSON never carries the secret.
+func (s TOTPSetup) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
 // totpKit makes what a new TOTP factor hands to its owner: the otpauth:// URI with its label, and
 // a batch of recovery codes. Forced enrolment and the account's own TOTP operations share it.
 type totpKit struct {

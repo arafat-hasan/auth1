@@ -243,6 +243,35 @@ func (r *Flows) Cancel(ctx context.Context, id uuid.UUID, reason flow.CloseReaso
 	return r.close(ctx, "cancel flow", id, "cancelled_at", reason)
 }
 
+// CancelOpen implements app.Flows: one statement, flow rows before challenge rows (I-5, G-5).
+func (r *Flows) CancelOpen(ctx context.Context, accountID uuid.UUID, kind flow.Kind, reason flow.CloseReason) (int, error) {
+	if _, err := flow.ParseCloseReason(string(reason)); err != nil {
+		return 0, fmt.Errorf("cancel open flows: %w", err)
+	}
+	t := txFrom(ctx)
+	if t == nil {
+		return 0, fmt.Errorf("cancel open flows: %w", ErrNoTransaction)
+	}
+	if t.account(accountID) == nil || len(t.sessions) > 0 {
+		return 0, fmt.Errorf("cancel open flows: %w", ErrLockOrder)
+	}
+	var n int
+	if err := t.tx.QueryRowContext(ctx, `
+		WITH f AS (
+			UPDATE flows SET cancelled_at = now(), pending_secret = NULL,
+				close_reason = CASE WHEN expires_at > now() THEN ? ELSE ? END
+			WHERE account_id = ? AND kind = ? AND completed_at IS NULL AND cancelled_at IS NULL
+			RETURNING id),
+		c AS (
+			UPDATE challenges SET closed_at = now(), secret = NULL
+			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL)
+		SELECT count(*) FROM f`,
+		string(reason), string(flow.CloseExpired), accountID, string(kind)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("cancel open flows: %w", err)
+	}
+	return n, nil
+}
+
 // FailAttempt implements app.Flows: one conditional statement, flow row before challenge rows
 // (I-5, G-5). Under READ COMMITTED a concurrent attempt waits for the row and re-checks the
 // condition on the version it committed, so exactly maxAttempts attempts count (L-10).

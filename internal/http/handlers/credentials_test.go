@@ -47,9 +47,9 @@ func (f *fakeCredentials) ConfirmReplacement(_ context.Context, cur app.CurrentS
 	return f.err
 }
 
-func (f *fakeCredentials) RegenerateRecoveryCodes(_ context.Context, cur app.CurrentSession, p app.ReauthProof, m app.RequestMeta) ([]string, error) {
+func (f *fakeCredentials) RegenerateRecoveryCodes(_ context.Context, cur app.CurrentSession, p app.ReauthProof, m app.RequestMeta) (app.RecoveryCodes, error) {
 	f.cur, f.proof, f.meta = cur, &p, m
-	return []string{"AAAAA-BBBBB", "CCCCC-DDDDD"}, f.err
+	return app.RecoveryCodes{"AAAAA-BBBBB", "CCCCC-DDDDD"}, f.err
 }
 
 func mountCredentials(f *fakeCredentials) func(*handlers.API) {
@@ -198,6 +198,29 @@ func TestCredentialSecondFactorShape(t *testing.T) {
 		status, got := rawCall(t, meRig(t, &mePrinc, mountCredentials(f)), op[0], op[1], body)
 		if status != http.StatusUnprocessableEntity || got["code"] != "VALIDATION_FAILED" || f.change != nil || f.proof != nil {
 			t.Errorf("%s: %d %v", name, status, got)
+		}
+	}
+}
+
+// TestCredentialMeta: each operation passes on the caller, the Origin and the client IP, which the
+// Origin check, the per-IP limits and the audit need.
+func TestCredentialMeta(t *testing.T) {
+	t.Parallel()
+	const origin = "https://web.example.com"
+	for name, op := range credentialOps {
+		f := &fakeCredentials{}
+		if status, _, body := meCall(t, meRig(t, &mePrinc, mountCredentials(f)), op[0], op[1], op[2], "Origin: "+origin); status >= 300 {
+			t.Errorf("%s: %d %v", name, status, body)
+			continue
+		}
+		meta := f.meta
+		if f.change != nil {
+			meta = f.change.Meta
+		} else if f.confirm != nil {
+			meta = f.confirm.Meta
+		}
+		if meta.Origin != origin || !meta.IP.IsValid() || f.cur.SessionID != meSession {
+			t.Errorf("%s: meta %+v, session %s", name, meta, f.cur.SessionID)
 		}
 	}
 }

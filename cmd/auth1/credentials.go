@@ -62,8 +62,8 @@ func newReauthentication(p registrationParts, c *credentialPorts) (*app.Reauthen
 // newPasswordChange builds the password change (TDD-03 §1.5).
 func newPasswordChange(p registrationParts, c *credentialPorts, reauth *app.Reauthentication) (*app.PasswordChange, error) {
 	return app.NewPasswordChange(app.PasswordChangeDeps{
-		Reauth: reauth, Accounts: c.accounts, Sessions: c.sessions, Notices: c.notices, Outbox: c.outbox,
-		Audit: c.audit, Hasher: p.hasher, Registry: p.registry, Clock: system.Clock{},
+		Reauth: reauth, Accounts: c.accounts, Flows: c.flows, Sessions: c.sessions, Notices: c.notices,
+		Outbox: c.outbox, Hasher: p.hasher, Registry: p.registry, Clock: system.Clock{},
 	}, p.policy)
 }
 

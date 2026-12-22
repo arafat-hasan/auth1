@@ -19,10 +19,10 @@ import (
 type PasswordChangeDeps struct {
 	Reauth   *Reauthentication
 	Accounts Accounts
+	Flows    Flows
 	Sessions Sessions
 	Notices  *Notices
 	Outbox   OutboxWriter
-	Audit    AuditWriter
 	Hasher   PasswordHasher
 	Registry *identifier.Registry
 	Clock    Clock
@@ -35,8 +35,8 @@ func (d PasswordChangeDeps) missing() []string {
 		name string
 		nil  bool
 	}{
-		{"Reauth", d.Reauth == nil}, {"Accounts", d.Accounts == nil}, {"Sessions", d.Sessions == nil},
-		{"Notices", d.Notices == nil}, {"Outbox", d.Outbox == nil}, {"Audit", d.Audit == nil},
+		{"Reauth", d.Reauth == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil}, {"Sessions", d.Sessions == nil},
+		{"Notices", d.Notices == nil}, {"Outbox", d.Outbox == nil},
 		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Clock", d.Clock == nil},
 	} {
 		if f.nil {
@@ -85,7 +85,8 @@ func (c ChangePassword) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c
 func (c ChangePassword) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // Change reauthenticates the caller and replaces the password: one transaction stores the new
-// hash, revokes every session but the caller's (password_changed), sends the notice, emits
+// hash, cancels the sign-ins still waiting for their second step, which passed the old password,
+// revokes every session but the caller's (password_changed), sends the notice, emits
 // account.password_changed and audits. A new password the policy refuses is PASSWORD_REJECTED
 // only once the second factor has passed: answered earlier it would tell that the current
 // password was right. For the same reason a failed reauthentication costs the hash a success
@@ -121,7 +122,11 @@ func (c *PasswordChange) Change(ctx context.Context, cur CurrentSession, cmd Cha
 		if err := c.d.Accounts.SetPassword(ctx, id, phc, kid); err != nil {
 			return nil, err
 		}
-		revoked, err := c.d.Sessions.RevokeAllExcept(ctx, id, cur.SessionID, session.RevokePasswordChanged)
+		// Flows before sessions (G-5).
+		if _, err := c.d.Flows.CancelOpen(ctx, id, flow.KindSignIn, flow.ClosePasswordChanged); err != nil {
+			return nil, err
+		}
+		revoked, err := c.d.Sessions.RevokeAllExcept(ctx, id, in.Current.SessionID, session.RevokePasswordChanged)
 		if err != nil {
 			return nil, err
 		}
@@ -133,11 +138,11 @@ func (c *PasswordChange) Change(ctx context.Context, cur CurrentSession, cmd Cha
 		if err := c.d.Outbox.Event(ctx, EventPasswordChanged, id, PasswordChanged{AccountID: id, Actor: AccountActor(id)}); err != nil {
 			return nil, err
 		}
-		in.Entry.Details["sessions_revoked"] = revoked
+		in.Details["sessions_revoked"] = revoked
 		if skip != "" {
-			in.Entry.Details["notice_skipped"] = string(skip)
+			in.Details["notice_skipped"] = string(skip)
 		}
-		return nil, c.d.Audit.Write(ctx, in.Entry)
+		return nil, nil
 	})
 }
 

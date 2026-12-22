@@ -372,10 +372,14 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 		if err := e.d.Accounts.ReplaceRecoveryCodes(ctx, la.ID, batch, codes); err != nil {
 			return err
 		}
-		if _, err := e.d.Notices.Send(ctx, la, Notice{Purpose: message.NoticeMFAChanged, Variables: map[string]any{
+		skip, err := e.d.Notices.Send(ctx, la, Notice{Purpose: message.NoticeMFAChanged, Variables: map[string]any{
 			"change": mfaChangeEnrolled, "occurred_at": e.d.Clock.Now().Format(time.RFC3339),
-		}}); err != nil {
+		}})
+		if err != nil {
 			return err
+		}
+		if skip != "" {
+			entry.Details["notice_skipped"] = string(skip)
 		}
 		if err := e.d.Outbox.Event(ctx, EventMFAEnrolled, la.ID, MFAEnrolled{AccountID: la.ID, Via: MFAEnrolledViaSignIn,
 			Actor: AccountActor(la.ID)}); err != nil {

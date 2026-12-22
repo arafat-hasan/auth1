@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"strings"
 	"time"
 
@@ -61,12 +60,15 @@ type ReauthOptions struct {
 //	passed, err := reauth.Password(ctx, req) // limits, throttle, password: no transaction (G-4)
 //	// hash a new password, draw a secret
 //	err = reauth.Do(ctx, passed, func(ctx context.Context, in Reauthenticated) (answer, err error) {
-//		// the operation's writes, under the account lock, and its success audit from in.Entry
+//		// the operation's writes, under the account lock; what its audit adds goes in in.Details
 //	})
 //
-// Whichever part fails, the answer is the same REAUTHENTICATION_REQUIRED; the audit says which
-// part it was, as a code. The password's failures count in the sign-in throttle's bucket of the
-// session's device (TDD-07 §4), the second factor's in factor_failures (L-11).
+// Call both outside any transaction, in one request, and Do once: a failure is counted after the
+// transaction it happened in rolled back, which an outer one would undo.
+//
+// Whichever part fails, the answer is the same REAUTHENTICATION_REQUIRED; the audit's failed
+// detail says which part it was. The password's failures count in the sign-in throttle's bucket of
+// the session's device (TDD-07 §4), the second factor's in factor_failures (L-11).
 type Reauthentication struct {
 	d ReauthDeps
 	o ReauthOptions
@@ -114,10 +116,12 @@ type ReauthRequest struct {
 	Meta    RequestMeta
 	Action  string
 	// Require, if set, refuses an account by whether it has a confirmed TOTP factor
-	// (MFA_STATE_INVALID). It runs before the password is verified and again under the lock.
+	// (MFA_STATE_INVALID). It runs before the password is verified and again under the lock. A
+	// refusal that is no domain error comes back wrapped and unaudited, for errors.Is.
 	Require func(hasTOTP bool) error
-	// Shadow, if set, does the slow work a success does next, so that a wrong password or a
-	// missing second factor takes as long. Its error is the operation's.
+	// Shadow does the slow work a success does next, so that a wrong password or a missing second
+	// factor takes as long. It is required when the caller hashes between Password and Do: without
+	// it the time tells that the password was right. Its error is the operation's.
 	Shadow func(ctx context.Context) error
 }
 
@@ -156,12 +160,14 @@ func (p PasswordPassed) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, p
 func (p PasswordPassed) LogValue() slog.Value { return slog.StringValue(p.String()) }
 
 // Reauthenticated is what Do gives the operation, inside its transaction: the account, locked;
-// the second factor that passed, none for an account without TOTP; and a success audit entry with
-// the details bucket and second_factor, which the operation completes and writes.
+// the caller's session; the second factor that passed, none for an account without TOTP; and the
+// details of the success audit, bucket and second_factor so far, to which the operation may add.
+// Do writes the entry.
 type Reauthenticated struct {
 	Account account.Account
+	Current CurrentSession
 	Second  flow.SecondFactor
-	Entry   AuditEntry
+	Details map[string]any
 }
 
 // The part of a reauthentication that failed, in the audit's failed detail.
@@ -188,14 +194,22 @@ func (r *Reauthentication) entry(req ReauthRequest) AuditEntry {
 // the Origin; L-2, and L-12 when a second factor was sent; the account's status; the caller's
 // session; Require; L-11 for an account with TOTP; the throttle's delay (SIGN_IN_DELAYED); the
 // password. L-11 comes first so that reaching it does not tell that a password was right. A wrong
-// password counts in the bucket and is audited in one transaction that locks no account; a
-// missing second factor counts as a wrong one. Refusals are audited, but for the per-IP limits.
+// password counts in the bucket, in a transaction that locks no account; a missing second factor
+// counts as a wrong one. Refusals are audited, but for the per-IP limits. A second factor that
+// holds none or both kinds is VALIDATION_FAILED before anything else: found later, it would tell
+// that the password was right.
 func (r *Reauthentication) Password(ctx context.Context, req ReauthRequest) (*PasswordPassed, error) {
 	op, e, id := req.Action, r.entry(req), req.Current.AccountID
 	fail := func(err error) (*PasswordPassed, error) {
 		return nil, refuse(ctx, r.d.Audit, r.d.Logger, e, op, err)
 	}
-	if err := r.o.Origins.Check(req.Current.ClientID, req.Meta.Origin); err != nil {
+	if op == "" {
+		return nil, errors.New("reauthentication: the request names no audit action")
+	}
+	if f := req.Proof.SecondFactor; f != nil && f.Kind() == flow.SecondNone {
+		return nil, invalidField("second_factor", domain.FieldRequired)
+	}
+	if err := r.checkOrigin(req.Current, req.Meta); err != nil {
 		return fail(err)
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleSignInIP, req.Meta.IP); err != nil {
@@ -263,10 +277,12 @@ func (r *Reauthentication) Password(ctx context.Context, req ReauthRequest) (*Pa
 		return fail(err)
 	}
 	if !ok {
-		if err := r.wrongPassword(ctx, e, bucket); err != nil {
+		if err := countWrongPassword(ctx, r.d.UnitOfWork, r.d.Throttles, id, bucket, r.o.Throttle); err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		return nil, r.shadowed(ctx, req, reauthenticationRequired())
+		e.Details["failed"] = failedPassword
+		_, err := fail(reauthenticationRequired())
+		return nil, r.shadowed(ctx, req, err)
 	}
 	if hasTOTP && req.Proof.SecondFactor == nil {
 		if _, err := r.d.Factors.Fail(ctx, id, nil); err != nil {
@@ -276,6 +292,7 @@ func (r *Reauthentication) Password(ctx context.Context, req ReauthRequest) (*Pa
 		_, err := fail(reauthenticationRequired())
 		return nil, r.shadowed(ctx, req, err)
 	}
+	req.Proof.CurrentPassword = nil // verified: Do needs the second factor alone
 	return &PasswordPassed{req: req, bucket: bucket, changedAt: cred.ChangedAt}, nil
 }
 
@@ -287,6 +304,32 @@ func (r *Reauthentication) shadowed(ctx context.Context, req ReauthRequest, answ
 		}
 	}
 	return answer
+}
+
+// checkOrigin refuses a request whose Origin is not one of the caller's client (TDD-04 §4.2).
+func (r *Reauthentication) checkOrigin(cur CurrentSession, m RequestMeta) error {
+	return r.o.Origins.Check(cur.ClientID, m.Origin)
+}
+
+// lockCaller locks the caller's account and decides again, under the lock, that it has full
+// access and that the caller's session is live: answer is the refusal. Every step that changes the
+// account for a bearer caller starts its transaction with it.
+func (r *Reauthentication) lockCaller(ctx context.Context, cur CurrentSession) (a account.Account, answer, err error) {
+	a, err = r.d.Accounts.GetForUpdate(ctx, cur.AccountID)
+	if hasCode(err, domain.CodeNotFound) {
+		return account.Account{}, tokenInvalid(), nil
+	} else if err != nil {
+		return account.Account{}, nil, err
+	}
+	if err := fullAccess(a.Status); err != nil {
+		return account.Account{}, err, nil
+	}
+	if _, err := r.session(ctx, cur); hasCode(err, domain.CodeTokenInvalid) {
+		return account.Account{}, err, nil
+	} else if err != nil {
+		return account.Account{}, nil, err
+	}
+	return a, nil, nil
 }
 
 // session reads the caller's session, which must still back its token: else TOKEN_INVALID. It
@@ -302,29 +345,17 @@ func (r *Reauthentication) session(ctx context.Context, cur CurrentSession) (Int
 	return s, nil
 }
 
-// wrongPassword counts the failure in the bucket and audits it, in one transaction that locks no
-// account, as the sign-in does (TDD-02 §5.1 step 5).
-func (r *Reauthentication) wrongPassword(ctx context.Context, e AuditEntry, b account.Bucket) error {
-	e.Outcome = OutcomeFailure
-	e.Details = maps.Clone(e.Details)
-	e.Details["code"], e.Details["failed"] = string(domain.CodeReauthenticationRequired), failedPassword
-	return r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
-		if _, err := r.d.Throttles.Fail(ctx, e.AccountID, b, r.o.Throttle); err != nil {
-			return err
-		}
-		return r.d.Audit.Write(ctx, e)
-	})
-}
-
 // Do is the second half and the operation itself, in one transaction. Under the account lock it
 // checks again the status, the session, that the password has not changed, Require and L-11,
-// verifies the second factor of an account with TOTP, resets the bucket and runs op, which must
-// not lock the caller's session before a flow (G-5).
+// verifies the second factor of an account with TOTP, resets the bucket, runs op and writes the
+// success audit. op must not lock the caller's session before a flow (G-5).
 //
 // op refuses with its answer and fails with its err. Either rolls everything back: a code the
-// request carried was not accepted, and may be used again. A refusal is audited; a wrong code,
-// once rolled back, counts in factor_failures and answers REAUTHENTICATION_REQUIRED even when it
-// is the failure that passes L-11, as RATE_LIMITED would tell that the password was right.
+// request carried was not accepted, and may be used again. Only an answer is audited, so a refusal
+// op got from a port, such as RESEND_TOO_SOON, must be returned as answer; UNAVAILABLE is an err. A
+// wrong code, once rolled back, counts in factor_failures and answers REAUTHENTICATION_REQUIRED even
+// when it is the failure that passes L-11, as RATE_LIMITED would tell that the password was right.
+// Only when other requests reached L-11 since Password is the answer RATE_LIMITED.
 func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ctx context.Context, in Reauthenticated) (answer, err error)) error {
 	var (
 		req    = p.req
@@ -337,14 +368,15 @@ func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ct
 		return e
 	}
 	err := r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
-		a, err := r.d.Accounts.GetForUpdate(ctx, id)
-		if hasCode(err, domain.CodeNotFound) {
-			answer = tokenInvalid()
-			return errRefused
-		} else if err != nil {
+		a, refusal, err := r.lockCaller(ctx, req.Current)
+		if err != nil {
 			return err
+		} else if refusal != nil {
+			answer = refusal
+			return errRefused
 		}
-		in := Reauthenticated{Account: a, Second: flow.SecondNone, Entry: details(r.entry(req))}
+		e := details(r.entry(req))
+		in := Reauthenticated{Account: a, Current: req.Current, Second: flow.SecondNone, Details: e.Details}
 		if failed, answer, err = r.recheck(ctx, p, a, &in); err != nil {
 			return err
 		} else if answer != nil {
@@ -353,13 +385,13 @@ func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ct
 		if err := r.d.Throttles.Reset(ctx, id, p.bucket); err != nil {
 			return err
 		}
-		in.Entry.Details["second_factor"] = secondFactorName(in.Second)
+		in.Details["second_factor"] = secondFactorName(in.Second)
 		if answer, err = op(ctx, in); err != nil {
 			return err
 		} else if answer != nil {
 			return errRefused
 		}
-		return nil
+		return r.d.Audit.Write(ctx, e)
 	})
 	switch {
 	case err == nil:
@@ -379,17 +411,9 @@ func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ct
 	return refuse(ctx, r.d.Audit, r.d.Logger, e, req.Action, answer)
 }
 
-// recheck decides p again on the locked account a and verifies its second factor into in. It
-// returns the refusal, with the part that failed when that is REAUTHENTICATION_REQUIRED.
+// recheck decides p again on the account a, as lockCaller locked it, and verifies its second factor
+// into in. It returns the refusal, with the part that failed when that is REAUTHENTICATION_REQUIRED.
 func (r *Reauthentication) recheck(ctx context.Context, p *PasswordPassed, a account.Account, in *Reauthenticated) (failed string, answer, err error) {
-	if err := fullAccess(a.Status); err != nil {
-		return "", err, nil
-	}
-	if _, err := r.session(ctx, p.req.Current); hasCode(err, domain.CodeTokenInvalid) {
-		return "", err, nil
-	} else if err != nil {
-		return "", nil, err
-	}
 	cred, err := r.d.Accounts.PasswordCredential(ctx, a.ID)
 	if err != nil {
 		return "", nil, err

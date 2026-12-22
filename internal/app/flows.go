@@ -54,6 +54,11 @@ type Flows interface {
 	Complete(ctx context.Context, id uuid.UUID) error
 	// Cancel is Complete for a flow cancelled with reason.
 	Cancel(ctx context.Context, id uuid.UUID, reason flow.CloseReason) error
+	// CancelOpen cancels every open flow of kind that the account has, with reason ("expired" for
+	// one past expires_at), erasing their pending secrets and closing their challenges with theirs
+	// in one statement (I-5), and returns how many it cancelled. The account must be locked, and no
+	// session yet (G-5).
+	CancelOpen(ctx context.Context, accountID uuid.UUID, kind flow.Kind, reason flow.CloseReason) (int, error)
 	// FailAttempt counts a wrong second-factor code on f, as a finder returned it (L-10,
 	// TDD-07 §3): attempts + 1 while the flow is open, before expires_at, of the same account and
 	// under the same handle, and below maxAttempts. The attempt that reaches maxAttempts cancels

@@ -402,3 +402,48 @@ func TestLockFlowOtherAccount(t *testing.T) {
 	})
 	checkCode(t, err, domain.CodeChallengeClosed)
 }
+
+// TestCancelOpen: every open flow of the kind closes with the reason, one past expires_at as
+// expired; other kinds, other accounts and closed flows stay as they are.
+func TestCancelOpen(t *testing.T) {
+	t.Parallel()
+	e := flowsDB(t)
+	acc, other := e.flowAccount(t), e.flowAccount(t)
+	a, b := e.newFlow(acc, flow.KindSignIn, handle("a")), e.newFlow(acc, flow.KindSignIn, handle("b"))
+	stale, done := e.newFlow(acc, flow.KindSignIn, handle("stale")), e.newFlow(acc, flow.KindSignIn, handle("done"))
+	kind, stranger := e.newFlow(acc, flow.KindPhoneChange, handle("phone")), e.newFlow(other, flow.KindSignIn, handle("other"))
+	for _, f := range []flow.NewFlow{a, b, stale, done, kind, stranger} {
+		e.open(t, f)
+	}
+	e.exec(t, "UPDATE flows SET expires_at = now() - interval '1 minute' WHERE id = ?", stale.ID)
+	e.exec(t, "UPDATE flows SET completed_at = now(), pending_secret = NULL WHERE id = ?", done.ID)
+
+	cancel := func(ctx context.Context) (int, error) {
+		return e.flows.CancelOpen(ctx, acc, flow.KindSignIn, flow.ClosePasswordChanged)
+	}
+	if _, err := cancel(t.Context()); !errors.Is(err, postgres.ErrNoTransaction) {
+		t.Errorf("outside a transaction: %v, want ErrNoTransaction", err)
+	}
+	if err := e.uow.Do(t.Context(), func(ctx context.Context) error { _, err := cancel(ctx); return err }); !errors.Is(err, postgres.ErrLockOrder) {
+		t.Errorf("without the account lock: %v, want ErrLockOrder", err)
+	}
+	e.locked(t, kind, func(ctx context.Context, _ flow.Flow) error {
+		n, err := cancel(ctx)
+		if n != 3 {
+			t.Errorf("cancelled %d, want 3", n)
+		}
+		return err
+	})
+	for name, w := range map[string]struct {
+		f         flow.NewFlow
+		cancelled bool
+		reason    string
+	}{
+		"first": {a, true, "password_changed"}, "second": {b, true, "password_changed"}, "stale": {stale, true, "expired"},
+		"completed": {done, false, ""}, "another kind": {kind, false, ""}, "another account": {stranger, false, ""},
+	} {
+		if cancelled, _, reason, pending := e.flowCols(t, w.f.ID); cancelled != w.cancelled || reason != w.reason || (cancelled && pending != nil) {
+			t.Errorf("%s: cancelled %t, reason %q, secret kept %t", name, cancelled, reason, pending != nil)
+		}
+	}
+}

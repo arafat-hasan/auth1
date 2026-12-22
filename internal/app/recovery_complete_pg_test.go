@@ -492,3 +492,20 @@ func TestRecoveryLeaksNothing(t *testing.T) {
 		}
 	}
 }
+
+// TestCompleteEndsSignIns: a sign-in that passed the old password and waits for its second factor
+// cannot end in a session after the reset.
+func TestCompleteEndsSignIns(t *testing.T) {
+	t.Parallel()
+	e := newRecoveryEnv(t)
+	step := e.password(t, "web", "")
+	token, s := e.started(t, mfaEmail)
+	if err := e.complete(t, s.FlowID, token, newPassword, recoveryValue(mfaCodes[0]), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, cancelled, reason, _ := e.flowState(t, step.FlowID); !cancelled || reason != "password_changed" {
+		t.Errorf("flow cancelled %t (%s), want password_changed", cancelled, reason)
+	}
+	_, err := e.second(t, step.Handle, totpValue(e.totpNow()))
+	wantCode(t, err, domain.CodeChallengeClosed)
+}

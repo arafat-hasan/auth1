@@ -92,7 +92,7 @@ signing in through its device bucket.
 **Native clients** (`refresh_transport: body`) get no device cookie, any cookie they send is ignored, and they always use `untrusted`. *(to be detailed: a device token in
 the body for native clients)*
 
-**Reauthentication** (TDD-03 §5.1) uses the same buckets, but takes the device from the caller's session rather than from the cookie: `device:<device_id>` when the session has one, else `untrusted` (a native client's). So failed sign-ins from elsewhere do not keep the owner from changing the password.
+**Reauthentication** (TDD-03 §5.1) uses the same buckets, but takes the device from the caller's session rather than from the cookie: `device:<device_id>` when the session has one, else `untrusted` (a native client's). So, on a session with a device, failed sign-ins from elsewhere do not keep the owner from changing the password. A native client's session shares `untrusted` with them, and can be delayed.
 
 **A success** resets the bucket used. A password reset resets all of A's buckets.
 

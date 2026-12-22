@@ -86,8 +86,8 @@ func TestReauthNeedsSecondFactor(t *testing.T) {
 	}
 }
 
-// TestReauthSameAnswer: whichever part failed, the answer is the same; only the audit's code
-// says which, and neither it nor the log holds a value (G-6).
+// TestReauthSameAnswer: whichever part failed, the answer is the same; only the audit's failed
+// detail says which, and neither it nor the log holds a value (G-6).
 func TestReauthSameAnswer(t *testing.T) {
 	t.Parallel()
 	e := newReauthEnv(t)
@@ -256,6 +256,13 @@ func TestReauthRaces(t *testing.T) {
 		if n := e.bucketFailures(t, e.plainID, bucket); n != 0 {
 			t.Errorf("%s: counted as a wrong password", tc.name)
 		}
+		var failed any
+		if tc.code == domain.CodeReauthenticationRequired {
+			failed = "password_changed"
+		}
+		if a := e.last(t, testAction); a["code"] != string(tc.code) || a["failed"] != failed {
+			t.Errorf("%s: audit %v, want code %s, failed %v", tc.name, a, tc.code, failed)
+		}
 	}
 	// The first call refuses a session and an account that changed before it, hashing nothing.
 	runs := e.hasher.runs()
@@ -291,6 +298,9 @@ func TestReauthFactorConfirmedMeanwhile(t *testing.T) {
 	checkDomainCode(t, "factor confirmed meanwhile", e.reauth.Do(t.Context(), passed, neverRun(t)), domain.CodeReauthenticationRequired)
 	if n := e.failures(t, e.plainID); n != 1 {
 		t.Errorf("factor_failures = %d, want 1", n)
+	}
+	if a := e.last(t, testAction); a["failed"] != "second_factor_missing" {
+		t.Errorf("audit %v, want failed second_factor_missing", a)
 	}
 }
 
@@ -475,5 +485,125 @@ func TestReauthPrints(t *testing.T) {
 		if out := printed(v); strings.Contains(out, mfaPassword) || strings.Contains(out, string(code)) || strings.Contains(out, "phc:") {
 			t.Errorf("%T prints a secret: %s", v, out)
 		}
+	}
+}
+
+// TestReauthVerifyIPLimit: past L-12 a request with a second factor is refused before any hash,
+// uncounted and unaudited; one without a factor is not under L-12.
+func TestReauthVerifyIPLimit(t *testing.T) {
+	t.Parallel()
+	e := newReauthEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	e.exhaust(t, app.RuleVerifyIP)
+	e.refused(t, "past L-12", cur, proof(mfaPassword, totpValue(e.totpNow())), domain.CodeRateLimited)
+	if n, a := e.failures(t, e.accountID), e.audits(t, testAction); n != 0 || len(a) != 0 || e.hasher.runs() != 0 {
+		t.Errorf("%d failures, audits %v, %d hashes; want none", n, a, e.hasher.runs())
+	}
+	plain, _ := e.browser(t, e.plainID)
+	e.mustRun(t, "without a factor", plain, proof(mfaPassword))
+}
+
+// TestReauthBadRequest: a second factor holding none or both kinds, and a request without an audit
+// action, are refused before anything is checked, whether or not the password is right.
+func TestReauthBadRequest(t *testing.T) {
+	t.Parallel()
+	e := newReauthEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	for _, pw := range []string{mfaPassword, "nope"} {
+		for _, v := range []app.SecondFactorValue{{}, {TOTP: e.totpNow(), RecoveryCode: flow.Secret(mfaCodes[0])}} {
+			e.refused(t, "malformed factor", cur, proof(pw, v), domain.CodeValidationFailed)
+		}
+		_, err := e.reauth.Password(t.Context(), app.ReauthRequest{Current: cur, Proof: proof(pw), Meta: app.RequestMeta{IP: mfaIP}})
+		if de := (*domain.Error)(nil); err == nil || errors.As(err, &de) {
+			t.Errorf("no action: %v, want a plain error", err)
+		}
+	}
+	if e.hasher.runs() != 0 || e.failures(t, e.accountID) != 0 {
+		t.Errorf("%d hashes, %d failures; want none", e.hasher.runs(), e.failures(t, e.accountID))
+	}
+}
+
+// TestReauthBrokenHash: a stored hash that cannot be verified is a fault naming the account, not a
+// wrong password.
+func TestReauthBrokenHash(t *testing.T) {
+	t.Parallel()
+	e := newReauthEnv(t)
+	cur, bucket := e.browser(t, e.plainID)
+	for _, fault := range []error{app.ErrPasswordHashInvalid, app.ErrPepperKeyUnknown} {
+		e.hasher.err = fault
+		if _, err := e.run(t, cur, proof(mfaPassword)); !errors.Is(err, fault) || hasDomainCode(err, domain.CodeReauthenticationRequired) {
+			t.Errorf("%v: %v, want the fault", fault, err)
+		}
+		if !strings.Contains(e.logs.String(), fault.Error()) || !strings.Contains(e.logs.String(), "account_id="+e.plainID.String()) {
+			t.Errorf("%v: the log does not name the fault and the account", fault)
+		}
+	}
+	if n, a := e.bucketFailures(t, e.plainID, bucket), e.audits(t, testAction); n != 0 || len(a) != 0 {
+		t.Errorf("%d failures, audits %v; want none", n, a)
+	}
+}
+
+// TestReauthCountsWithoutAudit: a failure whose audit entry cannot be written is counted and
+// answered as any other, so that a broken audit neither lifts the throttle nor tells which part
+// was wrong.
+func TestReauthCountsWithoutAudit(t *testing.T) {
+	t.Parallel()
+	e := newReauthEnv(t)
+	cur, bucket := e.browser(t, e.accountID)
+	e.breakAudit(t, "failure")
+	e.refused(t, "wrong password", cur, proof("nope"), domain.CodeReauthenticationRequired)
+	e.refused(t, "missing factor", cur, proof(mfaPassword), domain.CodeReauthenticationRequired)
+	if b, f := e.bucketFailures(t, e.accountID, bucket), e.failures(t, e.accountID); b != 1 || f != 1 {
+		t.Errorf("bucket %d, factor %d; want 1 and 1", b, f)
+	}
+	if !strings.Contains(e.logs.String(), "audit write failed") {
+		t.Error("the lost entries are not logged")
+	}
+}
+
+// TestReauthCountsAfterDisconnect: a client that goes away once its guess is judged does not keep
+// it from being counted and audited.
+func TestReauthCountsAfterDisconnect(t *testing.T) {
+	t.Parallel()
+	e := newReauthEnv(t)
+	cur, bucket := e.browser(t, e.accountID)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.hasher.onVerify = cancel
+	_, err := e.reauth.Password(ctx, app.ReauthRequest{Current: cur, Proof: proof("nope"), Meta: app.RequestMeta{IP: mfaIP}, Action: testAction})
+	checkDomainCode(t, "wrong password", err, domain.CodeReauthenticationRequired)
+	e.hasher.onVerify = nil
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	d := e.rdeps
+	d.UnitOfWork = hookUoW{UnitOfWork: d.UnitOfWork, after: cancel}
+	reauth, err := app.NewReauthentication(d, e.ropts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed, err := reauth.Password(ctx, app.ReauthRequest{Current: cur, Proof: proof(mfaPassword, totpValue(e.wrongTOTP())),
+		Meta: app.RequestMeta{IP: mfaIP}, Action: testAction})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDomainCode(t, "wrong factor", reauth.Do(ctx, passed, neverRun(t)), domain.CodeReauthenticationRequired)
+	if b, f, a := e.bucketFailures(t, e.accountID, bucket), e.failures(t, e.accountID), len(e.audits(t, testAction)); b != 1 || f != 1 || a != 2 {
+		t.Errorf("bucket %d, factor %d, audits %d; want 1, 1 and 2", b, f, a)
+	}
+}
+
+// TestReauthAuditFails: an operation whose success cannot be audited does not commit.
+func TestReauthAuditFails(t *testing.T) {
+	t.Parallel()
+	e := newReauthEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	e.breakAudit(t, "success")
+	before := tables(t, e.su)
+	if _, err := e.run(t, cur, proof(mfaPassword, recoveryValue(mfaCodes[0]))); err == nil {
+		t.Error("the operation succeeded unaudited")
+	}
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+		t.Errorf("it wrote (-before +after):\n%s", diff)
 	}
 }

@@ -328,7 +328,7 @@ func (r *Sessions) revokeAccount(ctx context.Context, op string, accountID, keep
 	return int(n), nil
 }
 
-// IntrospectSession implements app.IntrospectionStore (introspection and bearer requests): the
+// IntrospectSession implements app.IntrospectionStore (introspection, bearer requests and reauthentication): the
 // session and its account's status in one statement on primary keys, with no lock, live judged
 // at the database's now().
 func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.IntrospectedSession, bool, error) {

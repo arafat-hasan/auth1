@@ -85,11 +85,11 @@ func TestPurposes(t *testing.T) {
 func TestCloseReasons(t *testing.T) {
 	t.Parallel()
 
-	want := []CloseReason{"replaced", "expired", "account_closed", "attempts"}
+	want := []CloseReason{"replaced", "expired", "account_closed", "attempts", "password_changed"}
 	if diff := cmp.Diff(want, CloseReasons()); diff != "" {
 		t.Errorf("CloseReasons() (-want +got):\n%s", diff)
 	}
-	constants := []CloseReason{CloseReplaced, CloseExpired, CloseAccountClosed, CloseAttempts}
+	constants := []CloseReason{CloseReplaced, CloseExpired, CloseAccountClosed, CloseAttempts, ClosePasswordChanged}
 	if diff := cmp.Diff(want, constants); diff != "" {
 		t.Errorf("constants (-want +got):\n%s", diff)
 	}

@@ -71,7 +71,7 @@ mfa:
     label: email                          # email | display_name | none
     skew_steps: 1                         # floor: at most 2; accepted 30-second steps either side
   recovery_codes: 10                      # recovery codes issued at a time
-  attempts_per_flow: 5                    # wrong second-factor codes before a sign-in flow closes
+  attempts_per_flow: 5                    # wrong codes before a sign-in or TOTP-replacement flow closes
   sign_in_flow_ttl: 10m                   # time to give the second factor
   replacement_flow_ttl: 10m               # time to confirm a new authenticator
 
@@ -150,7 +150,7 @@ service_auth:
 
 rate_limits:
   global_ip:          { limit: 600, window: 1m }   # every request, per IP
-  sign_in_ip:         { limit: 30, window: 5m }    # sign-in attempts per IP
+  sign_in_ip:         { limit: 30, window: 5m }    # sign-in attempts and reauthentications per IP
   registration_ip:    { limit: 5, window: 1h }     # registrations per IP
   reset_ip:           { limit: 10, window: 1h }    # reset requests per IP
   reset_account:      { limit: 3, window: 1h }     # reset requests per account

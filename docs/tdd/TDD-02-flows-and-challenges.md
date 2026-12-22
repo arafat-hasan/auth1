@@ -36,7 +36,7 @@ here match `api/openapi.yaml`, which is the final word on shapes.
 - **Opening** a flow draws a 256-bit handle (base64url, 43 characters) and stores its SHA-256.
 - **Opening a flow of the same kind** for the same account cancels the previous open one (`close_reason = 'replaced'`, or `expired` when it is past `expires_at` and the expiry job (§2.5) has not closed it yet), except `sign_in`, where several may be open (several devices).
 - **Finding** a flow: `SELECT … FROM flows WHERE id = $1 AND handle_hash = sha256($2) AND completed_at IS NULL AND cancelled_at IS NULL AND expires_at > now() FOR UPDATE`. No match answers `CHALLENGE_CLOSED`; the answer is the same for an unknown id, a wrong handle and an expired flow.
-- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`), and closes the flow's open challenges (§2.3).
+- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`), and closes the flow's open challenges (§2.3).
 
 The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) are in TDD-01 §4.
 
@@ -190,7 +190,7 @@ On success, in the same transaction:
 2. Find the account through a **verified, current** identifier of that type. If none matches, verify against the dummy hash and answer `INVALID_CREDENTIALS`.
 3. Read the device cookie (TDD-07 §4), choose the throttle bucket, and refuse with `SIGN_IN_DELAYED` while it is delayed.
 4. Verify the Argon2id hash, outside a transaction.
-5. **On failure** `[tx]`: increment the bucket's failures, set its delay, and audit. Answer `INVALID_CREDENTIALS`.
+5. **On failure** `[tx]`: increment the bucket's failures and set its delay; then audit, outside the transaction, so that an entry that cannot be written does not leave the failure uncounted. Both are written even when the client has disconnected. Answer `INVALID_CREDENTIALS`.
 6. **On success**, by status:
    - `deleted`: answer `INVALID_CREDENTIALS`.
    - `pending`: answer `REGISTRATION_INCOMPLETE`.
@@ -243,6 +243,7 @@ after the first factor alone or after the second:
       - decide the proof again; a different one is `CHALLENGE_CLOSED`;
       - store the hash;
       - consume the challenge and complete the flow;
+      - cancel the account's open `sign_in` flows (`password_changed`): each passed the old password;
       - revoke every session and clear the sign-in throttles (TDD-07 §4);
       - leave the status and the TOTP factor unchanged;
       - send the `notice_password_changed` notice with `how: reset` (TDD-06 §7);

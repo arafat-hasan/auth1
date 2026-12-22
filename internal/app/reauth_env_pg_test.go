@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -28,7 +29,9 @@ type countingHasher struct {
 	mu                    sync.Mutex
 	verify, dummy, hashed int
 	err                   error
+	dummyErr, hashErr     error  // when set, fail VerifyDummy and Hash alone
 	onHash                func() // when set, Hash calls it first
+	onVerify              func() // when set, Verify calls it last
 }
 
 func (h *countingHasher) call(ctx context.Context, n *int) error {
@@ -45,11 +48,14 @@ func (h *countingHasher) Verify(ctx context.Context, phc, _ string, pw []byte) (
 	if err := h.call(ctx, &h.verify); err != nil {
 		return false, false, err
 	}
+	if h.onVerify != nil {
+		h.onVerify()
+	}
 	return phc == "phc:"+string(pw), false, nil
 }
 
 func (h *countingHasher) VerifyDummy(ctx context.Context, _ []byte) (bool, error) {
-	return false, h.call(ctx, &h.dummy)
+	return false, errors.Join(h.call(ctx, &h.dummy), h.dummyErr)
 }
 
 func (h *countingHasher) Hash(ctx context.Context, pw []byte) (string, string, error) {
@@ -58,6 +64,9 @@ func (h *countingHasher) Hash(ctx context.Context, pw []byte) (string, string, e
 	}
 	if err := h.call(ctx, &h.hashed); err != nil {
 		return "", "", err
+	}
+	if h.hashErr != nil {
+		return "", "", h.hashErr
 	}
 	return "phc:" + string(pw), "1", nil
 }
@@ -143,9 +152,9 @@ func (e *reauthEnv) run(t *testing.T, cur app.CurrentSession, p app.ReauthProof)
 	if err != nil {
 		return false, err
 	}
-	err = e.reauth.Do(t.Context(), passed, func(ctx context.Context, in app.Reauthenticated) (answer, err error) {
+	err = e.reauth.Do(t.Context(), passed, func(context.Context, app.Reauthenticated) (answer, err error) {
 		ran = true
-		return nil, e.audit.Write(ctx, in.Entry)
+		return nil, nil
 	})
 	return ran, err
 }
@@ -170,4 +179,48 @@ func (e *reauthEnv) count(t *testing.T, query string, args ...any) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// hookUoW calls before and after, when set, around each transaction.
+type hookUoW struct {
+	app.UnitOfWork
+	before, after func()
+}
+
+func (u hookUoW) Do(ctx context.Context, fn func(ctx context.Context) error) error {
+	if u.before != nil {
+		u.before()
+	}
+	err := u.UnitOfWork.Do(ctx, fn)
+	if u.after != nil {
+		u.after()
+	}
+	return err
+}
+
+// exhaust uses up rule for the tests' address.
+func (e *reauthEnv) exhaust(t *testing.T, rule app.Rule) {
+	t.Helper()
+	for range 2000 {
+		if err := e.deps.Limits.CheckIP(t.Context(), rule, mfaIP); err != nil {
+			return
+		}
+	}
+	t.Fatalf("%s is not exhausted", rule)
+}
+
+// breakAudit makes every audit entry of outcome fail to be written.
+func (e *reauthEnv) breakAudit(t *testing.T, outcome string) {
+	t.Helper()
+	e.exec(t, "ALTER TABLE auth_audit ADD CONSTRAINT broken CHECK (outcome <> '"+outcome+"') NOT VALID")
+}
+
+// last is the action's last audit entry.
+func (e *reauthEnv) last(t *testing.T, action string) map[string]any {
+	t.Helper()
+	a := e.audits(t, action)
+	if len(a) == 0 {
+		t.Fatalf("no %s audit", action)
+	}
+	return a[len(a)-1]
 }

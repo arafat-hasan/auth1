@@ -302,6 +302,11 @@ func TestValidateRules(t *testing.T) {
 			c.Clients[0].Origins = []string{"https://a.example.test", "http://b.example.test"}
 		}, want: []string{"clients[0].origins[1]"}, devRelaxed: true},
 
+		// Values that would refuse every second step, or issue no recovery code.
+		{name: "no sign-in flow lifetime", change: func(c *Config) { c.MFA.SignInFlowTTL = 0 }, want: []string{"mfa.sign_in_flow_ttl"}},
+		{name: "no replacement flow lifetime", change: func(c *Config) { c.MFA.ReplacementFlowTTL = 0 }, want: []string{"mfa.replacement_flow_ttl"}},
+		{name: "no recovery codes", change: func(c *Config) { c.MFA.RecoveryCodes = 0 }, want: []string{"mfa.recovery_codes"}},
+
 		// Origins and JWKS URIs: http only in development.
 		{name: "origin with a path", change: func(c *Config) { c.Clients[0].Origins = []string{"https://a.example.test/login"} },
 			want: []string{"clients[0].origins[0]"}},

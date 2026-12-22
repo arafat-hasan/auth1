@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
@@ -32,8 +33,8 @@ var changePolicy = password.Policy{MinLength: 12, MaxLength: 128}
 func newChangeEnv(t *testing.T) *changeEnv {
 	t.Helper()
 	e := &changeEnv{reauthEnv: newReauthEnv(t)}
-	e.cdeps = app.PasswordChangeDeps{Reauth: e.reauth, Accounts: e.accounts, Sessions: e.sessions, Notices: e.deps.Notices,
-		Outbox: postgres.NewOutbox(e.db, system.UUIDv7{}), Audit: e.audit, Hasher: e.hasher, Registry: e.deps.Registry, Clock: e.clock}
+	e.cdeps = app.PasswordChangeDeps{Reauth: e.reauth, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Notices: e.deps.Notices,
+		Outbox: postgres.NewOutbox(e.db, system.UUIDv7{}), Hasher: e.hasher, Registry: e.deps.Registry, Clock: e.clock}
 	var err error
 	if e.change, err = app.NewPasswordChange(e.cdeps, changePolicy); err != nil {
 		t.Fatal(err)
@@ -55,7 +56,7 @@ func (e *changeEnv) hash(t *testing.T, id uuid.UUID) string {
 	return pc.Hash
 }
 
-// reasons returns the sessions' revoke_reason by id, "" while live.
+// reason returns the session's revoke_reason, "" while live.
 func (e *changeEnv) reason(t *testing.T, cur app.CurrentSession) string {
 	t.Helper()
 	var r string
@@ -198,10 +199,17 @@ func TestChangePasswordRace(t *testing.T) {
 		wg   sync.WaitGroup
 		errs [2]error
 		pws  = [2]string{newPassword + " one", newPassword + " two"}
-		both sync.WaitGroup
 	)
-	both.Add(2)
-	e.hasher.onHash = func() { both.Done(); both.Wait() } // both have verified the password by now
+	arrived, both := make(chan struct{}, 2), make(chan struct{})
+	go func() { <-arrived; <-arrived; close(both) }()
+	e.hasher.onHash = func() { // both have verified the password by now
+		arrived <- struct{}{}
+		select {
+		case <-both:
+		case <-time.After(30 * time.Second):
+			t.Error("the other change never reached its hash")
+		}
+	}
 	for i := range 2 {
 		wg.Go(func() { errs[i] = e.to(t, cur, proof(mfaPassword), pws[i]) })
 	}
@@ -266,5 +274,56 @@ func TestNewPasswordChangeRefuses(t *testing.T) {
 	cmd := app.ChangePassword{Proof: proof(mfaPassword), NewPassword: flow.Secret(newPassword)}
 	if out := printed(cmd); strings.Contains(out, mfaPassword) || strings.Contains(out, newPassword) {
 		t.Errorf("ChangePassword prints a secret: %s", out)
+	}
+}
+
+// TestChangePasswordEndsSignIns: a sign-in that passed the old password and waits for its second
+// step cannot end in a session, or enrol a factor, after the change.
+func TestChangePasswordEndsSignIns(t *testing.T) {
+	t.Parallel()
+	e := newChangeEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	step := e.password(t, "web", "")
+	if err := e.to(t, cur, proof(mfaPassword, recoveryValue(mfaCodes[0])), newPassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, cancelled, reason, _ := e.flowState(t, step.FlowID); !cancelled || reason != "password_changed" {
+		t.Errorf("flow cancelled %t (%s), want password_changed", cancelled, reason)
+	}
+	_, err := e.second(t, step.Handle, totpValue(e.totpNow()))
+	checkDomainCode(t, "second factor", err, domain.CodeChallengeClosed)
+
+	plain, _ := e.browser(t, e.plainID)
+	fresh, begun := e.enrolStep(t), e.started(t) // before and after the enrolment's start
+	if err := e.to(t, plain, proof(mfaPassword), newPassword); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.enrol.Start(t.Context(), app.StartEnrolment{Handle: fresh.Handle, IP: mfaIP})
+	checkDomainCode(t, "start enrolment", err, domain.CodeChallengeClosed)
+	_, err = e.confirm(t, begun.step.Handle, e.code(begun.raw, 0))
+	checkDomainCode(t, "confirm enrolment", err, domain.CodeChallengeClosed)
+	if n := e.count(t, "SELECT count(*) FROM totp_factors WHERE account_id = ? AND confirmed_at IS NOT NULL", e.plainID); n != 0 {
+		t.Error("the old password enrolled a second factor")
+	}
+}
+
+// TestChangePasswordOverloaded: no slot for the second hash is ErrOverloaded whether or not the
+// password was right, and changes nothing.
+func TestChangePasswordOverloaded(t *testing.T) {
+	t.Parallel()
+	e := newChangeEnv(t)
+	cur, _ := e.browser(t, e.accountID)
+	e.hasher.dummyErr, e.hasher.hashErr = app.ErrOverloaded, app.ErrOverloaded
+	for name, p := range map[string]app.ReauthProof{
+		"wrong password": proof("nope", totpValue(e.totpNow())),
+		"missing factor": proof(mfaPassword),
+		"right":          proof(mfaPassword, totpValue(e.totpNow())),
+	} {
+		if err := e.to(t, cur, p, newPassword); !errors.Is(err, app.ErrOverloaded) {
+			t.Errorf("%s: %v, want ErrOverloaded", name, err)
+		}
+	}
+	if e.hash(t, e.accountID) != "phc:"+mfaPassword {
+		t.Error("the password changed")
 	}
 }

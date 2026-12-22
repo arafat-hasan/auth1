@@ -351,23 +351,34 @@ func (s *SignIn) unknown(ctx context.Context, e AuditEntry, op string, password 
 	return s.fail(ctx, e, op, invalidCredentials())
 }
 
-// wrongPassword counts the failure in the bucket and audits it, in one transaction that locks no
-// account (TDD-02 §5.1 step 5), and answers INVALID_CREDENTIALS.
+// wrongPassword counts the failure in the bucket, then audits it (TDD-02 §5.1 step 5), and answers
+// INVALID_CREDENTIALS.
 func (s *SignIn) wrongPassword(ctx context.Context, e AuditEntry, op string, accountID uuid.UUID, b account.Bucket) error {
-	answer := invalidCredentials()
-	e.Outcome = OutcomeFailure
-	e.Details = maps.Clone(e.Details)
-	e.Details["code"] = string(domain.CodeInvalidCredentials)
-	err := s.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
-		if _, err := s.d.Throttles.Fail(ctx, accountID, b, s.o.Throttle); err != nil {
-			return err
-		}
-		return s.d.Audit.Write(ctx, e)
-	})
-	if err != nil {
+	if err := countWrongPassword(ctx, s.d.UnitOfWork, s.d.Throttles, accountID, b, s.o.Throttle); err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
-	return answer
+	return s.fail(ctx, e, op, invalidCredentials())
+}
+
+// countWrongPassword counts a wrong password in the account's bucket, in a transaction of its own
+// that locks no account. The audit is not part of it: an entry that cannot be written must not
+// leave the guess uncounted.
+func countWrongPassword(ctx context.Context, uow UnitOfWork, throttles SignInThrottles, accountID uuid.UUID, b account.Bucket, p account.ThrottlePolicy) error {
+	ctx, cancel := outlive(ctx)
+	defer cancel()
+	return uow.Do(ctx, func(ctx context.Context) error {
+		_, err := throttles.Fail(ctx, accountID, b, p)
+		return err
+	})
+}
+
+// outliveTimeout bounds what is written after its request ended.
+const outliveTimeout = 5 * time.Second
+
+// outlive is ctx without its end, for the few statements that count and audit a failed guess: a
+// client that disconnects once its guess is judged must not leave it uncounted.
+func outlive(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), outliveTimeout)
 }
 
 // decide applies SDD §8.1 and the client's roles to a: nil when the sign-in goes on, else the
@@ -509,8 +520,8 @@ func (s *SignIn) fail(ctx context.Context, e AuditEntry, op string, err error) e
 
 // refuse answers an operation that did not go through: a domain error is audited outside any
 // transaction with its code and returned alone, but for ErrOverloaded, which is returned
-// unaudited; any other error is returned wrapped with op, unaudited. An audit entry that cannot
-// be written is logged, and the refusal stands.
+// unaudited; any other error is returned wrapped with op, unaudited. The entry is written even when
+// the request has ended; one that cannot be written is logged, and the refusal stands.
 func refuse(ctx context.Context, audit AuditWriter, logger *slog.Logger, e AuditEntry, op string, err error) error {
 	if errors.Is(err, ErrOverloaded) {
 		return err // a server condition, not a refusal: no audit rows while overloaded
@@ -525,7 +536,9 @@ func refuse(ctx context.Context, audit AuditWriter, logger *slog.Logger, e Audit
 		e.Details = map[string]any{}
 	}
 	e.Details["code"] = string(de.Code)
-	if aerr := audit.Write(ctx, e); aerr != nil {
+	actx, cancel := outlive(ctx)
+	defer cancel()
+	if aerr := audit.Write(actx, e); aerr != nil {
 		logger.LogAttrs(ctx, slog.LevelError, "audit write failed", slog.String("action", e.Action),
 			slog.String("code", string(de.Code)), slog.String("account_id", e.AccountID.String()),
 			slog.String("client_id", e.ClientID), slog.String("error", aerr.Error()))

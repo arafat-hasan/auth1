@@ -253,6 +253,8 @@ func (v *validator) ranges() {
 		"service_auth.client_credentials.token_ttl": c.ServiceAuth.ClientCredentials.TokenTTL,
 		"database.acquire_timeout":                  c.Database.AcquireTimeout,
 		"passwords.argon2.queue_timeout":            c.Passwords.Argon2.QueueTimeout,
+		"mfa.sign_in_flow_ttl":                      c.MFA.SignInFlowTTL,
+		"mfa.replacement_flow_ttl":                  c.MFA.ReplacementFlowTTL,
 		"otp.ttl":                                   c.OTP.TTL,
 		"otp.resend_after":                          c.OTP.ResendAfter,
 		"links.verification_ttl":                    c.Links.VerificationTTL,
@@ -276,6 +278,9 @@ func (v *validator) ranges() {
 	}
 	if c.OTP.MaxSendsPerHour == 0 {
 		v.add("otp.max_sends_per_hour", "must be above 0") // else no code is ever sent (TDD-07 L-7)
+	}
+	if c.MFA.RecoveryCodes == 0 {
+		v.add("mfa.recovery_codes", "must be above 0")
 	}
 	if c.Outbox.BatchSize == 0 {
 		v.add("outbox.batch_size", "must be above 0")

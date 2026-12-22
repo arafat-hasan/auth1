@@ -21,7 +21,7 @@ func (a *API) WithPasswordChange(p PasswordChange) { a.passwordChange = p }
 type MyTOTP interface {
 	StartReplacement(ctx context.Context, cur app.CurrentSession, p app.ReauthProof, meta app.RequestMeta) (app.TOTPReplacement, error)
 	ConfirmReplacement(ctx context.Context, cur app.CurrentSession, cmd app.ConfirmReplacement) error
-	RegenerateRecoveryCodes(ctx context.Context, cur app.CurrentSession, p app.ReauthProof, meta app.RequestMeta) ([]string, error)
+	RegenerateRecoveryCodes(ctx context.Context, cur app.CurrentSession, p app.ReauthProof, meta app.RequestMeta) (app.RecoveryCodes, error)
 }
 
 // WithMyTOTP mounts m for the TOTP replacement and the recovery-code regeneration. Without it

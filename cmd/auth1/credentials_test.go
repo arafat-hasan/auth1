@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -101,8 +102,10 @@ func TestT32SensitiveOperationsThroughAPI(t *testing.T) {
 			t.Errorf("%s: factor_failures = %d, want %d", op.path, n, 2*(i+1))
 		}
 	}
-	// Each code once, in rising steps within the skew (I-19).
-	s.me(t, tok, replaceTOTPPath, proofJSON(regPassword, totpFactor(totpCode(-1)))).want(t, http.StatusOK, "")
+	// Each code once, in rising steps within the skew (I-19). None is of the step before: were a
+	// step to end before the server verifies it, it would be out of the skew.
+	s.me(t, tok, replaceTOTPPath, proofJSON(regPassword, totpFactor(totpCode(0)))).want(t, http.StatusOK, "")
+	s.exec(t, "UPDATE totp_factors SET last_step = NULL WHERE account_id = $1", id)
 	s.me(t, tok, changePasswordPath, proofJSON(regPassword, totpFactor(totpCode(0)), newPasswordField)).want(t, http.StatusNoContent, "")
 	s.me(t, tok, regeneratePath, proofJSON(changedPassword, recoveryFactor("abcde fghjk"))).want(t, http.StatusOK, "")
 }
@@ -117,8 +120,9 @@ func TestReplaceTOTPThroughAPI(t *testing.T) {
 	s.confirmTOTP(t, id)
 	s.recoveryCodes(t, id, "ABCDE-FGHJK")
 
-	st := s.me(t, tok, replaceTOTPPath, proofJSON(regPassword, totpFactor(totpCode(-1))))
+	st := s.me(t, tok, replaceTOTPPath, proofJSON(regPassword, totpFactor(totpCode(0))))
 	st.want(t, http.StatusOK, "")
+	s.exec(t, "UPDATE totp_factors SET last_step = NULL WHERE account_id = $1", id)
 	secret, uri := st.body["secret"].(string), st.body["otpauth_uri"].(string)
 	if st.header.Get("Cache-Control") != "no-store" || !strings.Contains(uri, "secret="+secret) {
 		t.Fatalf("start: Cache-Control %q, URI without the secret", st.header.Get("Cache-Control"))
@@ -183,5 +187,59 @@ func TestSensitiveOperationsRestricted(t *testing.T) {
 		regeneratePath: proofJSON(regPassword, ""),
 	} {
 		s.me(t, tok, path, body).want(t, http.StatusForbidden, "ACCOUNT_RESTRICTED")
+	}
+}
+
+// TestChangePasswordBrowser: a browser's change needs an Origin of its own client, and its wrong
+// passwords count in the bucket of its device.
+func TestChangePasswordBrowser(t *testing.T) {
+	const email = "browser@example.org"
+	s := startRefreshServer(t)
+	id := s.account(t, email)
+	in := s.signIn(t, "web", email, regPassword, "")
+	in.want(t, http.StatusOK, "")
+	from := func(origin, body string) answer {
+		return s.call(t, meReq{method: http.MethodPost, path: changePasswordPath, token: in.body["access_token"].(string), origin: origin, body: body})
+	}
+	from(secureOrigin, proofJSON(regPassword, "", newPasswordField)).want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
+	from(webOrigin, proofJSON("wrong", "", newPasswordField)).want(t, http.StatusForbidden, reauthRequired)
+	if n := s.count(t, "SELECT coalesce(sum(failures), 0) FROM sign_in_throttles WHERE account_id = $1 AND bucket LIKE 'device:%'", id); n != 1 {
+		t.Errorf("%d failures in a device's bucket, want 1", n)
+	}
+	from(webOrigin, proofJSON(regPassword, "", newPasswordField)).want(t, http.StatusNoContent, "")
+}
+
+// TestChangePasswordEndsSignInsThroughAPI: a sign-in begun with the old password can neither enrol
+// an authenticator nor pass the second factor after the change.
+func TestChangePasswordEndsSignInsThroughAPI(t *testing.T) {
+	const email = "stale@example.org"
+	s := startRefreshServer(t)
+	id := s.account(t, email)
+	tok, _ := s.nativeTokens(t, email)
+	step := s.signIn(t, "secure", email, regPassword, "")
+	step.want(t, http.StatusAccepted, "")
+	s.me(t, tok, changePasswordPath, proofJSON(regPassword, "", newPasswordField)).want(t, http.StatusNoContent, "")
+	s.post(t, "/v1/sessions/mfa/enrolment", `{"handle":"`+step.body["handle"].(string)+`"}`).want(t, http.StatusGone, "CHALLENGE_CLOSED")
+
+	s.confirmTOTP(t, id)
+	s.recoveryCodes(t, id, "ABCDE-FGHJK")
+	step = s.signIn(t, "native", email, changedPassword, "")
+	step.want(t, http.StatusAccepted, "")
+	s.me(t, tok, changePasswordPath, proofJSON(changedPassword, recoveryFactor("ABCDE-FGHJK"), `"new_password":"yet another passphrase"`)).want(t, http.StatusNoContent, "")
+	s.complete(t, step.body["handle"].(string), totpFactor(totpCode(0))).want(t, http.StatusGone, "CHALLENGE_CLOSED")
+}
+
+// TestReplacementLifetime: mfa.replacement_flow_ttl sets how long a replacement may be confirmed.
+func TestReplacementLifetime(t *testing.T) {
+	const email = "lifetime@example.org"
+	s := startRefreshServer(t, "AUTH1_MFA_REPLACEMENT_FLOW_TTL=3m")
+	id := s.account(t, email)
+	tok, _ := s.nativeTokens(t, email)
+	s.confirmTOTP(t, id)
+	st := s.me(t, tok, replaceTOTPPath, proofJSON(regPassword, totpFactor(totpCode(0))))
+	st.want(t, http.StatusOK, "")
+	expires, err := time.Parse(time.RFC3339, st.body["expires_at"].(string))
+	if d := time.Until(expires); err != nil || d > 3*time.Minute || d < 2*time.Minute {
+		t.Errorf("expires in %v (%v), want about 3m", d, err)
 	}
 }
