@@ -100,6 +100,23 @@ func (Email) Variants(normalised string) []string {
 	return []string{normalised, normalised[:at]}
 }
 
+// Mask implements Type: MaskEmail.
+func (Email) Mask(normalised string) string { return MaskEmail(normalised) }
+
+// MaskEmail returns the normalised email as GET /v1/me shows it: the local part's first code
+// point, "•••", then "@" and the domain; "•••" alone for a value without "@".
+func MaskEmail(normalised string) string {
+	local, domain, ok := strings.Cut(normalised, "@")
+	if !ok {
+		return "•••"
+	}
+	first := ""
+	if r, size := utf8.DecodeRuneInString(local); r != utf8.RuneError || size > 1 {
+		first = local[:size]
+	}
+	return first + "•••@" + domain
+}
+
 // CheckPolicy refuses calling codes.
 func (e Email) CheckPolicy(p Policy) []PolicyError {
 	if len(p.CallingCodes) > 0 {

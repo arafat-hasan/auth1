@@ -96,6 +96,17 @@ type (
 	originKey struct{}
 )
 
+// Cookie is the Set-Cookie value of the refresh cookie (TDD-04 §4.1): HttpOnly, Secure,
+// SameSite=Strict, host-only, scoped to the session endpoints below basePath; maxAge 0 clears it.
+func Cookie(basePath, value string, maxAge int) string {
+	c := &http.Cookie{Name: CookieName, Value: value, Path: basePath + "/v1/sessions", MaxAge: maxAge,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+	if maxAge == 0 {
+		c.MaxAge = -1 // net/http writes Max-Age=0 for a negative MaxAge
+	}
+	return c.String()
+}
+
 // Origin returns the request's Origin header from a request that passed Guard, empty when it
 // carried none: the use cases that know the client check it against the client's own origins.
 func Origin(ctx context.Context) string {

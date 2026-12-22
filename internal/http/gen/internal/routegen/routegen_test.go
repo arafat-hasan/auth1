@@ -289,3 +289,61 @@ func TestOperationsBrowser(t *testing.T) {
 		t.Errorf("found %d of the %d operations", seen, len(want))
 	}
 }
+
+// TestOperationsRestricted: x-auth1-restricted: true marks a bearer operation a restricted
+// session's token may call (TDD-04 §1); it is refused on an operation without bearer, and with
+// any value but true.
+func TestOperationsRestricted(t *testing.T) {
+	t.Parallel()
+
+	base := string(spec("", "x-auth1-scope: tokens:introspect"))
+	onPerson := strings.Replace(base, "      operationId: revokeMySession\n", "      operationId: revokeMySession\n      x-auth1-restricted: true\n", 1)
+	ops, err := operations([]byte(onPerson))
+	if err != nil {
+		t.Fatalf("operations: %v", err)
+	}
+	for _, o := range ops {
+		if want := o.ID == "revokeMySession"; o.Restricted != want {
+			t.Errorf("%s: Restricted = %v, want %v", o.ID, o.Restricted, want)
+		}
+	}
+
+	tests := []struct{ name, spec, id string }{
+		{"without bearer", strings.Replace(base, "      operationId: startRegistration\n", "      operationId: startRegistration\n      x-auth1-restricted: true\n", 1), "startRegistration"},
+		{"not true", strings.Replace(onPerson, "x-auth1-restricted: true", "x-auth1-restricted: false", 1), "revokeMySession"},
+		{"a string", strings.Replace(onPerson, "x-auth1-restricted: true", "x-auth1-restricted: 'yes'", 1), "revokeMySession"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := operations([]byte(tt.spec)); err == nil || !strings.Contains(err.Error(), tt.id) ||
+				!strings.Contains(err.Error(), "x-auth1-restricted") {
+				t.Errorf("err = %v, want one naming %s and x-auth1-restricted", err, tt.id)
+			}
+		})
+	}
+}
+
+// TestContractRestricted: in api/openapi.yaml exactly the four operations of TDD-04 §1 accept a
+// restricted session's token.
+func TestContractRestricted(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := operations(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range ops {
+		if o.Restricted {
+			got = append(got, o.ID)
+		}
+	}
+	if diff := cmp.Diff([]string{"getMe", "listMySessions", "revokeMySession", "signOut"}, got); diff != "" {
+		t.Errorf("restricted operations (-want +got):\n%s", diff)
+	}
+}

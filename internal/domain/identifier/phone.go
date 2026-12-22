@@ -142,6 +142,9 @@ func (ph Phone) CheckPolicy(p Policy) []PolicyError {
 	return out
 }
 
+// Mask implements Type: MaskPhone.
+func (Phone) Mask(normalised string) string { return MaskPhone(normalised) }
+
 // MaskPhone returns the normalised phone e164 as shown to the person resetting a password
 // (TDD-02 §6): a bullet for each digit before the last four, then those four. The "+" is
 // dropped; a number of four digits or fewer is shown whole.

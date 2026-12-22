@@ -101,14 +101,9 @@ func (i *Introspection) Introspect(ctx context.Context, c ServiceCaller, token s
 		i.d.Logger.LogAttrs(ctx, slog.LevelError, "introspection: store failed",
 			slog.String("caller", c.ID), slog.String("error", err.Error()))
 		return Introspected{}, errIntrospectionUnavailable
-	case !found:
-		return i.inactive(ctx, c, "session_unknown")
-	case !s.Live:
-		return i.inactive(ctx, c, "session_not_live")
-	case s.AccountID != claims.Subject || s.ClientID != claims.ClientID:
-		return i.inactive(ctx, c, "session_mismatch")
-	case account.Introspection(s.Status) != account.IntrospectionActive:
-		return i.inactive(ctx, c, "account_status")
+	}
+	if reason := TokenSession(s, found, claims.Subject, claims.ClientID); reason != "" {
+		return i.inactive(ctx, c, reason)
 	}
 	return Introspected{Active: &ActiveToken{Claims: claims, Status: s.Status}}, nil
 }

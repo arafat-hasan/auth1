@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun/dialect/pgdialect"
 
+	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 )
 
@@ -151,4 +152,31 @@ func (r *Accounts) FailFactor(ctx context.Context, accountID uuid.UUID, window t
 		return 0, fmt.Errorf("count factor failure: %w", err)
 	}
 	return n, nil
+}
+
+// SetProfile implements app.Accounts. Nothing given changes nothing and writes nothing.
+func (r *Accounts) SetProfile(ctx context.Context, accountID uuid.UUID, c account.ProfileChange) error {
+	t := txFrom(ctx)
+	if t == nil {
+		return fmt.Errorf("set profile: %w", ErrNoTransaction)
+	}
+	if t.account(accountID) == nil {
+		return fmt.Errorf("set profile: %w", ErrLockOrder)
+	}
+	if c.DisplayName == nil && c.Locale == nil {
+		return nil
+	}
+	var name []byte
+	if c.DisplayName != nil {
+		var err error
+		if name, err = r.fc.Seal(app.NewPlace(tableAccounts, "display_name", accountID), []byte(*c.DisplayName)); err != nil {
+			return fmt.Errorf("set profile: %w", err)
+		}
+	}
+	res, err := t.tx.ExecContext(ctx, `UPDATE accounts SET display_name = coalesce(?, display_name),
+		locale = coalesce(?, locale), updated_at = now() WHERE id = ?`, name, c.Locale, accountID)
+	if err != nil {
+		return fmt.Errorf("set profile: %w", err)
+	}
+	return oneRow(res, "set profile", "account")
 }

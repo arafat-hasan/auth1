@@ -70,12 +70,7 @@ func (a *API) RefreshSession(ctx context.Context, req gen.RefreshSessionRequestO
 
 // refreshCookie is the Set-Cookie value of the refresh cookie (TDD-04 §4.1); maxAge 0 clears it.
 func (a *API) refreshCookie(value string, maxAge int) string {
-	c := &http.Cookie{Name: browser.CookieName, Value: value, Path: a.basePath + "/v1/sessions", MaxAge: maxAge,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
-	if maxAge == 0 {
-		c.MaxAge = -1 // net/http writes Max-Age=0 for a negative MaxAge
-	}
-	return c.String()
+	return browser.Cookie(a.basePath, value, maxAge)
 }
 
 // VisitRefreshSessionResponse writes the answer.

@@ -68,3 +68,19 @@ func TestMatchOutsideBasePath(t *testing.T) {
 		t.Error(`Match("/auth") matched POST /v1/introspect`)
 	}
 }
+
+// TestIsBearer: an operation accepting the bearer scheme is a bearer operation, whatever else
+// it accepts.
+func TestIsBearer(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]bool{"signOut": true, "getMe": true, "changePassword": true,
+		"signIn": false, "refreshSession": false, "batchGetAccounts": false} {
+		op, ok := gen.Operations[id]
+		if !ok {
+			t.Fatalf("%s is not an operation", id)
+		}
+		if got := op.IsBearer(); got != want {
+			t.Errorf("%s: IsBearer = %v, want %v", id, got, want)
+		}
+	}
+}

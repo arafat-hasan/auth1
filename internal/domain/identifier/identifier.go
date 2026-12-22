@@ -35,6 +35,9 @@ type Type interface {
 	Variants(normalised string) []string
 	// CheckPolicy returns the problems of p that are specific to the type.
 	CheckPolicy(p Policy) []PolicyError
+	// Mask returns a normalised value as GET /v1/me shows it to its owner: enough to recognise,
+	// not the value.
+	Mask(normalised string) string
 }
 
 // Builtin returns the types 1.0 ships: email and phone.

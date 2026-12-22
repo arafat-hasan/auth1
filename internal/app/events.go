@@ -99,6 +99,14 @@ type RegistrationExpired struct {
 	Actor    EventActor `json:"actor"`
 }
 
+// ProfileUpdated is the data of account.profile_updated: the account holder changed the fields in
+// Changed, in the order "display_name", "locale" (TDD-06 §4). It never carries the values.
+type ProfileUpdated struct {
+	AccountID uuid.UUID  `json:"account_id"`
+	Changed   []string   `json:"changed"`
+	Actor     EventActor `json:"actor"`
+}
+
 // PasswordReset is the data of account.password_reset: a password reset completed, every session
 // was revoked, and the status and TOTP factor did not change (TDD-02 §6). SecondFactor is the
 // proof passed.

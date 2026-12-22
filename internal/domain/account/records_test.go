@@ -26,3 +26,18 @@ func TestTOTPFactorRedactsSecret(t *testing.T) {
 		}
 	}
 }
+
+// TestProfileChangeRedacts: a profile change prints and logs without the display name, under
+// every verb and slog's JSON handler (G-6).
+func TestProfileChangeRedacts(t *testing.T) {
+	t.Parallel()
+	name, locale := "Grace Hopper", "fr"
+	c := ProfileChange{DisplayName: &name, Locale: &locale}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("change", "c", c)
+	for _, out := range []string{fmt.Sprintf("%v %+v %#v %s %d %q", c, c, c, c, c, c), logged.String()} {
+		if strings.Contains(out, "Grace") {
+			t.Errorf("printed %q", out)
+		}
+	}
+}

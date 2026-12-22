@@ -314,6 +314,16 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	api.WithDirectory(directory)
 	api.WithIntrospection(introspection, introspections)
 	api.WithRefresh(refresh)
+	me, err := newMe(parts)
+	if err != nil {
+		return err
+	}
+	api.WithMe(me)
+	mySessions, err := newMySessions(parts)
+	if err != nil {
+		return err
+	}
+	api.WithMySessions(mySessions)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {
@@ -361,6 +371,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	bearers, err := newBearer(parts, kr, pw)
+	if err != nil {
+		return err
+	}
 	router := server.NewRouter(server.Options{
 		BasePath:        cfg.HTTP.BasePath,
 		Logger:          logger,
@@ -373,12 +387,14 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		ClientIP:        ips,
 		// CORS first, so every answer (429 and refusals too) carries the headers a browser needs to
 		// read it; Guard after the rate limit, so refused cross-origin requests still count toward
-		// L-1 (TDD-04 §4.2).
+		// L-1 (TDD-04 §4.2). The bearer check runs before any handler, so an operation not marked
+		// x-auth1-restricted refuses a restricted token (T-28).
 		APIMiddleware: []func(http.Handler) http.Handler{
 			web.CORS,
 			middleware.RateLimit(limits, pw, gen.ServiceRoute(cfg.HTTP.BasePath)),
 			web.Guard,
 			services.Middleware,
+			bearers.Handler,
 			idempotent,
 		},
 		Dev: devRoutes,

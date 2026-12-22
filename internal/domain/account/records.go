@@ -110,3 +110,24 @@ type NewAccount struct {
 	Roles         []string
 	GrantedBy     string // the actor granting Roles; empty when not recorded
 }
+
+// ProfileChange is a change to the account's own profile (PATCH /v1/me): nil leaves a field as
+// it is. It prints without the display name.
+type ProfileChange struct {
+	DisplayName *string
+	Locale      *string
+}
+
+// String describes the change without the display name.
+func (c ProfileChange) String() string {
+	return fmt.Sprintf("profile change (display name %t, locale %t)", c.DisplayName != nil, c.Locale != nil)
+}
+
+// GoString is String.
+func (c ProfileChange) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c ProfileChange) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
+
+// LogValue is String.
+func (c ProfileChange) LogValue() slog.Value { return slog.StringValue(c.String()) }

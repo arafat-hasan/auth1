@@ -16,6 +16,9 @@ import (
 // scopeExtension names the scope a service operation requires (TDD-05 §3).
 const scopeExtension = "x-auth1-scope"
 
+// restrictedExtension marks a bearer operation a restricted session's token may call (TDD-04 §1).
+const restrictedExtension = "x-auth1-restricted"
+
 // idempotencyHeader is the header that makes an operation idempotent (TDD-05 §4).
 const idempotencyHeader = "Idempotency-Key"
 
@@ -36,11 +39,15 @@ type op struct {
 	Browser bool
 	// Form is true when the request body is application/x-www-form-urlencoded.
 	Form bool
+	// Restricted is true when a restricted session's token may call the operation
+	// (x-auth1-restricted: true; TDD-04 §1).
+	Restricted bool
 }
 
 // operations reads the served operations of an OpenAPI document, sorted by id, and checks the
 // scope rules: a service operation has an x-auth1-scope, no other operation has one, and every
-// scope is one of the serviceToken scheme's declared scopes. Only a service operation may take
+// scope is one of the serviceToken scheme's declared scopes. Only a bearer operation may carry
+// x-auth1-restricted, and only as true. Only a service operation may take
 // Idempotency-Key, because a key belongs to its caller. An operation that takes parameters
 // or a body must also declare the 422 that a binding failure answers. Webhooks are left out: auth1 sends
 // them, it does not serve them.
@@ -87,6 +94,16 @@ func operations(spec []byte) ([]op, error) {
 			slices.Sort(cur.Security)
 			if n, ok := o.Extensions.Get(scopeExtension); ok && n != nil {
 				cur.Scope = n.Value
+			}
+			if n, ok := o.Extensions.Get(restrictedExtension); ok && n != nil {
+				switch {
+				case n.Tag != "!!bool" || n.Value != "true":
+					errs = append(errs, fmt.Errorf("%s: %s must be true", cur.ID, restrictedExtension))
+				case !slices.Contains(cur.Security, "bearer"):
+					errs = append(errs, fmt.Errorf("%s: %s on an operation without bearer", cur.ID, restrictedExtension))
+				default:
+					cur.Restricted = true
+				}
 			}
 			for _, p := range slices.Concat(item.Parameters, o.Parameters) {
 				if p != nil && p.In == "header" && p.Name == idempotencyHeader {
@@ -143,12 +160,15 @@ type Operation struct {
 	// Form is true for an operation whose request body is application/x-www-form-urlencoded. Such
 	// an operation takes no query string (Routes refuses one), as the binder reads the query too.
 	Form bool
+	// Restricted is true for a bearer operation a restricted session's token may call
+	// (x-auth1-restricted; TDD-04 §1). Every other bearer operation refuses it.
+	Restricted bool
 }
 
 // Operations maps each served operation's id to its route metadata.
 var Operations = map[string]Operation{
 {{- range .}}
-	{{printf "%q" .ID}}: {Method: {{printf "%q" .Method}}, Path: {{printf "%q" .Path}}, Scope: {{printf "%q" .Scope}}, Security: []string{ {{- range $i, $s := .Security}}{{if $i}}, {{end}}{{printf "%q" $s}}{{end -}} }{{if .Idempotent}}, Idempotent: true{{end}}{{if .Browser}}, Browser: true{{end}}{{if .Form}}, Form: true{{end}}},
+	{{printf "%q" .ID}}: {Method: {{printf "%q" .Method}}, Path: {{printf "%q" .Path}}, Scope: {{printf "%q" .Scope}}, Security: []string{ {{- range $i, $s := .Security}}{{if $i}}, {{end}}{{printf "%q" $s}}{{end -}} }{{if .Idempotent}}, Idempotent: true{{end}}{{if .Browser}}, Browser: true{{end}}{{if .Form}}, Form: true{{end}}{{if .Restricted}}, Restricted: true{{end}}},
 {{- end}}
 }
 `))
