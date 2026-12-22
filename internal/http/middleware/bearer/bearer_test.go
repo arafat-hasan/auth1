@@ -28,10 +28,10 @@ import (
 )
 
 const (
-	issuer   = "https://auth.example.test"
-	audience = "https://api.example.test"
-	clientID = "web"
-	clear    = "__Secure-auth1_rt=; Path=/v1/sessions; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+	issuer      = "https://auth.example.test"
+	audience    = "https://api.example.test"
+	clientID    = "web"
+	clearCookie = "__Secure-auth1_rt=; Path=/v1/sessions; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
 )
 
 // states is a map-backed app.SessionStates; err fails every read.
@@ -178,7 +178,7 @@ func problemCode(t *testing.T, resp *httptest.ResponseRecorder, want int) string
 	return b.Code
 }
 
-const invalidToken = `Bearer error="invalid_token"`
+const invalidChallenge = `Bearer error="invalid_token"`
 
 // TestBearerRefusals: a missing or unusable credential on a bearer operation is 401
 // TOKEN_INVALID with RFC 6750's WWW-Authenticate, never 500, and the handler is not reached.
@@ -204,14 +204,14 @@ func TestBearerRefusals(t *testing.T) {
 		www     string
 	}{
 		{"no header", nil, "Bearer"},
-		{"basic", []string{"Authorization: Basic dXNlcjpwYXNz"}, invalidToken},
-		{"bearer without token", []string{"Authorization: Bearer"}, invalidToken},
-		{"bearer and a space", []string{"Authorization: Bearer "}, invalidToken},
-		{"two headers", []string{"Authorization: Bearer " + good.token, "Authorization: Bearer " + good.token}, invalidToken},
-		{"garbage", []string{"Authorization: Bearer not.a.jwt"}, invalidToken},
-		{"over 8 KiB", []string{"Authorization: Bearer " + strings.Repeat("a", 9000)}, invalidToken},
-		{"foreign audience", []string{"Authorization: Bearer " + foreign}, invalidToken},
-		{"service token", []string{"Authorization: Bearer " + svc.Token}, invalidToken},
+		{"basic", []string{"Authorization: Basic dXNlcjpwYXNz"}, invalidChallenge},
+		{"bearer without token", []string{"Authorization: Bearer"}, invalidChallenge},
+		{"bearer and a space", []string{"Authorization: Bearer "}, invalidChallenge},
+		{"two headers", []string{"Authorization: Bearer " + good.token, "Authorization: Bearer " + good.token}, invalidChallenge},
+		{"garbage", []string{"Authorization: Bearer not.a.jwt"}, invalidChallenge},
+		{"over 8 KiB", []string{"Authorization: Bearer " + strings.Repeat("a", 9000)}, invalidChallenge},
+		{"foreign audience", []string{"Authorization: Bearer " + foreign}, invalidChallenge},
+		{"service token", []string{"Authorization: Bearer " + svc.Token}, invalidChallenge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -326,7 +326,7 @@ func TestBearerSessionState(t *testing.T) {
 			if c := problemCode(t, resp, http.StatusUnauthorized); c != "TOKEN_INVALID" {
 				t.Errorf("code %q", c)
 			}
-			if got := resp.Header().Get("WWW-Authenticate"); got != invalidToken {
+			if got := resp.Header().Get("WWW-Authenticate"); got != invalidChallenge {
 				t.Errorf("WWW-Authenticate %q", got)
 			}
 		})
@@ -412,8 +412,8 @@ func TestBearerClearsCookie(t *testing.T) {
 	t.Parallel()
 	rg := newRig(t, nil)
 	resp := rg.call(t, http.MethodDelete, "/v1/sessions/current", "Authorization: Bearer garbage", "Cookie: "+browser.CookieName+"=abc")
-	if got := resp.Header().Get("Set-Cookie"); got != clear {
-		t.Errorf("signOut refusal with the cookie: Set-Cookie %q, want %q", got, clear)
+	if got := resp.Header().Get("Set-Cookie"); got != clearCookie {
+		t.Errorf("signOut refusal with the cookie: Set-Cookie %q, want %q", got, clearCookie)
 	}
 	resp = rg.call(t, http.MethodDelete, "/v1/sessions/current", "Authorization: Bearer garbage")
 	if got := resp.Header().Get("Set-Cookie"); got != "" {

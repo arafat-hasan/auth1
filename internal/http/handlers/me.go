@@ -147,11 +147,11 @@ func (a *API) SignOut(ctx context.Context, _ gen.SignOutRequestObject) (gen.Sign
 		}
 		return gen.SignOut204Response{}, nil
 	}
-	clear := a.refreshCookie("", 0)
+	cleared := a.refreshCookie("", 0)
 	if err != nil {
-		return nil, problem.WithSetCookie(err, clear)
+		return nil, problem.WithSetCookie(err, cleared)
 	}
-	return gen.SignOut204Response{Headers: gen.SignOut204ResponseHeaders{SetCookie: &clear}}, nil
+	return gen.SignOut204Response{Headers: gen.SignOut204ResponseHeaders{SetCookie: &cleared}}, nil
 }
 
 // The contract's bounds on MeUpdate.

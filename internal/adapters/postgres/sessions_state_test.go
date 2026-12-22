@@ -66,9 +66,10 @@ func TestSessionStateTakesNoLock(t *testing.T) {
 		if _, _, err := e.sessions.FindToken(ctx, tokenHash("a"), grace); err != nil {
 			return err
 		}
-		other, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Not derived from ctx, which carries the transaction: State must answer from another connection.
+		other, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		if _, ok, err := e.sessions.State(other, s.ID); err != nil || !ok {
+		if _, ok, err := e.sessions.State(other, s.ID); err != nil || !ok { //nolint:contextcheck // outside the transaction on purpose
 			t.Errorf("State under another transaction's lock: %v, %v", ok, err)
 		}
 		return nil
