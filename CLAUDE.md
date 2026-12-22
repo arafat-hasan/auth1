@@ -678,3 +678,26 @@ flow's client refuses the `Origin` before any try, so the answer stays the same 
 (I-20). Tests: `internal/app/registration_origin_test.go` (`testOrigins`, also in the pg
 environments), `internal/app/origin_pg_test.go` (`tables` digests every table but the audit) and
 `cmd/auth1/origin_test.go` (`regServer.postFrom`).
+
+Introspection (TDD-04 §6, SDD D-12): `POST /v1/introspect` (form only; `tokens:introspect`) is
+`app.Introspection` (`NewIntrospection` refuses a missing dependency; `newIntrospection` in
+`cmd/auth1/introspection.go`, mounted with `(*handlers.API).WithIntrospection` with the
+`auth1_introspections_total{caller, active}` counter). Steps 1–2 are `app.AccessTokens`, filled by
+`tokens.Validator.ValidateAccess` over `Validate` (one parser; `tokenConfig(cfg)` is shared with
+client credentials): a refusal matches `app.ErrAccessTokenInvalid`, an unusable key
+`app.ErrSigningKeyUnusable`. Step 3 is `app.IntrospectionStore`, `postgres.Sessions.IntrospectSession`:
+one `SELECT` joining `sessions` and `accounts` on primary keys, outside any transaction, locking
+nothing, `live` from `sessionLive` at the database's `now()`. An unknown, revoked or expired
+session, one whose account or client is not the token's, or an account that `account.Introspection`
+does not make active (pending, deleted) is `Introspected{}`, answered as exactly
+`{"active":false}`; otherwise the token's own claims (`sub, aud, sid, client_id, roles, status,
+amr, exp, iat, jti`; no `iss`) with the account's status **now** (T-8). Every 200 has
+`Cache-Control: no-store`; a `token_type_hint` other than `access_token` is `422`; a store failure
+or an unusable key is `503`, never inactive. No audit row; an inactive answer logs a fixed `reason`
+at Debug with the caller id only. The audience is not compared with the caller (T-24). The
+generated form binder does not check `required` and `ParseForm` also reads the query string, so a
+missing `token` is inactive. Tests: `internal/app/introspection_test.go` (fake ports),
+`internal/adapters/postgres/sessions_introspect_test.go`, `internal/app/tokens/access_test.go`,
+`internal/http/handlers/introspection_test.go` (`newIntrospectRig`) and
+`cmd/auth1/introspection_test.go` (`startIntrospectServer`: the client-credentials server plus mesh
+callers `introGateway`, `introNotifier`; `forgeAudience` re-signs with the example key).
