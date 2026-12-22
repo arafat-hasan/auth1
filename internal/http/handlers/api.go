@@ -5,6 +5,7 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/problem"
 )
 
 var _ gen.StrictServerInterface = (*API)(nil)
@@ -32,6 +33,9 @@ type API struct {
 	refresh    Refresh    // nil: refresh answers 501
 	me         Me         // nil: GET /v1/me and GET /v1/me/sessions answer 501
 	mySessions MySessions // nil: DELETE /v1/me/sessions[/{id}] answer 501
+
+	accountControl AccountControl  // nil: the account control operations answer 501
+	problems       *problem.Writer // renders account control's refusals
 
 	introspection  Introspection // nil: introspection answers 501
 	introspections metric.Int64Counter

@@ -456,3 +456,54 @@ func TestDirectoryListValuesPagesByAccount(t *testing.T) {
 		t.Errorf("listed (-want +got):\n%s", diff)
 	}
 }
+
+// TestDirectoryRecordsInTransaction: a record read in a transaction that locked its account has the
+// changes made so far and the version the commit will set, past the events written, or by one with
+// none (TDD-05 §6, TDD-06 §2); one of an account not locked keeps its stored version.
+func TestDirectoryRecordsInTransaction(t *testing.T) {
+	t.Parallel()
+	for _, events := range []int{0, 1, 2} {
+		t.Run(fmt.Sprintf("%d events", events), func(t *testing.T) {
+			t.Parallel()
+			e := directoryDB(t)
+			outbox := postgres.NewOutbox(e.app, e.ids)
+			id := e.fixture(t, account.StatusActive, []string{"user"}, nil)
+			other := e.fixture(t, account.StatusActive, nil, nil)
+			version := func(id uuid.UUID) int64 {
+				var v int64
+				if err := e.su.QueryRowContext(t.Context(), "SELECT version FROM accounts WHERE id = ?", id).Scan(&v); err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			otherBefore := version(other)
+			got := map[uuid.UUID]app.DirectoryRecord{}
+			if err := e.uow.Do(t.Context(), func(ctx context.Context) error {
+				if _, err := e.repo.GetForUpdate(ctx, id); err != nil {
+					return err
+				}
+				if err := e.repo.ApplyStatus(ctx, id, account.Decision{Changed: true, Status: account.StatusBanned, Reason: "abuse"}); err != nil {
+					return err
+				}
+				for range events {
+					if err := outbox.Event(ctx, app.EventStatusChanged, id, map[string]any{}); err != nil {
+						return err
+					}
+				}
+				recs, err := e.dir.Records(ctx, []uuid.UUID{id, other}, app.DirectoryQuery{IncludeDeleted: true})
+				for _, r := range recs {
+					got[r.ID] = r
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if r, want := got[id], version(id); r.Version != want || r.Status != account.StatusBanned || r.StatusReason != "abuse" {
+				t.Errorf("record %v (reason %q), want banned at the committed version %d", r, r.StatusReason, want)
+			}
+			if r := got[other]; r.Version != otherBefore {
+				t.Errorf("the account not locked has version %d, want %d", r.Version, otherBefore)
+			}
+		})
+	}
+}

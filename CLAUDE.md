@@ -647,7 +647,7 @@ List is keyset on `accounts.id` (`limit + 1` read); the cursor (`app.EncodeCurso
 `DecodeCursor`) is unpadded base64url of `{last_id, filter_hash}`, `ListFilter.Hash` a
 length-prefixed, domain-separated SHA-256 of the sorted filters (`limit` is not a filter), and only
 the exact string `EncodeCursor` gives for those filters is accepted (else `VALIDATION_FAILED` on
-`cursor`). `postgres.Directory` reads each call in one `SELECT`, with no transaction or lock.
+`cursor`). `postgres.Directory` reads each call in one `SELECT`; it opens no transaction and takes no lock.
 Every call that reaches the use case writes one `auth_audit` row (`directory_batch_get`,
 `directory_search`, `directory_list`; actor `service`, the caller id, `on_behalf`; `details` counts
 and `values` only, or `{"code": …}` for a failure: `VALIDATION_FAILED` for a refused cursor or a
@@ -774,3 +774,35 @@ sweeps every bearer operation), `internal/app/me_pg_test.go`, `me_update_pg_test
 (`newMeEnv`), `mysessions_pg_test.go` (`newMySessionsEnv`), `internal/http/handlers/me_test.go`
 (`meRig` puts a principal in the context) and `cmd/auth1/me_test.go` (`signInServer.call`,
 `nativeTokens`, `resign` / `resignWith` for a token with other claims).
+
+Account control (TDD-05 §6, SDD D-14): `app.AccountControl` (`NewAccountControl` refuses a missing
+dependency; `newAccountControl` in `cmd/auth1/accountcontrol.go`, mounted with
+`(*handlers.API).WithAccountControl(c, pw)`, nil: `501`) has `SetStatus`, `SetRoles` and
+`RevokeSessions`, and is the pattern for the other service writes. Each method calls
+`serviceWrites.run(ctx, w, action, accountID, op, render)` (`internal/app/servicewrite.go`), which
+refuses a write whose `Caller` is missing or not its key's, runs `op` through `Idempotency.Run`, so
+the key is the first lock, and audits a refusal (`IDEMPOTENCY_KEY_REUSED` included) after the
+transaction with its code only, on a context the caller's hang-up does not end (a replay would never
+audit it); a replay, a failure (5xx) and a body refused before `Run` are not audited, and an entry
+that cannot be written is logged. `op`, in order: `Accounts.GetForUpdate`; decide (a refusal is a
+`*domain.Error` and moves no version); write; `Outbox.Event`, the operation's own event first;
+`Notices.Send`; the success audit (`ServiceWrite.entry`); last, for an operation that answers with
+it, `record`. `DirectoryStore.Records` gives an account locked in the transaction the version its
+commit will set, so nothing may write an event after it, and it is read without values, so an answer
+never has `identifiers`. `ServiceWrite` is the `app.ServiceCaller` and the `app.IdempotencyRequest`;
+events carry `ServiceActor(w.Caller)`, and `Auth1-Actor` goes only there and into the audit's
+`on_behalf`. Status rules are `account.Transition` alone (`deleted` is refused before it: closing
+has its own operation); a no-op answers `200` with `changed: false` in the audit and no event of its
+own, and still moves the version by the lock. Sessions are revoked by `revokeAll`, which emits
+`account.sessions_revoked` only when there were any: with `revoke_sessions` (`status_change`, on a
+no-op too), when a role is removed and `roles.revoke_sessions_on_removal` is on (`roles_removed`;
+adding never does), or by `RevokeSessions` (`service_revoked`, with `notice_sessions_revoked`).
+Roles on a `pending` or `deleted` account are `STATUS_TRANSITION_INVALID`; `granted_by` is
+`service:<caller id>`. Handlers check only the body's shape before `Run` (`badField`; a missing
+`roles` is never an empty set), build the `ServiceWrite` with `serviceWrite(ctx)`, render with
+`idempotency.Render` / `RenderError(ctx, pw, err)` and return the operation's wrapped
+`idempotency.Response`. Tests: `internal/app/accountcontrol*_pg_test.go` (`newControlEnv` over
+`newRefreshEnv`, `write(key, same)`), `internal/app/servicewrite_test.go`,
+`internal/http/handlers/accountcontrol_test.go` (`controlRig`) and
+`cmd/auth1/accountcontrol_test.go` (`TestAccountControlAPI`: T-13 and T-25, but its `deleted`
+column, on one server; `controlServer.write`).

@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ func (c *Config) Validate() error {
 	v.passwordLengths()
 	v.productionOnly()
 	v.enums()
+	v.roles()
 	v.clients()
 	v.identifiers()
 	v.smsBudget()
@@ -442,6 +444,19 @@ func (v *validator) serviceAudience(m ServiceAuthMode) {
 	for _, cl := range c.Clients {
 		if cl.Audience == aud {
 			v.add(path, "%q is the audience of client %q", aud, cl.ID)
+		}
+	}
+}
+
+// rolePattern is the Role schema of api/openapi.yaml.
+var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,49}$`)
+
+// roles checks that the contract can name each role of the catalog: PUT /v1/accounts/{id}/roles
+// refuses any other name.
+func (v *validator) roles() {
+	for i, role := range v.c.Roles.Catalog {
+		if !rolePattern.MatchString(role) {
+			v.add(index("roles.catalog", i), "role %q does not match %s", role, rolePattern)
 		}
 	}
 }

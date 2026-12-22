@@ -73,6 +73,11 @@ type lockedAccount struct {
 	events  int64
 }
 
+// next is the version the commit gives the account: past the events written about it, or by one
+// when there were none, since a change without an event still moves the version (TDD-06 §2, TDD-01
+// §4.2, I-10).
+func (a *lockedAccount) next() int64 { return a.version + max(1, a.events) }
+
 // lock records that the transaction locked the account, read at version. A second lock keeps the
 // first record: the row has not changed under the lock. Take the lock outside a savepoint: rolling
 // back to one releases the row locks taken after it, and the record would outlive the lock.
@@ -116,13 +121,11 @@ func (t *txn) account(id uuid.UUID) *lockedAccount {
 	return nil
 }
 
-// finish moves each locked account to its version plus the number of events written about it,
-// or plus one when there were none: a change without an event still moves the version
-// (TDD-06 §2, TDD-01 §4.2, I-10).
+// finish moves each locked account to its next version.
 func (t *txn) finish(ctx context.Context) error {
 	for _, a := range t.locked {
 		res, err := t.tx.ExecContext(ctx, "UPDATE accounts SET version = ?, updated_at = now() WHERE id = ?",
-			a.version+max(1, a.events), a.id)
+			a.next(), a.id)
 		if err != nil {
 			return fmt.Errorf("set account version: %w", err)
 		}

@@ -324,6 +324,12 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		return err
 	}
 	api.WithMySessions(mySessions)
+	pw := problem.New(logger)
+	accountControl, err := newAccountControl(parts)
+	if err != nil {
+		return err
+	}
+	api.WithAccountControl(accountControl, pw)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {
@@ -353,7 +359,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
-	pw := problem.New(logger)
 	if callers.Denied, err = metrics.Counter("auth1_service_calls_denied_total"); err != nil {
 		return err
 	}

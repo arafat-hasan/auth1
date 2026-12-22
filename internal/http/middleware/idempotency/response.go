@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 
@@ -32,8 +33,9 @@ func Render(write func(w http.ResponseWriter) error) (app.IdempotentResponse, er
 
 // RenderError is Render of the problem pw writes for a refusal: a *domain.Error, or an
 // *http.MaxBytesError. Any other error renders as a bare 503 without being written or logged:
-// Run stores nothing for it and returns it, and the handler writes it, logged once.
-func RenderError(pw *problem.Writer, r *http.Request, err error) (app.IdempotentResponse, error) {
+// Run stores nothing for it and returns it, and the handler writes it, logged once. ctx is the
+// request's, which is all of the request a strict handler has.
+func RenderError(ctx context.Context, pw *problem.Writer, err error) (app.IdempotentResponse, error) {
 	var (
 		de *domain.Error
 		me *http.MaxBytesError
@@ -42,7 +44,7 @@ func RenderError(pw *problem.Writer, r *http.Request, err error) (app.Idempotent
 		return app.IdempotentResponse{Status: http.StatusServiceUnavailable}, nil
 	}
 	return Render(func(w http.ResponseWriter) error {
-		pw.Write(w, r, err)
+		pw.Write(w, (&http.Request{}).WithContext(ctx), err)
 		return nil
 	})
 }

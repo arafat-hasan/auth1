@@ -137,7 +137,8 @@ func NewIdempotency(uow UnitOfWork, sp Savepoints, keys IdempotencyKeys, ttl tim
 //   - Anything else stores nothing, and Run rolls everything back so the key stays free: a 5xx,
 //     a 429, a status that does not match op's result, a body over MaxStoredBody, an error from
 //     render, or a savepoint that could not roll back (ErrSavepointRollback). Run returns op's
-//     error for a 5xx or 429, else an error naming the fault, joined with render's error if any.
+//     error for a 5xx or 429, else an error naming the fault, joined with render's error if any. The
+//     error of a failed rollback matches no refusal of op's.
 func (i *Idempotency) Run(ctx context.Context, req IdempotencyRequest, op func(ctx context.Context) error,
 	render func(err error) (IdempotentResponse, error)) (IdempotentResponse, error) {
 	if req.Caller == "" || req.Key == "" || len(req.Hash) != sha256.Size {
@@ -158,7 +159,9 @@ func (i *Idempotency) Run(ctx context.Context, req IdempotencyRequest, op func(c
 		}
 		opErr := i.sp.Savepoint(ctx, op)
 		if errors.Is(opErr, ErrSavepointRollback) {
-			return opErr
+			// A store failure, whatever op returned: naming op's refusal in text alone keeps it from
+			// being answered as the 4xx, unlogged.
+			return fmt.Errorf("idempotency: %w: %s", ErrSavepointRollback, opErr.Error())
 		}
 		var renderErr error
 		resp, renderErr = render(opErr)

@@ -9,6 +9,8 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/adapters/amqp"
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 	"github.com/arafat-hasan/auth1/internal/testing/eventtest"
 )
 
@@ -47,5 +49,47 @@ func TestMFAEnrolledData(t *testing.T) {
 	id := uuid.New()
 	for _, via := range []app.MFAEnrolledVia{app.MFAEnrolledViaSignIn, app.MFAEnrolledViaSelfService} {
 		checkEventData(t, app.EventMFAEnrolled, id, app.MFAEnrolled{AccountID: id, Via: via, Actor: app.AccountActor(id)})
+	}
+}
+
+// serviceActors are a calling service with and without an Auth1-Actor.
+var serviceActors = []app.EventActor{
+	app.ServiceActor(app.ServiceCaller{ID: "spiffe://cluster.local/ns/test/sa/backoffice"}),
+	app.ServiceActor(app.ServiceCaller{ID: "backoffice", Actor: "staff:7f3c"}),
+}
+
+// TestStatusChangedData checks app.StatusChanged against account.status_changed v1, with and
+// without its optional fields.
+func TestStatusChangedData(t *testing.T) {
+	t.Parallel()
+	id, until := uuid.New(), time.Now().Add(time.Hour).UTC()
+	for _, actor := range serviceActors {
+		checkEventData(t, app.EventStatusChanged, id, app.StatusChanged{AccountID: id, Status: account.StatusSuspended,
+			PreviousStatus: account.StatusActive, ReasonCode: "policy_violation", Until: &until, SessionsRevoked: true, Actor: actor})
+		checkEventData(t, app.EventStatusChanged, id, app.StatusChanged{AccountID: id, Status: account.StatusActive,
+			PreviousStatus: account.StatusBanned, Actor: actor})
+	}
+}
+
+// TestRolesChangedData checks app.RolesChanged against account.roles_changed v1; empty sets are
+// empty lists, never null.
+func TestRolesChangedData(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	for _, actor := range serviceActors {
+		checkEventData(t, app.EventRolesChanged, id, app.RolesChanged{AccountID: id, Roles: []string{},
+			PreviousRoles: []string{"user"}, Added: []string{}, Removed: []string{"user"}, Actor: actor})
+	}
+}
+
+// TestSessionsRevokedData checks app.SessionsRevoked against account.sessions_revoked v1, for each
+// reason account control gives.
+func TestSessionsRevokedData(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	for _, reason := range []session.RevokeReason{session.RevokeServiceRevoked, session.RevokeStatusChange, session.RevokeRolesRemoved} {
+		for _, actor := range serviceActors {
+			checkEventData(t, app.EventSessionsRevoked, id, app.SessionsRevoked{AccountID: id, Reason: reason, Count: 2, Actor: actor})
+		}
 	}
 }

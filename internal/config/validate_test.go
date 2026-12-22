@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -455,6 +456,12 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"passwords.argon2.parallelism"}},
 
 		// Roles.
+		{name: "catalog role the contract cannot name", change: func(c *Config) {
+			c.Roles.Catalog = append(c.Roles.Catalog, "billing-admin", "Support", "", strings.Repeat("r", 51))
+		}, want: []string{"roles.catalog[2]", "roles.catalog[3]", "roles.catalog[4]", "roles.catalog[5]"}},
+		{name: "catalog role of 50 characters", change: func(c *Config) {
+			c.Roles.Catalog = append(c.Roles.Catalog, strings.Repeat("r", 50))
+		}},
 		{name: "allowed role outside the catalog", change: func(c *Config) {
 			c.Clients[0].AllowedRoles = []string{"user", "ghost"}
 		}, want: []string{"clients[0].allowed_roles[1]"}},

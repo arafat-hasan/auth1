@@ -17,7 +17,8 @@ import (
 // Directory implements app.DirectoryStore on accounts, account_roles, totp_factors and identifiers
 // (TDD-05 §5). Each method is one SELECT, so it reads one snapshot; it opens no transaction, takes
 // no lock and writes nothing. Identifier values are selected, and opened, only when the query asks
-// for them.
+// for them. In a transaction that locked an account, that account's record has the version the
+// commit will set, so a use case answering with it reads it after its last event (TDD-05 §6).
 type Directory struct {
 	db   *bun.DB
 	fc   app.FieldCrypto
@@ -169,6 +170,13 @@ func (d *Directory) read(ctx context.Context, q app.DirectoryQuery, where, tail 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if t := txFrom(ctx); t != nil {
+		for i := range recs {
+			if a := t.account(recs[i].ID); a != nil {
+				recs[i].Version = a.next()
+			}
+		}
 	}
 	return recs, nil
 }
