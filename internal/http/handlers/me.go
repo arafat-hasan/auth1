@@ -9,10 +9,12 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/bearer"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
+	"github.com/arafat-hasan/auth1/internal/http/problem"
 )
 
 // Me is the signed-in account's own operations (TDD-04 §2), app.Me.
@@ -29,10 +31,11 @@ func (a *API) WithMe(m Me) { a.me = m }
 type MySessions interface {
 	RevokeOne(ctx context.Context, cur app.CurrentSession, id uuid.UUID, meta app.RequestMeta) error
 	RevokeOthers(ctx context.Context, cur app.CurrentSession, meta app.RequestMeta) (int, error)
+	SignOut(ctx context.Context, cmd app.SignOutCommand) error
 }
 
-// WithMySessions mounts m for DELETE /v1/me/sessions and DELETE /v1/me/sessions/{id}. Without it
-// they answer 501.
+// WithMySessions mounts m for DELETE /v1/me/sessions, DELETE /v1/me/sessions/{id} and DELETE
+// /v1/sessions/current. Without it they answer 501.
 func (a *API) WithMySessions(m MySessions) { a.mySessions = m }
 
 // errNoPrincipal refuses a bearer operation reached without the bearer middleware's principal.
@@ -120,6 +123,35 @@ func (a *API) SignOutOtherSessions(ctx context.Context, _ gen.SignOutOtherSessio
 		return nil, err
 	}
 	return gen.SignOutOtherSessions204Response{}, nil
+}
+
+// SignOut serves DELETE /v1/sessions/current: the access token's session when the bearer
+// middleware resolved one, else the refresh cookie's. A request that carried the cookie has it
+// cleared on every answer.
+func (a *API) SignOut(ctx context.Context, _ gen.SignOutRequestObject) (gen.SignOutResponseObject, error) {
+	if a.mySessions == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	cmd := app.SignOutCommand{Meta: requestMeta(ctx)}
+	if cur, err := currentSession(ctx); err == nil {
+		cmd.Current = &cur
+	}
+	cookie, byCookie := browser.RefreshCookie(ctx)
+	if byCookie {
+		cmd.Cookie = session.Secret(cookie)
+	}
+	err := a.mySessions.SignOut(ctx, cmd)
+	if !byCookie {
+		if err != nil {
+			return nil, err
+		}
+		return gen.SignOut204Response{}, nil
+	}
+	clear := a.refreshCookie("", 0)
+	if err != nil {
+		return nil, problem.WithSetCookie(err, clear)
+	}
+	return gen.SignOut204Response{Headers: gen.SignOut204ResponseHeaders{SetCookie: &clear}}, nil
 }
 
 // The contract's bounds on MeUpdate.

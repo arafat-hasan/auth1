@@ -193,3 +193,158 @@ func TestNewMySessionsRefuses(t *testing.T) {
 		t.Error("NewMySessions without dependencies: nil error")
 	}
 }
+
+// signOut signs out with cmd and returns the error.
+func (e *mySessionsEnv) signOut(t *testing.T, cmd app.SignOutCommand) error {
+	t.Helper()
+	return e.my.SignOut(t.Context(), cmd)
+}
+
+func TestSignOutBearer(t *testing.T) {
+	t.Parallel()
+	e := newMySessionsEnv(t)
+	a, b := e.login(t, "native"), e.login(t, "native")
+	cur := e.cur(a, "native")
+	version := e.version(t, e.user.ID)
+	if err := e.signOut(t, app.SignOutCommand{Current: &cur, Meta: app.RequestMeta{IP: mfaIP}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.revokeReason(t, a); got != "signed_out" {
+		t.Errorf("signed-out session: reason %q, want signed_out", got)
+	}
+	if got := e.revokeReason(t, b); got != "" {
+		t.Errorf("other session: reason %q, want live", got)
+	}
+	if _, err := e.byBody(t, a.Refresh); codeOf(err) != domain.CodeSessionInvalid {
+		t.Errorf("refresh after sign-out = %v, want SESSION_INVALID", err)
+	}
+	audits := e.audits(t, "session.sign_out")
+	if len(audits) != 1 || audits[0]["via"] != "access_token" || audits[0]["session_id"] != a.SessionID.String() {
+		t.Errorf("audits %v, want one via access_token", audits)
+	}
+	if got := e.version(t, e.user.ID); got != version {
+		t.Errorf("version %d → %d, want no move", version, got)
+	}
+	// Again: nil, nothing more written.
+	if err := e.signOut(t, app.SignOutCommand{Current: &cur}); err != nil {
+		t.Errorf("signing out again = %v, want nil", err)
+	}
+	if n := len(e.audits(t, "session.sign_out")); n != 1 {
+		t.Errorf("%d audits after signing out again, want 1", n)
+	}
+}
+
+// TestSignOutBearerWins: with both an access token and a cookie, the token's session is the one
+// signed out.
+func TestSignOutBearerWins(t *testing.T) {
+	t.Parallel()
+	e := newMySessionsEnv(t)
+	a, b := e.login(t, "web"), e.login(t, "web")
+	cur := e.cur(a, "web")
+	if err := e.signOut(t, app.SignOutCommand{Current: &cur, Cookie: b.Refresh, Meta: app.RequestMeta{Origin: webOrigin}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.revokeReason(t, a) != "signed_out" || e.revokeReason(t, b) != "" {
+		t.Errorf("reasons %q, %q; want signed_out and live", e.revokeReason(t, a), e.revokeReason(t, b))
+	}
+}
+
+func TestSignOutCookie(t *testing.T) {
+	t.Parallel()
+	e := newMySessionsEnv(t)
+	a, b := e.login(t, "web"), e.login(t, "web")
+	if err := e.signOut(t, app.SignOutCommand{Cookie: a.Refresh, Meta: app.RequestMeta{Origin: webOrigin, IP: mfaIP}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.revokeReason(t, a) != "signed_out" || e.revokeReason(t, b) != "" {
+		t.Errorf("reasons %q, %q; want signed_out and live", e.revokeReason(t, a), e.revokeReason(t, b))
+	}
+	if _, err := e.byCookie(t, a.Refresh, webOrigin); codeOf(err) != domain.CodeSessionInvalid {
+		t.Errorf("refresh after sign-out = %v, want SESSION_INVALID", err)
+	}
+	audits := e.audits(t, "session.sign_out")
+	if len(audits) != 1 || audits[0]["via"] != "refresh_cookie" || audits[0]["session_id"] != a.SessionID.String() {
+		t.Errorf("audits %v, want one via refresh_cookie", audits)
+	}
+	// The cookie of a session signed out already: nil, nothing more written.
+	if err := e.signOut(t, app.SignOutCommand{Cookie: a.Refresh, Meta: app.RequestMeta{Origin: webOrigin}}); err != nil {
+		t.Errorf("signing out again = %v, want nil", err)
+	}
+	if n := len(e.audits(t, "session.sign_out")); n != 1 {
+		t.Errorf("%d audits, want 1", n)
+	}
+}
+
+// TestSignOutNoSession: an unknown cookie, and neither token nor cookie, are SESSION_INVALID.
+func TestSignOutNoSession(t *testing.T) {
+	t.Parallel()
+	e := newMySessionsEnv(t)
+	a := e.login(t, "web")
+	for name, cmd := range map[string]app.SignOutCommand{
+		"unknown cookie": {Cookie: []byte("not-a-token"), Meta: app.RequestMeta{Origin: webOrigin}},
+		"nothing":        {},
+	} {
+		if err := e.signOut(t, cmd); codeOf(err) != domain.CodeSessionInvalid {
+			t.Errorf("%s = %v, want SESSION_INVALID", name, err)
+		}
+	}
+	if got := e.revokeReason(t, a); got != "" {
+		t.Errorf("reason %q, want live", got)
+	}
+}
+
+// TestSignOutOrigin: an Origin that is not the session's client's own signs nothing out.
+func TestSignOutOrigin(t *testing.T) {
+	t.Parallel()
+	e := newMySessionsEnv(t)
+	a := e.login(t, "web")
+	cur := e.cur(a, "web")
+	for name, cmd := range map[string]app.SignOutCommand{
+		"cookie": {Cookie: a.Refresh, Meta: app.RequestMeta{Origin: "https://secure.example.com"}},
+		"bearer": {Current: &cur, Meta: app.RequestMeta{Origin: "https://secure.example.com"}},
+	} {
+		if err := e.signOut(t, cmd); codeOf(err) != domain.CodeOriginNotAllowed {
+			t.Errorf("%s = %v, want ORIGIN_NOT_ALLOWED", name, err)
+		}
+	}
+	if got := e.revokeReason(t, a); got != "" {
+		t.Errorf("reason %q, want live", got)
+	}
+}
+
+// TestSignOutRacesRefresh: a sign-out with a token a refresh has just rotated still ends the
+// session, and neither token refreshes after it; racing the two ends the same way.
+func TestSignOutRacesRefresh(t *testing.T) {
+	t.Parallel()
+	e := newMySessionsEnv(t)
+	a := e.login(t, "web")
+	out, err := e.byCookie(t, a.Refresh, webOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.signOut(t, app.SignOutCommand{Cookie: a.Refresh, Meta: app.RequestMeta{Origin: webOrigin}}); err != nil {
+		t.Fatalf("sign-out with the rotated token = %v", err)
+	}
+	if got := e.revokeReason(t, a); got != "signed_out" {
+		t.Errorf("reason %q, want signed_out", got)
+	}
+	if _, err := e.byCookie(t, out.Refresh, webOrigin); codeOf(err) != domain.CodeSessionInvalid {
+		t.Errorf("refresh with the successor = %v, want SESSION_INVALID", err)
+	}
+
+	b := e.login(t, "web")
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.refresh.Refresh(t.Context(), app.RefreshCommand{Token: b.Refresh, Transport: app.RefreshByCookie, Origin: webOrigin})
+		done <- err
+	}()
+	if err := e.signOut(t, app.SignOutCommand{Cookie: b.Refresh, Meta: app.RequestMeta{Origin: webOrigin}}); err != nil {
+		t.Fatalf("racing sign-out = %v", err)
+	}
+	if err := <-done; err != nil && codeOf(err) != domain.CodeSessionInvalid {
+		t.Fatalf("racing refresh = %v", err)
+	}
+	if got := e.revokeReason(t, b); got != "signed_out" {
+		t.Errorf("after the race: reason %q, want signed_out", got)
+	}
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -130,4 +131,69 @@ func (m *MySessions) entry(cur CurrentSession, meta RequestMeta, action string, 
 	return AuditEntry{AccountID: cur.AccountID, ActorKind: ActorAccount, ActorID: cur.AccountID.String(),
 		Action: action, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: meta.IP, UserAgent: meta.UserAgent,
 		Details: details}
+}
+
+// SignOutCommand is DELETE /v1/sessions/current: the session of the access token, when one was
+// sent, else the session of the refresh cookie.
+type SignOutCommand struct {
+	Current *CurrentSession
+	Cookie  session.Secret
+	Meta    RequestMeta
+}
+
+// The audit action of a sign-out and how the session was named.
+const (
+	auditSessionSignOut = "session.sign_out"
+	signOutViaToken     = "access_token"
+	signOutViaCookie    = "refresh_cookie"
+)
+
+// SignOut revokes the command's session for signed_out, locking the session alone, so the
+// account's version does not move. The access token wins over the cookie. A cookie names its
+// session by any of its tokens, so a sign-out with a token a refresh has just rotated still ends
+// the session. The Origin must be the session's client's own; a session signed out already
+// answers nil and writes nothing; no session at all is SESSION_INVALID.
+func (m *MySessions) SignOut(ctx context.Context, cmd SignOutCommand) error {
+	switch {
+	case cmd.Current != nil:
+		cur := *cmd.Current
+		if err := m.o.Origins.Check(cur.ClientID, cmd.Meta.Origin); err != nil {
+			return err
+		}
+		return m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+			s, err := m.d.Sessions.LockSession(ctx, cur.AccountID, cur.SessionID)
+			if hasCode(err, domain.CodeNotFound) {
+				return sessionInvalid()
+			}
+			if err != nil {
+				return err
+			}
+			return m.signOut(ctx, s, cmd.Meta, signOutViaToken)
+		})
+	case len(cmd.Cookie) > 0:
+		h := sha256.Sum256(cmd.Cookie)
+		return m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+			_, s, err := m.d.Sessions.FindToken(ctx, h[:], m.o.Grace)
+			if err != nil {
+				return err // an unknown token is SESSION_INVALID
+			}
+			if err := m.o.Origins.Check(s.ClientID, cmd.Meta.Origin); err != nil {
+				return err
+			}
+			return m.signOut(ctx, s, cmd.Meta, signOutViaCookie)
+		})
+	default:
+		return sessionInvalid()
+	}
+}
+
+// signOut revokes the locked session s and audits it when it was not revoked already.
+func (m *MySessions) signOut(ctx context.Context, s session.Session, meta RequestMeta, via string) error {
+	revoked, err := m.d.Sessions.Revoke(ctx, s.ID, session.RevokeSignedOut)
+	if err != nil || !revoked {
+		return err
+	}
+	cur := CurrentSession{AccountID: s.AccountID, SessionID: s.ID, ClientID: s.ClientID}
+	return m.d.Audit.Write(ctx, m.entry(cur, meta, auditSessionSignOut,
+		map[string]any{"session_id": s.ID.String(), "via": via}))
 }

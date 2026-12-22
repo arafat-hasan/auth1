@@ -27,6 +27,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/http/handlers"
 	"github.com/arafat-hasan/auth1/internal/http/health"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/bearer"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 	"github.com/arafat-hasan/auth1/internal/http/problem"
 	"github.com/arafat-hasan/auth1/internal/http/server"
 	"github.com/arafat-hasan/auth1/internal/testing/apitest"
@@ -102,6 +103,10 @@ func meRig(t *testing.T, p *bearer.Principal, edit func(*handlers.API)) http.Han
 	if err != nil {
 		t.Fatal(err)
 	}
+	web, err := browser.New(browser.Options{Origins: []string{"https://web.example.com"}, Match: gen.Match(""), Problems: pw})
+	if err != nil {
+		t.Fatal(err)
+	}
 	principal := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if p != nil {
@@ -114,7 +119,7 @@ func meRig(t *testing.T, p *bearer.Principal, edit func(*handlers.API)) http.Han
 		Logger: logger, Problems: pw, ClientIP: ips,
 		TracerProvider: tracenoop.NewTracerProvider(), Propagator: propagation.TraceContext{},
 		RequestDuration: hist, Health: health.New(logger), Routes: gen.Routes(api, pw),
-		APIMiddleware: []func(http.Handler) http.Handler{principal},
+		APIMiddleware: []func(http.Handler) http.Handler{web.Guard, principal},
 	})
 }
 
@@ -297,11 +302,25 @@ func TestUpdateMeBodyChecks(t *testing.T) {
 
 // fakeMySessions records each call and answers err.
 type fakeMySessions struct {
-	mu    sync.Mutex
-	calls []string
-	cur   app.CurrentSession
-	id    uuid.UUID
-	err   error
+	mu      sync.Mutex
+	calls   []string
+	cur     app.CurrentSession
+	id      uuid.UUID
+	signOut *app.SignOutCommand
+	err     error
+}
+
+func (f *fakeMySessions) SignOut(_ context.Context, cmd app.SignOutCommand) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.signOut = append(f.calls, "sign-out"), &cmd
+	return f.err
+}
+
+func (f *fakeMySessions) signedOut() *app.SignOutCommand {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.signOut
 }
 
 func (f *fakeMySessions) RevokeOne(_ context.Context, cur app.CurrentSession, id uuid.UUID, _ app.RequestMeta) error {
@@ -361,5 +380,65 @@ func TestRevokeMySessions(t *testing.T) {
 	}
 	if calls, _, _ := none.seen(); len(calls) != 0 {
 		t.Errorf("calls without a principal: %v", calls)
+	}
+}
+
+// TestSignOutHandler: the access token's session wins; the cookie goes to the use case otherwise;
+// a request with the cookie has it cleared on every answer, one without it never.
+func TestSignOutHandler(t *testing.T) {
+	t.Parallel()
+	const cookie = browser.CookieName + "=rt-value"
+	cleared := func(h http.Header) bool {
+		for _, c := range h.Values("Set-Cookie") {
+			if strings.HasPrefix(c, browser.CookieName+"=;") && strings.Contains(c, "Max-Age=0") {
+				return true
+			}
+		}
+		return false
+	}
+	sessionInvalid := &domain.Error{Code: domain.CodeSessionInvalid, Detail: "No session."}
+	originRefused := &domain.Error{Code: domain.CodeOriginNotAllowed, Detail: "Refused."}
+	for _, tc := range []struct {
+		name        string
+		principal   *bearer.Principal
+		headers     []string
+		err         error
+		status      int
+		wantCurrent bool
+		wantCookie  string
+		wantCleared bool
+	}{
+		{"bearer", &mePrinc, nil, nil, http.StatusNoContent, true, "", false},
+		{"bearer with cookie", &mePrinc, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, nil, http.StatusNoContent, true, "rt-value", true},
+		{"cookie", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, nil, http.StatusNoContent, false, "rt-value", true},
+		{"cookie refused", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, sessionInvalid, http.StatusUnauthorized, false, "rt-value", true},
+		{"cookie origin refused", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, originRefused, http.StatusForbidden, false, "rt-value", true},
+		{"nothing", nil, nil, sessionInvalid, http.StatusUnauthorized, false, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			my := &fakeMySessions{err: tc.err}
+			h := meRig(t, tc.principal, func(a *handlers.API) { a.WithMySessions(my) })
+			status, hdr, body := meCall(t, h, http.MethodDelete, "/v1/sessions/current", "", tc.headers...)
+			if status != tc.status {
+				t.Fatalf("status %d %v, want %d", status, body, tc.status)
+			}
+			if got := cleared(hdr); got != tc.wantCleared {
+				t.Errorf("cookie cleared %t, want %t (Set-Cookie %q)", got, tc.wantCleared, hdr.Values("Set-Cookie"))
+			}
+			cmd := my.signedOut()
+			if cmd == nil {
+				t.Fatal("the use case was not called")
+			}
+			if (cmd.Current != nil) != tc.wantCurrent || string(cmd.Cookie) != tc.wantCookie {
+				t.Errorf("command: current %v, cookie %q", cmd.Current, cmd.Cookie)
+			}
+			if tc.wantCurrent && *cmd.Current != (app.CurrentSession{AccountID: meAccount, SessionID: meSession, ClientID: "web"}) {
+				t.Errorf("current %+v", *cmd.Current)
+			}
+			if tc.headers != nil && cmd.Meta.Origin != "https://web.example.com" {
+				t.Errorf("origin %q", cmd.Meta.Origin)
+			}
+		})
 	}
 }
