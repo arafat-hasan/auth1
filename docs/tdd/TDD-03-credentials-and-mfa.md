@@ -58,12 +58,13 @@ CPU, with `max_concurrent × memory` within the pod's memory limit plus headroom
 
 `POST /v1/me/password` (`current_password`, `second_factor` when the account has TOTP, `new_password`), with a full session:
 
-1. Reauthenticate (§5.1).
-2. Check the policy (§2), then hash.
+1. Reauthenticate (§5.1): the password now, the second factor in the transaction.
+2. Check the policy (§2), then hash. A rejected policy is answered (`PASSWORD_REJECTED`) only after the second factor has passed: answered earlier, it would say that the current password was right. A wrong password or a missing second factor costs the same hash work as a right one, a dummy verification where the new password would have been hashed.
 3. `[tx]`:
+   - verify the second factor (§5.1), then answer a rejected policy, rolling back;
    - store the hash and `changed_at`;
    - revoke every session except the current one;
-   - send the `password_changed` notice;
+   - send the `notice_password_changed` notice with `how: changed`;
    - emit `account.password_changed`.
 4. Answer `204`.
 
@@ -179,20 +180,29 @@ Every sensitive operation's request carries `current_password`, and `second_fact
 has a confirmed TOTP. Checks:
 
 1. Refuse if the session is restricted (`ACCOUNT_RESTRICTED`).
-2. Refuse while the sign-in throttle bucket for this account and device is delayed (`SIGN_IN_DELAYED`).
-3. Verify the password (§1.4). A failure counts in the throttle bucket.
-4. If the account has a confirmed TOTP, verify the second factor (§3); a missing one is a failure. A failure counts in `factor_failures`. For an account without TOTP, a `second_factor` in the request is ignored.
-5. Any failure answers `REAUTHENTICATION_REQUIRED`, without saying which part failed.
+2. Refuse at the per-IP limits (TDD-07 §2): L-2, and L-12 when the request has a `second_factor`.
+3. If the account has a confirmed TOTP and `factor_failures` is at its limit, refuse with `RATE_LIMITED` (§3.3). This comes before the password, so that it does not say the password was right.
+4. Refuse while the sign-in throttle bucket for this account and device is delayed (`SIGN_IN_DELAYED`). The device is the one on the caller's session (TDD-07 §4).
+5. Verify the password (§1.4). A failure counts in the throttle bucket. A stale hash is not rehashed here; the next sign-in does that.
+6. If the account has a confirmed TOTP, verify the second factor (§3); a missing one is a failure. A failure counts in `factor_failures`. For an account without TOTP, a `second_factor` in the request is ignored.
+7. Any failure of step 5 or 6 answers `REAUTHENTICATION_REQUIRED`, without saying which part failed. The audit says which, as a code.
+
+The password is verified before the operation's transaction (§1.4); the second factor inside it, under
+the account lock, after re-checking the status, that the caller's session is live and that the
+password has not changed since. A wrong code rolls the transaction back and is then counted
+(TDD-07 §3). A success resets the throttle bucket used. When the operation itself refuses after the
+second factor passed, everything rolls back: the code was not accepted, and may be used again.
 
 ### 5.2 Replacing the TOTP factor
 
 1. `POST /v1/me/totp/replacement` (`current_password`, `second_factor`):
    - refuse with `409 MFA_STATE_INVALID` if the account has no confirmed TOTP (enabling is §4.2);
    - reauthenticate;
-   - draw a secret, and `[tx]` open a `totp_replacement` flow with `pending_secret` set;
+   - draw a secret, and `[tx]` open a `totp_replacement` flow with `pending_secret` set, for `mfa.replacement_flow_ttl` *(cfg, 10 min)*;
    - answer `200` with `flow_id`, `handle`, `secret` and `otpauth_uri`.
 2. `POST /v1/me/totp/replacement/{flowId}/confirm` (`handle`, `code`):
-   - verify the code against `pending_secret`;
+   - the flow must be the caller's account's, else `CHALLENGE_CLOSED`. Any session of the account that holds the handle may confirm; it does not reauthenticate again;
+   - verify the code against `pending_secret`. Failures count (§3.3). A code of a step the old factor was already accepted in is a wrong code (I-19): the next one passes;
    - `[tx]`: replace `totp_factors.secret`, set `last_step` to the matched step and `confirmed_at = now()`, complete the flow (which erases `pending_secret`), and send the `mfa_replaced` notice;
    - answer `204`.
 
