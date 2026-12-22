@@ -252,15 +252,15 @@ func introspect(t *testing.T, api, identity string) (int, string) {
 }
 
 // TestServeServiceCaller: serve mounts the caller middleware. The example's caller, from loopback,
-// passes the check to the stub's 501; no identity is 401; an identity without the scope is 403,
-// audited and counted.
+// passes the check to the handler, which answers its token inactive; no identity is 401; an
+// identity without the scope is 403, audited and counted.
 func TestServeServiceCaller(t *testing.T) {
 	dsn := pgtest.DSN(t)
 	api, metrics := startServeWithMetrics(t, append(dsnEnv(t, dsn), promoteAtOnce))
 	waitReady(t, api, http.StatusOK, "ok", 5*time.Second)
 
-	if code, body := introspect(t, api, "spiffe://cluster.local/ns/example/sa/reports"); code != http.StatusNotImplemented {
-		t.Errorf("configured caller: %d %s, want 501", code, body)
+	if code, body := introspect(t, api, "spiffe://cluster.local/ns/example/sa/reports"); code != http.StatusOK || body != `{"active":false}`+"\n" {
+		t.Errorf("configured caller: %d %s, want 200 inactive", code, body)
 	}
 	if code, body := introspect(t, api, ""); code != http.StatusUnauthorized || !strings.Contains(body, `"TOKEN_INVALID"`) {
 		t.Errorf("no identity: %d %s, want 401 TOKEN_INVALID", code, body)

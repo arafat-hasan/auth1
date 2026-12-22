@@ -1,12 +1,15 @@
 package gen
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/http/problem"
 )
 
@@ -17,8 +20,9 @@ var _ StrictServerInterface = Stub{}
 
 // Routes returns the registration of every operation of api/openapi.yaml on a Chi router, for
 // server.Options.Routes. Requests the generated code cannot bind answer 422 VALIDATION_FAILED,
-// or 413 when the body is over the limit (pw.WriteBindError); ErrNotImplemented answers 501; any
-// other error from si is written by pw.
+// or 413 when the body is over the limit (pw.WriteBindError), and so does a query string on a
+// Form operation (ErrFormQuery); ErrNotImplemented answers 501; any other error from si is
+// written by pw.
 func Routes(si StrictServerInterface, pw *problem.Writer) func(chi.Router) {
 	invalid := pw.WriteBindError
 	failed := func(w http.ResponseWriter, r *http.Request, err error) {
@@ -28,12 +32,33 @@ func Routes(si StrictServerInterface, pw *problem.Writer) func(chi.Router) {
 		}
 		pw.Write(w, r, err)
 	}
-	h := NewStrictHandlerWithOptions(si, nil, StrictHTTPServerOptions{
+	h := NewStrictHandlerWithOptions(si, []StrictMiddlewareFunc{refuseFormQuery}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  invalid,
 		ResponseErrorHandlerFunc: failed,
 	})
 	return func(r chi.Router) {
 		HandlerWithOptions(h, ChiServerOptions{BaseRouter: r, ErrorHandlerFunc: invalid})
+	}
+}
+
+// ErrFormQuery refuses a query string on a Form operation. The generated form binder reads
+// r.Form, which merges the URL query into the body, so a credential sent as ?token=… would be
+// accepted from the URL, where proxies log it. No Form operation declares a query parameter.
+var ErrFormQuery = &domain.Error{Code: domain.CodeValidationFailed,
+	Detail: "This operation takes its parameters in the form body, not the query string."}
+
+// refuseFormQuery is the strict middleware answering ErrFormQuery for a Form operation with a
+// query string, before its handler runs.
+func refuseFormQuery(f StrictHandlerFunc, operationID string) StrictHandlerFunc {
+	op, ok := Operations[strings.ToLower(operationID[:1])+operationID[1:]]
+	if !ok || !op.Form {
+		return f
+	}
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		if r.URL.RawQuery != "" {
+			return nil, ErrFormQuery
+		}
+		return f(ctx, w, r, request)
 	}
 }
 

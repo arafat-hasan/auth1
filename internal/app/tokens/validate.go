@@ -335,3 +335,35 @@ func parseServiceClaims(body []byte) (ServiceClaims, error) {
 		Scopes:    scopes,
 	}, nil
 }
+
+// ValidateAccess implements app.AccessTokens with Validate: the claims introspection answers, an
+// error matching app.ErrAccessTokenInvalid for a refusal, one matching app.ErrSigningKeyUnusable
+// (and ErrKeyUnusable) for a key that cannot verify, or app.ErrPublishedKeysUnknown for a kid not
+// found while the published keys are not known yet. Roles are never nil.
+func (v *Validator) ValidateAccess(token string) (app.AccessClaims, error) {
+	c, err := v.Validate(token)
+	if errors.Is(err, ErrUnknownKey) {
+		// Key finds no key both for a kid that is not published and before the keyring's first
+		// sync. The set only goes from unknown to known: still unknown now means it was unknown
+		// when Key answered, an outage rather than an inactive token. Known now, it may have become
+		// known since, so the token is validated once more.
+		if _, known := v.keys.Published(); !known {
+			return app.AccessClaims{}, app.ErrPublishedKeysUnknown
+		}
+		c, err = v.Validate(token)
+	}
+	switch {
+	case errors.Is(err, ErrKeyUnusable):
+		return app.AccessClaims{}, fmt.Errorf("%w: %w", app.ErrSigningKeyUnusable, err)
+	case err != nil:
+		return app.AccessClaims{}, fmt.Errorf("%w: %w", app.ErrAccessTokenInvalid, err)
+	}
+	roles := c.Roles
+	if roles == nil {
+		roles = []string{}
+	}
+	return app.AccessClaims{
+		Subject: c.Subject, SessionID: c.SessionID, ID: c.ID, Audience: c.Audience, ClientID: c.ClientID,
+		Roles: roles, AMR: c.AMR, ExpiresAt: c.ExpiresAt, IssuedAt: c.IssuedAt,
+	}, nil
+}

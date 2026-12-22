@@ -30,6 +30,9 @@ type API struct {
 
 	directory Directory // nil: the directory operations answer 501
 	refresh   Refresh   // nil: refresh answers 501
+
+	introspection  Introspection // nil: introspection answers 501
+	introspections metric.Int64Counter
 }
 
 // NewAPI returns the API serving keys as the JWKS, the metadata m describes, the registration

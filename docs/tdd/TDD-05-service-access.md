@@ -82,7 +82,8 @@ that parse, is refused.
   work: `invalid_client` is `401`, without `WWW-Authenticate` (the client authenticates in the
   body, not the `Authorization` header) and without `error_description`; `invalid_request`,
   `unsupported_grant_type` and `invalid_scope` are `400`. A body that cannot be decoded at all is
-  `422 VALIDATION_FAILED`; a store or keyring failure is `503 UNAVAILABLE`.
+  `422 VALIDATION_FAILED`, and so is a query string, which the form binder would read (an assertion
+in the URL is logged by proxies); a store or keyring failure is `503 UNAVAILABLE`.
 - When `service_auth.mode` does not include client credentials, the endpoint answers `404`.
 
 **Audience separation.**

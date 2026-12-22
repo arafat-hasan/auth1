@@ -34,6 +34,8 @@ type op struct {
 	// Browser is true when a browser may call the operation: it is not a service operation, and
 	// its request body, if any, is JSON (TDD-04 §4.2).
 	Browser bool
+	// Form is true when the request body is application/x-www-form-urlencoded.
+	Form bool
 }
 
 // operations reads the served operations of an OpenAPI document, sorted by id, and checks the
@@ -109,6 +111,7 @@ func operations(spec []byte) ([]op, error) {
 				errs = append(errs, fmt.Errorf("%s: %s %q is not a scope of the serviceToken scheme", cur.ID, scopeExtension, cur.Scope))
 			}
 			cur.Browser = !service && (o.RequestBody == nil || o.RequestBody.Content.GetOrZero("application/json") != nil)
+			cur.Form = o.RequestBody != nil && o.RequestBody.Content.GetOrZero("application/x-www-form-urlencoded") != nil
 			if cur.Idempotent && !service {
 				errs = append(errs, fmt.Errorf("%s: %s on an operation that is not a service operation", cur.ID, idempotencyHeader))
 			}
@@ -137,12 +140,15 @@ type Operation struct {
 	// Browser is true for an operation a browser may call: not a service operation, and its
 	// request body, if any, is JSON. TDD-04 §4.2's Origin and Content-Type rules apply to it.
 	Browser bool
+	// Form is true for an operation whose request body is application/x-www-form-urlencoded. Such
+	// an operation takes no query string (Routes refuses one), as the binder reads the query too.
+	Form bool
 }
 
 // Operations maps each served operation's id to its route metadata.
 var Operations = map[string]Operation{
 {{- range .}}
-	{{printf "%q" .ID}}: {Method: {{printf "%q" .Method}}, Path: {{printf "%q" .Path}}, Scope: {{printf "%q" .Scope}}, Security: []string{ {{- range $i, $s := .Security}}{{if $i}}, {{end}}{{printf "%q" $s}}{{end -}} }{{if .Idempotent}}, Idempotent: true{{end}}{{if .Browser}}, Browser: true{{end}}},
+	{{printf "%q" .ID}}: {Method: {{printf "%q" .Method}}, Path: {{printf "%q" .Path}}, Scope: {{printf "%q" .Scope}}, Security: []string{ {{- range $i, $s := .Security}}{{if $i}}, {{end}}{{printf "%q" $s}}{{end -}} }{{if .Idempotent}}, Idempotent: true{{end}}{{if .Browser}}, Browser: true{{end}}{{if .Form}}, Form: true{{end}}},
 {{- end}}
 }
 `))

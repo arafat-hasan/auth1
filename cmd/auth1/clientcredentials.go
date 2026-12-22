@@ -67,11 +67,9 @@ type signingKeys interface {
 	app.PublicKeys
 }
 
-// newClientCredentials builds the grant of POST /v1/oauth/token over keys and the service-token
-// verifier the caller middleware uses (TDD-05 §2, §3).
-func newClientCredentials(cfg *config.Config, db *bun.DB, keys *clientkeys.Store, kr signingKeys,
-	tracing trace.TracerProvider, logger *slog.Logger,
-) (*clientcreds.Service, caller.TokenVerifier, error) {
+// tokenConfig is the token configuration validators need: the issuer, the self audience, every
+// client's audience and, when client credentials are configured, the service audience.
+func tokenConfig(cfg *config.Config) tokens.Config {
 	cc := cfg.ServiceAuth.ClientCredentials
 	tc := tokens.Config{
 		Issuer: cfg.HTTP.Issuer, SelfAudience: cfg.Tokens.SelfAudience, AccessTTL: cfg.Tokens.AccessTTL,
@@ -82,6 +80,16 @@ func newClientCredentials(cfg *config.Config, db *bun.DB, keys *clientkeys.Store
 			tc.ClientAudiences = append(tc.ClientAudiences, c.Audience)
 		}
 	}
+	return tc
+}
+
+// newClientCredentials builds the grant of POST /v1/oauth/token over keys and the service-token
+// verifier the caller middleware uses (TDD-05 §2, §3).
+func newClientCredentials(cfg *config.Config, db *bun.DB, keys *clientkeys.Store, kr signingKeys,
+	tracing trace.TracerProvider, logger *slog.Logger,
+) (*clientcreds.Service, caller.TokenVerifier, error) {
+	cc := cfg.ServiceAuth.ClientCredentials
+	tc := tokenConfig(cfg)
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	issuer, err := tokens.NewIssuer(tc, kr, clock, ids)
 	if err != nil {
