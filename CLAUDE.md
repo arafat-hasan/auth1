@@ -730,3 +730,37 @@ on a `gen.Operation.Form` operation (`introspectToken`, `issueServiceToken`) wit
 (`newIntrospectRig`) and `cmd/auth1/introspection_test.go` (`startIntrospectServer`: the
 client-credentials server plus mesh callers `introGateway`, `introNotifier`; `forgeClaims` re-signs
 with the example key).
+
+Bearer requests (TDD-04 §1, §2): `internal/http/middleware/bearer` (`bearer.New`, refusing a
+missing dependency; `newBearer` in `cmd/auth1/me.go`) is in `server.Options.APIMiddleware` after
+`caller.Resolver` and before idempotency. It passes every operation that is not a bearer one
+(`gen.Operation.IsBearer`); one that also takes `refreshCookie` (sign-out) passes without a
+principal when no `Authorization` is sent. Otherwise it takes exactly one `Bearer` value,
+validates it with `tokens.Validator.Validate` only (every client's audience and the self
+audience, so a service token is `TOKEN_INVALID`), then reads the session through
+`app.SessionStates` (`postgres.Sessions.State`: one join on primary keys, no lock): a session
+revoked, expired or of another account, or a deleted account, is `401 TOKEN_INVALID` with
+`WWW-Authenticate: Bearer error="invalid_token"` (`Bearer` when none was sent); a validator or
+store fault is `503`. A restricted token on an operation without `x-auth1-restricted: true`
+(`gen.Operation.Restricted`; routegen refuses it on an operation without `bearer`) is `403
+ACCOUNT_RESTRICTED`, before any handler, so a new operation is restricted by default (T-28). A
+refusal of a cookie-taking operation clears the cookie when the request carried it; each refusal
+logs only the request id, route pattern and decision. Handlers read `bearer.From(ctx)` (a
+`Principal`: account, session, client, restricted; it prints and logs redacted) and copy it into
+an `app.CurrentSession`, never headers or the token; without one they answer `TOKEN_INVALID`.
+`app.Me` (`newMe`, `(*handlers.API).WithMe`) serves `getMe` (roles ∩ the client's
+`allowed_roles`, `[]` unless active; identifiers masked by `identifier.Type.Mask`: `MaskEmail`,
+`MaskPhone`), `listMySessions` and `updateMe` (`Accounts.SetProfile` under the account lock;
+`account.profile_updated` with the changed fields, audit `profile.update`; a change that changes
+nothing rolls back). `app.MySessions` (`newMySessions`, `WithMySessions`) serves
+`revokeMySession` (session lock only, `user_revoked`, audit `session.revoke`),
+`signOutOtherSessions` (account lock, the caller's session live, `RevokeAllExcept`, audit
+`session.revoke_others`) and `signOut` (the access token's session, else the cookie's found by
+`FindToken`, so a just-rotated token still ends it; `signed_out`, audit `session.sign_out` with
+`via`; the handler clears the cookie on every answer to a request that carried it). Each checks
+the Origin against the client's own and emits no event; a session revoked already answers as a
+success and writes nothing. Tests: `internal/http/middleware/bearer` (`TestBearerRestricted`
+sweeps every bearer operation), `internal/app/me_pg_test.go`, `me_update_pg_test.go`
+(`newMeEnv`), `mysessions_pg_test.go` (`newMySessionsEnv`), `internal/http/handlers/me_test.go`
+(`meRig` puts a principal in the context) and `cmd/auth1/me_test.go` (`signInServer.call`,
+`nativeTokens`, `resign` for a token of another audience).
