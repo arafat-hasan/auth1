@@ -190,15 +190,20 @@ identity or a client-credentials bearer token.
 
 ## 6. Introspection
 
-`POST /v1/introspect` (`tokens:introspect`), form or JSON `token`.
+`POST /v1/introspect` (`tokens:introspect`), form `token` (the contract accepts only
+`application/x-www-form-urlencoded`).
 
 1. Parse the JWT, with `typ` `at+jwt`. Find the key by `kid` among the published keys. Verify the signature with the key's own `alg`; there is no algorithm negotiation.
 2. Check `iss`. Check `exp` and `nbf` with 30 s leeway. `aud` must be a client's audience or the self audience.
-3. Load the session by `sid`, with the account's status: one join on primary keys.
-4. `active` is false if any check fails, the session is revoked or expired, or the account is `deleted`. Answer `{"active": false}` and nothing else.
+3. Load the session by `sid`, with the account's status: one join on primary keys, outside any transaction, locking nothing; whether the session is live is decided at the database's `now()`.
+4. `active` is false if any check fails, the session is unknown, revoked or expired, it is not the token's account or client, or the account is `deleted`. Answer `{"active": false}` and nothing else, whatever the reason.
 5. Otherwise answer `active: true` with `sub`, `aud`, `sid`, `client_id`, `roles`, `status`, `amr`, `exp`, `iat`, `jti`. `status` is the account's **current** status, which may differ from the token's.
 
-The answer is never cached by auth1, and carries `Cache-Control: no-store`.
+The answer is never cached by auth1, and carries `Cache-Control: no-store`. `roles`, `amr`, `exp`
+and `iat` are the token's. A store failure, or a published key that cannot verify, answers `503`, not
+an inactive token: a relying service must not read an outage as a revocation. Each call is counted
+in `auth1_introspections_total` (`caller`, `active`) and logged without the token; it writes no audit
+row, as introspection is the hot path of relying services.
 
 ## 7. What relying services check
 

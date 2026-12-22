@@ -1011,6 +1011,7 @@ paths:
         '403': { $ref: '#/components/responses/CallerNotAllowed' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/directory/accounts/batch-get:
     post:
