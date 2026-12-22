@@ -68,6 +68,17 @@ const (
 	SchemeServiceToken = "serviceToken"
 )
 
+// The security schemes of person-facing operations, as api/openapi.yaml names them.
+const (
+	SchemeBearer        = "bearer"
+	SchemeRefreshCookie = "refreshCookie"
+)
+
+// IsBearer reports whether op accepts the bearer scheme: an access token issued to a person.
+func (op Operation) IsBearer() bool {
+	return slices.Contains(op.Security, SchemeBearer)
+}
+
 // IsService reports whether op is a service operation: one whose security is workload or
 // serviceToken.
 func (op Operation) IsService() bool {

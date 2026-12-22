@@ -496,6 +496,7 @@ paths:
     delete:
       tags: [Sessions]
       operationId: signOut
+      x-auth1-restricted: true
       summary: Sign out of the current session
       description: 'Revokes the session named by the access token or the refresh cookie, and clears the cookie. Available to a restricted session.'
       security:
@@ -514,6 +515,7 @@ paths:
     get:
       tags: [Me]
       operationId: getMe
+      x-auth1-restricted: true
       summary: The signed-in account
       description: Available to restricted sessions, so a client can show the account's status.
       security:
@@ -554,6 +556,7 @@ paths:
     get:
       tags: [Me]
       operationId: listMySessions
+      x-auth1-restricted: true
       summary: The account's live sessions
       description: 'Every live session of the account, across clients. Available to a restricted session.'
       security:
@@ -583,6 +586,7 @@ paths:
     delete:
       tags: [Me]
       operationId: revokeMySession
+      x-auth1-restricted: true
       summary: Sign out of one session
       description: 'Revokes one of the account''s own sessions. Available to a restricted session.'
       security:
@@ -1489,6 +1493,11 @@ components:
       schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[\x20-\x7E]+$' }
 
   headers:
+    WwwAuthenticate:
+      description: |
+        On a `401` from a bearer operation (RFC 6750 §3): `Bearer` when no token was sent,
+        `Bearer error="invalid_token"` when the token was refused
+      schema: { type: string, example: 'Bearer error="invalid_token"' }
     SetRefreshCookie:
       description: |
         The refresh token, for browser clients. A completed sign-in that presented no valid device
@@ -1520,6 +1529,8 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     Unauthorized:
       description: '`INVALID_CREDENTIALS`, `SESSION_INVALID`, `TOKEN_INVALID`'
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WwwAuthenticate' }
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1527,6 +1538,7 @@ components:
       description: '`SESSION_INVALID`, `TOKEN_INVALID`. A request that carried the refresh cookie has it cleared'
       headers:
         Set-Cookie: { $ref: '#/components/headers/ClearRefreshCookie' }
+        WWW-Authenticate: { $ref: '#/components/headers/WwwAuthenticate' }
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

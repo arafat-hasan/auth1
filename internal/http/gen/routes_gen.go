@@ -16,6 +16,9 @@ type Operation struct {
 	// Form is true for an operation whose request body is application/x-www-form-urlencoded. Such
 	// an operation takes no query string (Routes refuses one), as the binder reads the query too.
 	Form bool
+	// Restricted is true for a bearer operation a restricted session's token may call
+	// (x-auth1-restricted; TDD-04 §1). Every other bearer operation refuses it.
+	Restricted bool
 }
 
 // Operations maps each served operation's id to its route metadata.
@@ -33,12 +36,12 @@ var Operations = map[string]Operation{
 	"createInvitation":               {Method: "POST", Path: "/v1/invitations", Scope: "accounts:invite", Security: []string{"serviceToken", "workload"}, Idempotent: true},
 	"deleteAccount":                  {Method: "DELETE", Path: "/v1/accounts/{accountId}", Scope: "accounts:delete", Security: []string{"serviceToken", "workload"}, Idempotent: true},
 	"getJwks":                        {Method: "GET", Path: "/.well-known/jwks.json", Scope: "", Security: []string{}, Browser: true},
-	"getMe":                          {Method: "GET", Path: "/v1/me", Scope: "", Security: []string{"bearer"}, Browser: true},
+	"getMe":                          {Method: "GET", Path: "/v1/me", Scope: "", Security: []string{"bearer"}, Browser: true, Restricted: true},
 	"getServerMetadata":              {Method: "GET", Path: "/.well-known/oauth-authorization-server", Scope: "", Security: []string{}, Browser: true},
 	"introspectToken":                {Method: "POST", Path: "/v1/introspect", Scope: "tokens:introspect", Security: []string{"serviceToken", "workload"}, Form: true},
 	"issueServiceToken":              {Method: "POST", Path: "/v1/oauth/token", Scope: "", Security: []string{}, Form: true},
 	"listAccounts":                   {Method: "POST", Path: "/v1/directory/accounts/list", Scope: "directory:read", Security: []string{"serviceToken", "workload"}},
-	"listMySessions":                 {Method: "GET", Path: "/v1/me/sessions", Scope: "", Security: []string{"bearer"}, Browser: true},
+	"listMySessions":                 {Method: "GET", Path: "/v1/me/sessions", Scope: "", Security: []string{"bearer"}, Browser: true, Restricted: true},
 	"refreshSession":                 {Method: "POST", Path: "/v1/sessions/refresh", Scope: "", Security: []string{"refreshCookie"}, Browser: true},
 	"regenerateRecoveryCodes":        {Method: "POST", Path: "/v1/me/recovery-codes", Scope: "", Security: []string{"bearer"}, Browser: true},
 	"removeTotp":                     {Method: "DELETE", Path: "/v1/me/totp", Scope: "", Security: []string{"bearer"}, Browser: true},
@@ -50,12 +53,12 @@ var Operations = map[string]Operation{
 	"resetAccountMfa":                {Method: "POST", Path: "/v1/accounts/{accountId}/mfa/reset", Scope: "accounts:mfa:reset", Security: []string{"serviceToken", "workload"}, Idempotent: true},
 	"resolveDeliveryReferences":      {Method: "POST", Path: "/v1/hooks/delivery/resolve", Scope: "delivery:resolve", Security: []string{"serviceToken", "workload"}},
 	"revokeAccountSessions":          {Method: "POST", Path: "/v1/accounts/{accountId}/sessions/revoke", Scope: "accounts:status:write", Security: []string{"serviceToken", "workload"}, Idempotent: true},
-	"revokeMySession":                {Method: "DELETE", Path: "/v1/me/sessions/{sessionId}", Scope: "", Security: []string{"bearer"}, Browser: true},
+	"revokeMySession":                {Method: "DELETE", Path: "/v1/me/sessions/{sessionId}", Scope: "", Security: []string{"bearer"}, Browser: true, Restricted: true},
 	"searchAccounts":                 {Method: "POST", Path: "/v1/directory/accounts/search", Scope: "directory:read", Security: []string{"serviceToken", "workload"}},
 	"setAccountRoles":                {Method: "PUT", Path: "/v1/accounts/{accountId}/roles", Scope: "accounts:roles:write", Security: []string{"serviceToken", "workload"}, Idempotent: true},
 	"setAccountStatus":               {Method: "PUT", Path: "/v1/accounts/{accountId}/status", Scope: "accounts:status:write", Security: []string{"serviceToken", "workload"}, Idempotent: true},
 	"signIn":                         {Method: "POST", Path: "/v1/sessions", Scope: "", Security: []string{}, Browser: true},
-	"signOut":                        {Method: "DELETE", Path: "/v1/sessions/current", Scope: "", Security: []string{"bearer", "refreshCookie"}, Browser: true},
+	"signOut":                        {Method: "DELETE", Path: "/v1/sessions/current", Scope: "", Security: []string{"bearer", "refreshCookie"}, Browser: true, Restricted: true},
 	"signOutOtherSessions":           {Method: "DELETE", Path: "/v1/me/sessions", Scope: "", Security: []string{"bearer"}, Browser: true},
 	"startEmailChange":               {Method: "POST", Path: "/v1/me/email-changes", Scope: "", Security: []string{"bearer"}, Browser: true},
 	"startEnrolment":                 {Method: "POST", Path: "/v1/sessions/mfa/enrolment", Scope: "", Security: []string{}, Browser: true},
