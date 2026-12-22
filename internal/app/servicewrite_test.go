@@ -70,10 +70,11 @@ func TestServiceWriteAudits(t *testing.T) {
 				app.ServiceWrite{Caller: app.ServiceCaller{ID: "support", Actor: "staff:1"}, Request: req}, "account.test", id,
 				func(context.Context) error { return tc.opErr },
 				func(err error) (app.IdempotentResponse, error) {
+					status := 204
 					if err != nil {
-						return app.IdempotentResponse{Status: tc.status}, nil
+						status = tc.status
 					}
-					return app.IdempotentResponse{Status: 204}, nil
+					return app.IdempotentResponse{Status: status}, nil
 				})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("run = %v, %v; want an error: %t", resp, err, tc.wantErr)

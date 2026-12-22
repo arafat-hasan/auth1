@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -113,7 +114,7 @@ func TestRevokeSessionsRacesRefresh(t *testing.T) {
 				app.RefreshCommand{Token: s.Refresh, Transport: app.RefreshByBody, IP: mfaIP})
 		})
 		wg.Go(func() {
-			_, rerr = e.ctl.RevokeSessions(context.Background(), write(string(rune('a'+i)), "x"), e.user.ID, r.empty)
+			_, rerr = e.ctl.RevokeSessions(context.Background(), write(fmt.Sprint(i), "x"), e.user.ID, r.empty)
 		})
 		wg.Wait()
 		if rerr != nil || r.err != nil {

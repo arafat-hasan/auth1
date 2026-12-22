@@ -164,7 +164,8 @@ type things struct {
 }
 
 func (h *things) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	req, _ := idempotency.From(r.Context())
+	ctx := r.Context()
+	req, _ := idempotency.From(ctx)
 	var in struct {
 		Account uuid.UUID `json:"account"`
 		Fail    string    `json:"fail"`
@@ -196,7 +197,7 @@ func (h *things) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	render := func(err error) (app.IdempotentResponse, error) {
 		if err != nil {
-			return idempotency.RenderError(r.Context(), h.pw, err)
+			return idempotency.RenderError(ctx, h.pw, err)
 		}
 		return idempotency.Render(func(w http.ResponseWriter) error {
 			w.Header().Set("Content-Type", "application/json")
