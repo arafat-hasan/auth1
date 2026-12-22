@@ -37,15 +37,13 @@ type Options struct {
 	Match func(*http.Request) (string, gen.Operation, bool)
 	// Tokens validates the access token.
 	Tokens Validator
-	// Sessions reads the state of the token's session and account (TDD-04 §1).
-	Sessions app.SessionStates
+	// Sessions reads the state of the token's session and account (TDD-04 §1), as introspection
+	// does.
+	Sessions app.IntrospectionStore
 	// Problems writes the refusals.
 	Problems *problem.Writer
 	// Logger logs each refusal with the request id, route pattern and decision only.
 	Logger *slog.Logger
-	// ClearCookie is the Set-Cookie value clearing the refresh cookie (browser.Cookie with max age
-	// 0): added to a refusal of an operation that accepts the cookie, when the request carried it.
-	ClearCookie string
 }
 
 // Middleware authenticates the person behind each bearer operation (TDD-04 §1).
@@ -56,7 +54,7 @@ func New(o Options) (*Middleware, error) {
 	var missing []string
 	for name, absent := range map[string]bool{
 		"Match": o.Match == nil, "Tokens": o.Tokens == nil, "Sessions": o.Sessions == nil,
-		"Problems": o.Problems == nil, "Logger": o.Logger == nil, "ClearCookie": o.ClearCookie == "",
+		"Problems": o.Problems == nil, "Logger": o.Logger == nil,
 	} {
 		if absent {
 			missing = append(missing, name)
@@ -73,7 +71,7 @@ func New(o Options) (*Middleware, error) {
 const (
 	decisionMissing     = "missing"     // no Authorization on an operation that needs it
 	decisionInvalid     = "invalid"     // the header or the token is refused
-	decisionSession     = "session"     // the session is gone, not live or not the subject's, or the account deleted
+	decisionSession     = "session"     // app.TokenSession refuses the token's session
 	decisionRestricted  = "restricted"  // a restricted token on an operation that does not accept one
 	decisionUnavailable = "unavailable" // the key cannot verify or the session cannot be read
 )
@@ -92,8 +90,10 @@ const (
 )
 
 // Handler checks a bearer operation's access token before next runs, and passes every other
-// request through untouched. A request without Authorization for an operation that also accepts
-// the refresh cookie (signOut) passes without a principal; its handler reads the cookie.
+// request through untouched. On an operation that also accepts the refresh cookie (signOut), a
+// request without Authorization, or whose token is refused as invalid or its session's, passes
+// without a principal when it carries the cookie, so its handler acts on the cookie: an expired
+// access token does not stop a browser's sign-out.
 func (m *Middleware) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, op, ok := m.o.Match(r)
@@ -101,9 +101,11 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		takesCookie := slices.Contains(op.Security, gen.SchemeRefreshCookie)
+		_, cerr := r.Cookie(browser.CookieName)
 		values := r.Header.Values("Authorization")
 		if len(values) == 0 {
-			if slices.Contains(op.Security, gen.SchemeRefreshCookie) {
+			if takesCookie {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -113,6 +115,11 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 		p, decision, err := m.authenticate(r.Context(), values)
 		if err == nil && p.Restricted && !op.Restricted {
 			decision, err = decisionRestricted, &domain.Error{Code: domain.CodeAccountRestricted, Detail: restrictedDetail}
+		}
+		if err != nil && takesCookie && cerr == nil && (decision == decisionInvalid || decision == decisionSession) {
+			m.log(r, op, "bearer token refused, refresh cookie used", decision)
+			next.ServeHTTP(w, r)
+			return
 		}
 		if err != nil {
 			challenge := ""
@@ -145,32 +152,37 @@ func (m *Middleware) authenticate(ctx context.Context, values []string) (Princip
 		m.o.Logger.LogAttrs(ctx, slog.LevelError, "access token not checked", telemetry.RequestID(requestid.From(ctx)), telemetry.Err(err))
 		return Principal{}, decisionUnavailable, &domain.Error{Code: domain.CodeUnavailable, Detail: unavailableDetail}
 	}
-	st, found, err := m.o.Sessions.State(ctx, c.SessionID)
+	st, found, err := m.o.Sessions.IntrospectSession(ctx, c.SessionID)
 	if err != nil {
 		m.o.Logger.LogAttrs(ctx, slog.LevelError, "session state not read", telemetry.RequestID(requestid.From(ctx)), telemetry.Err(err))
 		return Principal{}, decisionUnavailable, &domain.Error{Code: domain.CodeUnavailable, Detail: unavailableDetail}
 	}
-	if !found || !st.Live || st.AccountID != c.Subject || st.AccountStatus == account.StatusDeleted {
+	if app.TokenSession(st, found, c.Subject, c.ClientID) != "" {
 		return Principal{}, decisionSession, invalid
 	}
-	return Principal{AccountID: c.Subject, SessionID: c.SessionID, ClientID: c.ClientID, Restricted: c.Restricted}, "", nil
+	// A full token of an account suspended or banned since it was issued is restricted from now
+	// on: the status read here is current, the token's audience is not (SDD §8.1).
+	restricted := c.Restricted || account.SensitiveOperation(st.Status) == account.SensitiveRestricted
+	return Principal{AccountID: c.Subject, SessionID: c.SessionID, ClientID: c.ClientID, Restricted: restricted}, "", nil
 }
 
-// refuse logs the refusal and writes err, with challenge as WWW-Authenticate when set, clearing
-// the refresh cookie when op accepts it and the request carried it.
+// refuse logs the refusal and writes err, with challenge as WWW-Authenticate when set. It never
+// clears the refresh cookie: a refusal that reaches here on signOut either came without the cookie
+// or could not check the token (503), after which the client keeps the cookie to retry.
 func (m *Middleware) refuse(w http.ResponseWriter, r *http.Request, op gen.Operation, decision, challenge string, err error) {
-	ctx := r.Context()
-	m.o.Logger.LogAttrs(ctx, slog.LevelInfo, "bearer request refused", telemetry.RequestID(requestid.From(ctx)),
-		slog.String("route", m.o.BasePath+op.Path), slog.String("decision", decision))
+	m.log(r, op, "bearer request refused", decision)
 	if challenge != "" {
 		w.Header().Set("WWW-Authenticate", challenge)
 	}
-	if slices.Contains(op.Security, gen.SchemeRefreshCookie) {
-		if _, cerr := r.Cookie(browser.CookieName); cerr == nil {
-			err = problem.WithSetCookie(err, m.o.ClearCookie)
-		}
-	}
 	m.o.Problems.Write(w, r, err)
+}
+
+// log logs a refusal, or a token given way to the cookie, with the request id, route pattern and
+// decision only (G-6).
+func (m *Middleware) log(r *http.Request, op gen.Operation, msg, decision string) {
+	ctx := r.Context()
+	m.o.Logger.LogAttrs(ctx, slog.LevelInfo, msg, telemetry.RequestID(requestid.From(ctx)),
+		slog.String("route", m.o.BasePath+op.Path), slog.String("decision", decision))
 }
 
 // Principal is the person calling a bearer operation, from a validated access token whose session
@@ -179,7 +191,7 @@ type Principal struct {
 	AccountID  uuid.UUID // sub
 	SessionID  uuid.UUID // sid
 	ClientID   string    // client_id
-	Restricted bool      // a restricted session's token (suspended or banned)
+	Restricted bool      // a restricted token, or an account suspended or banned now
 }
 
 const principalText = "bearer principal"

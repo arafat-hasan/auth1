@@ -31,8 +31,10 @@ introspection, and what relying services must check.
 
 auth1's own bearer-protected endpoints accept tokens whose `aud` is one of the clients' audiences or
 the self audience. Each request also reads the token's session and account (one join on primary
-keys, no lock): a session revoked or expired, of another account, or an account `deleted`, is
-`TOKEN_INVALID`. A restricted token is accepted only on `GET /v1/me`, `GET /v1/me/sessions`,
+keys, no lock), and decides it as introspection does (§6 step 3): a session unknown, revoked or
+expired, of another account or client, or an account that can hold no token (`pending`,
+`deleted`), is `TOKEN_INVALID`. A restricted token, or any token of an account that is `suspended`
+or `banned` now (SDD §8.1), is accepted only on `GET /v1/me`, `GET /v1/me/sessions`,
 `DELETE /v1/me/sessions/{id}` and `DELETE /v1/sessions/current`. Everywhere else it gets
 `ACCOUNT_RESTRICTED`.
 
@@ -50,7 +52,7 @@ It carries `Cache-Control: no-store`.
 - **Listing:** `GET /v1/me/sessions` returns `session_id`, `client_id`, `created_at`, `last_used_at`, `user_agent` and `current` (true for the caller's own session).
 - **Revoking one:** `DELETE /v1/me/sessions/{id}` revokes one of the caller's own sessions (`user_revoked`).
 - **Revoking the others:** `DELETE /v1/me/sessions` revokes every session but the caller's (`user_revoked`). Not available to a restricted session.
-- **Sign-out:** `DELETE /v1/sessions/current` takes the bearer token or the refresh cookie, revokes that session (`signed_out`) and clears the cookie.
+- **Sign-out:** `DELETE /v1/sessions/current` takes the bearer token or the refresh cookie, revokes that session (`signed_out`) and clears the cookie. A refused token (expired, say) gives way to the cookie when the request carries it, so a browser can sign out after its access token has expired. A `429` or `503` keeps the cookie, so the client can retry.
 - **Revoke reasons:** `signed_out`, `user_revoked`, `refresh_reuse`, `password_changed`, `password_reset`, `mfa_reset`, `status_change`, `roles_removed`, `service_revoked`, `account_deleted`, `operator`.
 
 ## 3. Refresh rotation

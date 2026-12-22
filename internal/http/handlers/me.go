@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"regexp"
 	"unicode/utf8"
 
@@ -127,7 +129,8 @@ func (a *API) SignOutOtherSessions(ctx context.Context, _ gen.SignOutOtherSessio
 
 // SignOut serves DELETE /v1/sessions/current: the access token's session when the bearer
 // middleware resolved one, else the refresh cookie's. A request that carried the cookie has it
-// cleared on every answer.
+// cleared on a 204 and on a refusal that retrying cannot change (a 4xx other than 429), but not on
+// a 503 or 429: there the session may still be live, and the client keeps the cookie to retry.
 func (a *API) SignOut(ctx context.Context, _ gen.SignOutRequestObject) (gen.SignOutResponseObject, error) {
 	if a.mySessions == nil {
 		return nil, gen.ErrNotImplemented
@@ -149,9 +152,23 @@ func (a *API) SignOut(ctx context.Context, _ gen.SignOutRequestObject) (gen.Sign
 	}
 	cleared := a.refreshCookie("", 0)
 	if err != nil {
+		if !final(err) {
+			return nil, err
+		}
 		return nil, problem.WithSetCookie(err, cleared)
 	}
 	return gen.SignOut204Response{Headers: gen.SignOut204ResponseHeaders{SetCookie: &cleared}}, nil
+}
+
+// final reports whether err refuses for good: a domain error answered 4xx, but not 429. A store
+// failure, any other error and a rate limit may pass on a retry.
+func final(err error) bool {
+	var de *domain.Error
+	if !errors.As(err, &de) {
+		return false
+	}
+	status, ok := problem.Status(de.Code)
+	return ok && status >= 400 && status < 500 && status != http.StatusTooManyRequests
 }
 
 // The contract's bounds on MeUpdate.

@@ -202,3 +202,32 @@ func TestMeSessions(t *testing.T) {
 		}
 	}
 }
+
+// TestMeGetUnknownType: an identifier whose type is no longer configured shows a fixed mask, never
+// its value, and is logged by type only.
+func TestMeGetUnknownType(t *testing.T) {
+	t.Parallel()
+	e := newMeEnv(t)
+	cur := e.current(t, "web")
+	e.exec(t, "UPDATE identifiers SET type = 'legacy' WHERE account_id = ?", e.user.ID)
+	got, err := e.me.Get(t.Context(), cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Identifiers) != 1 || got.Identifiers[0].Type != "legacy" || got.Identifiers[0].Masked != "•••" {
+		t.Fatalf("identifiers %+v, want legacy masked •••", got.Identifiers)
+	}
+	logs := e.logs.String()
+	if !strings.Contains(logs, "legacy") || strings.Contains(logs, "example.org") {
+		t.Errorf("logs: want the type only:\n%s", logs)
+	}
+}
+
+// TestCurrentSessionPrints: the current session prints and logs without its ids.
+func TestCurrentSessionPrints(t *testing.T) {
+	t.Parallel()
+	cur := app.CurrentSession{AccountID: uuid.New(), SessionID: uuid.New(), ClientID: "web"}
+	if s := printed(cur); strings.Contains(s, cur.AccountID.String()) || strings.Contains(s, cur.SessionID.String()) || strings.Contains(s, "web") {
+		t.Errorf("printed %q", s)
+	}
+}

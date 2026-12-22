@@ -28,30 +28,29 @@ import (
 )
 
 const (
-	issuer      = "https://auth.example.test"
-	audience    = "https://api.example.test"
-	clientID    = "web"
-	clearCookie = "__Secure-auth1_rt=; Path=/v1/sessions; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+	issuer   = "https://auth.example.test"
+	audience = "https://api.example.test"
+	clientID = "web"
 )
 
-// states is a map-backed app.SessionStates; err fails every read.
+// states is a map-backed app.IntrospectionStore; err fails every read.
 type states struct {
 	mu  sync.Mutex
-	m   map[uuid.UUID]app.SessionState
+	m   map[uuid.UUID]app.IntrospectedSession
 	err error
 }
 
-func (s *states) State(_ context.Context, id uuid.UUID) (app.SessionState, bool, error) {
+func (s *states) IntrospectSession(_ context.Context, id uuid.UUID) (app.IntrospectedSession, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
-		return app.SessionState{}, false, s.err
+		return app.IntrospectedSession{}, false, s.err
 	}
 	st, ok := s.m[id]
 	return st, ok, nil
 }
 
-func (s *states) set(id uuid.UUID, st app.SessionState) {
+func (s *states) set(id uuid.UUID, st app.IntrospectedSession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.m[id] = st
@@ -81,7 +80,7 @@ type rig struct {
 func newRig(t *testing.T, edit func(*bearer.Options)) *rig {
 	t.Helper()
 	rg := &rig{keys: fakes.NewKeys(), clock: fakes.NewClock(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)),
-		ids: fakes.NewIDs(), states: &states{m: map[uuid.UUID]app.SessionState{}}, logs: &bytes.Buffer{}}
+		ids: fakes.NewIDs(), states: &states{m: map[uuid.UUID]app.IntrospectedSession{}}, logs: &bytes.Buffer{}}
 	logger := slog.New(slog.NewJSONHandler(rg.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	v, err := tokens.NewValidator(tokens.Config{Issuer: issuer, AccessTTL: 15 * time.Minute,
 		ClientAudiences: []string{audience}, ServiceAudience: "https://services.example.test", ServiceTTL: 5 * time.Minute},
@@ -90,7 +89,7 @@ func newRig(t *testing.T, edit func(*bearer.Options)) *rig {
 		t.Fatal(err)
 	}
 	o := bearer.Options{Match: gen.Match(""), Tokens: v, Sessions: rg.states, Problems: problem.New(logger),
-		Logger: logger, ClearCookie: browser.Cookie("", "", 0)}
+		Logger: logger}
 	if edit != nil {
 		edit(&o)
 	}
@@ -126,7 +125,7 @@ func (rg *rig) session(t *testing.T, status account.Status) session {
 	t.Helper()
 	s := session{account: rg.ids.New(), id: rg.ids.New()}
 	s.token = rg.issue(t, s, status, audience)
-	rg.states.set(s.id, app.SessionState{AccountID: s.account, ClientID: clientID, Live: true, AccountStatus: status})
+	rg.states.set(s.id, app.IntrospectedSession{AccountID: s.account, ClientID: clientID, Live: true, Status: status})
 	return s
 }
 
@@ -294,18 +293,21 @@ func TestBearerSignOutWithoutHeader(t *testing.T) {
 	}
 }
 
-// TestBearerSessionState: the token's session must exist, be live and be its subject's, and the
-// account must not be deleted (TDD-04 §1); a failed read is 503.
+// TestBearerSessionState: the token's session must exist, be live and be its subject's and
+// client's, and the account able to hold a token (app.TokenSession, TDD-04 §1); a failed read is
+// 503.
 func TestBearerSessionState(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		edit   func(st *app.SessionState)
+		edit   func(st *app.IntrospectedSession)
 		forget bool
 	}{
-		{name: "revoked or expired", edit: func(st *app.SessionState) { st.Live = false }},
-		{name: "another account's", edit: func(st *app.SessionState) { st.AccountID = uuid.New() }},
-		{name: "account deleted", edit: func(st *app.SessionState) { st.AccountStatus = account.StatusDeleted }},
+		{name: "revoked or expired", edit: func(st *app.IntrospectedSession) { st.Live = false }},
+		{name: "another account's", edit: func(st *app.IntrospectedSession) { st.AccountID = uuid.New() }},
+		{name: "another client's", edit: func(st *app.IntrospectedSession) { st.ClientID = "other" }},
+		{name: "account deleted", edit: func(st *app.IntrospectedSession) { st.Status = account.StatusDeleted }},
+		{name: "account pending", edit: func(st *app.IntrospectedSession) { st.Status = account.StatusPending }},
 		{name: "unknown", forget: true},
 	}
 	for _, tt := range tests {
@@ -393,6 +395,28 @@ func TestBearerRestricted(t *testing.T) {
 	}
 }
 
+// TestBearerRestrictedByStatus: a full token of an account suspended or banned since it was
+// issued is restricted from then on, by the status the middleware reads (SDD §8.1): refused on
+// updateMe, accepted on getMe with a restricted principal.
+func TestBearerRestrictedByStatus(t *testing.T) {
+	t.Parallel()
+	for _, status := range []account.Status{account.StatusSuspended, account.StatusBanned} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			rg := newRig(t, nil)
+			s := rg.session(t, account.StatusActive)
+			rg.states.set(s.id, app.IntrospectedSession{AccountID: s.account, ClientID: clientID, Live: true, Status: status})
+			if c := problemCode(t, rg.call(t, http.MethodPatch, "/v1/me", "Authorization: Bearer "+s.token), http.StatusForbidden); c != "ACCOUNT_RESTRICTED" {
+				t.Errorf("updateMe: code %q, want ACCOUNT_RESTRICTED", c)
+			}
+			resp := rg.call(t, http.MethodGet, "/v1/me", "Authorization: Bearer "+s.token)
+			if reached, p, _ := rg.wasReached(); resp.Code != http.StatusNoContent || !reached || !p.Restricted {
+				t.Errorf("getMe: status %d, reached %v, restricted %v; want a restricted principal", resp.Code, reached, p.Restricted)
+			}
+		})
+	}
+}
+
 // TestBearerNotBearerOp: an operation without the bearer scheme is passed through untouched,
 // whatever Authorization says.
 func TestBearerNotBearerOp(t *testing.T) {
@@ -406,22 +430,44 @@ func TestBearerNotBearerOp(t *testing.T) {
 	}
 }
 
-// TestBearerClearsCookie: a refusal of signOut, which accepts the refresh cookie, clears the
-// cookie a request carried; a refusal of an operation that does not accept it sets no cookie.
+// TestBearerClearsCookie: on signOut, which accepts the refresh cookie, a token refused as invalid
+// or for its session gives way to the cookie the request carried: the handler is reached without
+// a principal, to sign out by the cookie. A token that cannot be checked (503) keeps the cookie, so
+// the client can retry; refusals without the cookie, or of an operation that does not accept it,
+// set no cookie.
 func TestBearerClearsCookie(t *testing.T) {
 	t.Parallel()
 	rg := newRig(t, nil)
-	resp := rg.call(t, http.MethodDelete, "/v1/sessions/current", "Authorization: Bearer garbage", "Cookie: "+browser.CookieName+"=abc")
-	if got := resp.Header().Get("Set-Cookie"); got != clearCookie {
-		t.Errorf("signOut refusal with the cookie: Set-Cookie %q, want %q", got, clearCookie)
+	cookie := "Cookie: " + browser.CookieName + "=abc"
+	gone := rg.session(t, account.StatusActive)
+	rg.states.set(gone.id, app.IntrospectedSession{AccountID: gone.account, ClientID: clientID, Status: account.StatusActive})
+	for name, auth := range map[string]string{"invalid token": "Authorization: Bearer garbage", "session not live": "Authorization: Bearer " + gone.token} {
+		resp := rg.call(t, http.MethodDelete, "/v1/sessions/current", auth, cookie)
+		if reached, _, found := rg.wasReached(); resp.Code != http.StatusNoContent || !reached || found {
+			t.Errorf("signOut, %s, with the cookie: status %d, reached %v, principal %v; want the handler without a principal", name, resp.Code, reached, found)
+		}
+		if got := resp.Header().Get("Set-Cookie"); got != "" {
+			t.Errorf("signOut, %s, with the cookie: the middleware set %q", name, got)
+		}
 	}
-	resp = rg.call(t, http.MethodDelete, "/v1/sessions/current", "Authorization: Bearer garbage")
-	if got := resp.Header().Get("Set-Cookie"); got != "" {
-		t.Errorf("signOut refusal without the cookie: Set-Cookie %q", got)
+	resp := rg.call(t, http.MethodDelete, "/v1/sessions/current", "Authorization: Bearer garbage")
+	if c := problemCode(t, resp, http.StatusUnauthorized); c != "TOKEN_INVALID" || resp.Header().Get("Set-Cookie") != "" {
+		t.Errorf("signOut refusal without the cookie: code %q, Set-Cookie %q", c, resp.Header().Get("Set-Cookie"))
 	}
-	resp = rg.call(t, http.MethodGet, "/v1/me", "Authorization: Bearer garbage", "Cookie: "+browser.CookieName+"=abc")
+	resp = rg.call(t, http.MethodGet, "/v1/me", "Authorization: Bearer garbage", cookie)
 	if got := resp.Header().Get("Set-Cookie"); got != "" {
 		t.Errorf("getMe refusal: Set-Cookie %q", got)
+	}
+
+	failing := newRig(t, nil)
+	s := failing.session(t, account.StatusActive)
+	failing.states.err = errors.New("connection refused")
+	resp = failing.call(t, http.MethodDelete, "/v1/sessions/current", "Authorization: Bearer "+s.token, cookie)
+	if c := problemCode(t, resp, http.StatusServiceUnavailable); c != "UNAVAILABLE" || resp.Header().Get("Set-Cookie") != "" {
+		t.Errorf("signOut that cannot be checked: code %q, Set-Cookie %q; want 503 keeping the cookie", c, resp.Header().Get("Set-Cookie"))
+	}
+	if reached, _, _ := failing.wasReached(); reached {
+		t.Error("signOut that cannot be checked reached the handler")
 	}
 }
 
@@ -432,7 +478,7 @@ func TestBearerLogs(t *testing.T) {
 	rg := newRig(t, nil)
 	s := rg.session(t, account.StatusSuspended)
 	rg.call(t, http.MethodPatch, "/v1/me", "Authorization: Bearer "+s.token)
-	rg.states.set(s.id, app.SessionState{AccountID: s.account, ClientID: clientID})
+	rg.states.set(s.id, app.IntrospectedSession{AccountID: s.account, ClientID: clientID})
 	rg.call(t, http.MethodGet, "/v1/me", "Authorization: Bearer "+s.token)
 	logs := rg.logs.String()
 	for _, secret := range []string{s.token, s.account.String(), s.id.String(), clientID} {
@@ -476,14 +522,13 @@ func TestFromWith(t *testing.T) {
 func TestNewRefuses(t *testing.T) {
 	t.Parallel()
 	full := bearer.Options{Match: gen.Match(""), Tokens: validator{}, Sessions: &states{}, Problems: problem.New(slog.Default()),
-		Logger: slog.Default(), ClearCookie: "x"}
+		Logger: slog.Default()}
 	for name, edit := range map[string]func(*bearer.Options){
 		"match":    func(o *bearer.Options) { o.Match = nil },
 		"tokens":   func(o *bearer.Options) { o.Tokens = nil },
 		"sessions": func(o *bearer.Options) { o.Sessions = nil },
 		"problems": func(o *bearer.Options) { o.Problems = nil },
 		"logger":   func(o *bearer.Options) { o.Logger = nil },
-		"cookie":   func(o *bearer.Options) { o.ClearCookie = "" },
 	} {
 		o := full
 		edit(&o)

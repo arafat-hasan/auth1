@@ -3,6 +3,7 @@ package handlers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -238,13 +239,16 @@ func TestUpdateMe(t *testing.T) {
 	me := &fakeMe{profile: app.Profile{AccountID: meAccount, DisplayName: "Grace", Status: account.StatusActive,
 		Roles: []string{"member"}, Locale: "fr", Identifiers: []app.MaskedIdentifier{}}}
 	h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMe(me) })
-	status, _, body := meCall(t, h, http.MethodPatch, "/v1/me", `{"display_name":"Grace","locale":"fr"}`)
+	status, _, body := meCall(t, h, http.MethodPatch, "/v1/me", `{"display_name":"Grace","locale":"fr"}`, "Origin: "+webOrigin)
 	if status != http.StatusOK || body["display_name"] != "Grace" || body["locale"] != "fr" {
 		t.Fatalf("status %d: %v", status, body)
 	}
 	got := me.updated()
 	if got == nil || got.DisplayName == nil || *got.DisplayName != "Grace" || got.Locale == nil || *got.Locale != "fr" {
 		t.Fatalf("Update called with %v", got)
+	}
+	if got.Meta.Origin != webOrigin {
+		t.Errorf("Update called with Origin %q, want %q: the use case checks it against the client's own", got.Meta.Origin, webOrigin)
 	}
 	if me.called() != (app.CurrentSession{AccountID: meAccount, SessionID: meSession, ClientID: "web"}) {
 		t.Errorf("called with %+v", me.called())
@@ -300,12 +304,16 @@ func TestUpdateMeBodyChecks(t *testing.T) {
 	}
 }
 
+// webOrigin is the one origin meRig's Guard allows.
+const webOrigin = "https://web.example.com"
+
 // fakeMySessions records each call and answers err.
 type fakeMySessions struct {
 	mu      sync.Mutex
 	calls   []string
 	cur     app.CurrentSession
 	id      uuid.UUID
+	meta    app.RequestMeta
 	signOut *app.SignOutCommand
 	err     error
 }
@@ -323,18 +331,25 @@ func (f *fakeMySessions) signedOut() *app.SignOutCommand {
 	return f.signOut
 }
 
-func (f *fakeMySessions) RevokeOne(_ context.Context, cur app.CurrentSession, id uuid.UUID, _ app.RequestMeta) error {
+func (f *fakeMySessions) RevokeOne(_ context.Context, cur app.CurrentSession, id uuid.UUID, meta app.RequestMeta) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls, f.cur, f.id = append(f.calls, "one"), cur, id
+	f.calls, f.cur, f.id, f.meta = append(f.calls, "one"), cur, id, meta
 	return f.err
 }
 
-func (f *fakeMySessions) RevokeOthers(_ context.Context, cur app.CurrentSession, _ app.RequestMeta) (int, error) {
+func (f *fakeMySessions) RevokeOthers(_ context.Context, cur app.CurrentSession, meta app.RequestMeta) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls, f.cur = append(f.calls, "others"), cur
+	f.calls, f.cur, f.meta = append(f.calls, "others"), cur, meta
 	return 2, f.err
+}
+
+// origin returns the Origin of the last revocation's RequestMeta.
+func (f *fakeMySessions) origin() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.meta.Origin
 }
 
 func (f *fakeMySessions) seen() ([]string, app.CurrentSession, uuid.UUID) {
@@ -350,17 +365,23 @@ func TestRevokeMySessions(t *testing.T) {
 
 	my := &fakeMySessions{}
 	h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMySessions(my) })
-	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions/"+other.String(), ""); status != http.StatusNoContent {
+	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions/"+other.String(), "", "Origin: "+webOrigin); status != http.StatusNoContent {
 		t.Fatalf("revoke one: %d %v", status, body)
 	}
 	if calls, cur, id := my.seen(); !slices.Equal(calls, []string{"one"}) || cur != want || id != other {
 		t.Errorf("revoke one: calls %v with %+v, %s", calls, cur, id)
 	}
-	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions", ""); status != http.StatusNoContent {
+	if got := my.origin(); got != webOrigin {
+		t.Errorf("revoke one: Origin %q, want %q", got, webOrigin)
+	}
+	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions", "", "Origin: "+webOrigin); status != http.StatusNoContent {
 		t.Fatalf("revoke others: %d %v", status, body)
 	}
 	if calls, cur, _ := my.seen(); !slices.Equal(calls, []string{"one", "others"}) || cur != want {
 		t.Errorf("revoke others: calls %v with %+v", calls, cur)
+	}
+	if got := my.origin(); got != webOrigin {
+		t.Errorf("revoke others: Origin %q, want %q", got, webOrigin)
 	}
 
 	// A refusal passes through.
@@ -384,7 +405,8 @@ func TestRevokeMySessions(t *testing.T) {
 }
 
 // TestSignOutHandler: the access token's session wins; the cookie goes to the use case otherwise;
-// a request with the cookie has it cleared on every answer, one without it never.
+// a request with the cookie has it cleared on a 204 and on a final refusal, but kept on a 503 or
+// 429, after which the client retries; one without it never.
 func TestSignOutHandler(t *testing.T) {
 	t.Parallel()
 	const cookie = browser.CookieName + "=rt-value"
@@ -398,6 +420,8 @@ func TestSignOutHandler(t *testing.T) {
 	}
 	sessionInvalid := &domain.Error{Code: domain.CodeSessionInvalid, Detail: "No session."}
 	originRefused := &domain.Error{Code: domain.CodeOriginNotAllowed, Detail: "Refused."}
+	unavailable := &domain.Error{Code: domain.CodeUnavailable, Detail: "Try later."}
+	limited := &domain.Error{Code: domain.CodeRateLimited, Detail: "Slow down.", RetryAfter: 1}
 	for _, tc := range []struct {
 		name        string
 		principal   *bearer.Principal
@@ -413,6 +437,9 @@ func TestSignOutHandler(t *testing.T) {
 		{"cookie", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, nil, http.StatusNoContent, false, "rt-value", true},
 		{"cookie refused", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, sessionInvalid, http.StatusUnauthorized, false, "rt-value", true},
 		{"cookie origin refused", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, originRefused, http.StatusForbidden, false, "rt-value", true},
+		{"cookie unavailable", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, unavailable, http.StatusServiceUnavailable, false, "rt-value", false},
+		{"cookie store failure", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, errors.New("connection refused"), http.StatusServiceUnavailable, false, "rt-value", false},
+		{"cookie rate limited", nil, []string{"Cookie: " + cookie, "Origin: https://web.example.com"}, limited, http.StatusTooManyRequests, false, "rt-value", false},
 		{"nothing", nil, nil, sessionInvalid, http.StatusUnauthorized, false, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

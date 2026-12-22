@@ -20,13 +20,28 @@ import (
 
 // CurrentSession is the caller of a bearer operation, as the bearer middleware found it in a
 // validated access token whose session is live (TDD-04 §1). Handlers copy it from the request
-// context; app cannot import the middleware.
+// context; app cannot import the middleware. Like the middleware's principal, it prints and logs
+// without its ids.
 type CurrentSession struct {
 	AccountID  uuid.UUID
 	SessionID  uuid.UUID
 	ClientID   string
-	Restricted bool // a restricted session's token
+	Restricted bool // a restricted token, or an account suspended or banned now
 }
+
+const currentSessionText = "current session"
+
+// String implements fmt.Stringer without the ids.
+func (CurrentSession) String() string { return currentSessionText }
+
+// GoString implements fmt.GoStringer without the ids.
+func (CurrentSession) GoString() string { return currentSessionText }
+
+// Format implements fmt.Formatter without the ids, for every verb.
+func (CurrentSession) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, currentSessionText) }
+
+// LogValue implements slog.LogValuer without the ids.
+func (CurrentSession) LogValue() slog.Value { return slog.StringValue(currentSessionText) }
 
 // MeDeps are the dependencies of Me.
 type MeDeps struct {
@@ -87,9 +102,23 @@ func NewMe(d MeDeps, o MeOptions) (*Me, error) {
 }
 
 // tokenInvalid answers a bearer request whose account can hold no token (pending or deleted):
-// the middleware's check raced a deletion.
+// the middleware refuses those, so a deletion raced its check.
 func tokenInvalid() error {
 	return &domain.Error{Code: domain.CodeTokenInvalid, Detail: "The access token is invalid."}
+}
+
+// fullAccess re-checks, under the account lock, the status of the account of a bearer operation
+// that does not accept a restricted token: an account that can hold no token is TOKEN_INVALID, a
+// suspended or banned one ACCOUNT_RESTRICTED. The middleware refuses both from its own read, so
+// either means a status change raced it.
+func fullAccess(s account.Status) error {
+	if account.Introspection(s) != account.IntrospectionActive {
+		return tokenInvalid()
+	}
+	if s != account.StatusActive {
+		return &domain.Error{Code: domain.CodeAccountRestricted, Detail: "Not available to a suspended or banned account."}
+	}
+	return nil
 }
 
 // MaskedIdentifier is one of the account's current identifiers as its owner sees it.
@@ -146,11 +175,18 @@ func (m *Me) Get(ctx context.Context, cur CurrentSession) (Profile, error) {
 	if err != nil {
 		return Profile{}, fmt.Errorf("me: read the account: %w", err)
 	}
-	switch a.Status {
-	case account.StatusActive, account.StatusSuspended, account.StatusBanned:
-	default:
+	if account.Introspection(a.Status) != account.IntrospectionActive {
 		return Profile{}, tokenInvalid()
 	}
+	return m.profile(ctx, cur, a)
+}
+
+// unknownMask stands for an identifier whose type is no longer configured: its value is not shown.
+const unknownMask = "•••"
+
+// profile builds the profile of account a, read for cur, reading its roles, identifiers and
+// factors in ctx's transaction if there is one.
+func (m *Me) profile(ctx context.Context, cur CurrentSession, a account.Account) (Profile, error) {
 	p := Profile{AccountID: a.ID, DisplayName: a.DisplayName, Status: a.Status, StatusUntil: a.StatusUntil,
 		Locale: a.Locale, Roles: []string{}, Identifiers: []MaskedIdentifier{}}
 	if a.Status == account.StatusActive {
@@ -171,9 +207,11 @@ func (m *Me) Get(ctx context.Context, cur CurrentSession) (Profile, error) {
 		return Profile{}, fmt.Errorf("me: read the identifiers: %w", err)
 	}
 	for _, id := range ids {
-		masked := ""
+		masked := unknownMask
 		if t, ok := m.d.Registry.Type(id.Type); ok {
 			masked = t.Mask(id.Value)
+		} else {
+			m.d.Logger.LogAttrs(ctx, slog.LevelWarn, "me: identifier of a type not configured", slog.String("type", id.Type))
 		}
 		p.Identifiers = append(p.Identifiers, MaskedIdentifier{Type: id.Type, Masked: masked,
 			Verified: id.VerifiedAt != nil, VerifiedAt: id.VerifiedAt})
@@ -207,11 +245,11 @@ func (m *Me) Sessions(ctx context.Context, cur CurrentSession) ([]SessionView, e
 }
 
 // RequestMeta is what a bearer use case takes from the request besides its principal: the
-// browser's Origin (TDD-04 §4.2), and the client IP and User-Agent for the audit.
+// browser's Origin (TDD-04 §4.2) and the client IP for the audit. These operations declare no
+// User-Agent, so their audit rows have none, as for completeRegistration.
 type RequestMeta struct {
-	Origin    string
-	IP        netip.Addr
-	UserAgent string
+	Origin string
+	IP     netip.Addr
 }
 
 // UpdateProfile is PATCH /v1/me: nil leaves a field as it is. It prints without the display name.
@@ -242,10 +280,12 @@ const auditProfileUpdate = "profile.update"
 var errNoChange = errors.New("me: nothing changed")
 
 // Update changes the caller's display name and locale (PATCH /v1/me) and returns the profile.
-// The Origin and the locale are checked first; then one transaction locks the account, keeps
-// the fields whose value differs, stores them, emits account.profile_updated listing them, and
-// audits profile.update. A command that changes nothing rolls back: no event, no audit, no version
-// move. Refusals write nothing and are not audited.
+// The Origin and the locale are checked first; then one transaction locks the account, refuses
+// one that can hold no token (TOKEN_INVALID) or is suspended or banned now (ACCOUNT_RESTRICTED:
+// the middleware's status read raced a change), keeps the fields whose value differs, stores
+// them, emits account.profile_updated listing them, audits profile.update and builds the answer,
+// so a committed change is never answered with an error. A command that changes nothing rolls
+// back: no event, no audit, no version move. Refusals write nothing and are not audited.
 func (m *Me) Update(ctx context.Context, cur CurrentSession, cmd UpdateProfile) (Profile, error) {
 	if err := m.o.Origins.Check(cur.ClientID, cmd.Meta.Origin); err != nil {
 		return Profile{}, err
@@ -253,12 +293,16 @@ func (m *Me) Update(ctx context.Context, cur CurrentSession, cmd UpdateProfile) 
 	if cmd.Locale != nil && !slices.Contains(m.o.Locales, *cmd.Locale) {
 		return Profile{}, invalidField("locale", domain.FieldUnknown)
 	}
+	var out Profile
 	err := m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		a, err := m.d.Accounts.GetForUpdate(ctx, cur.AccountID)
 		if hasCode(err, domain.CodeNotFound) {
 			return tokenInvalid()
 		}
 		if err != nil {
+			return err
+		}
+		if err := fullAccess(a.Status); err != nil {
 			return err
 		}
 		var (
@@ -270,6 +314,15 @@ func (m *Me) Update(ctx context.Context, cur CurrentSession, cmd UpdateProfile) 
 		}
 		if cmd.Locale != nil && *cmd.Locale != a.Locale {
 			change.Locale, changed = cmd.Locale, append(changed, "locale")
+		}
+		if change.DisplayName != nil {
+			a.DisplayName = *change.DisplayName
+		}
+		if change.Locale != nil {
+			a.Locale = *change.Locale
+		}
+		if out, err = m.profile(ctx, cur, a); err != nil {
+			return err
 		}
 		if len(changed) == 0 {
 			return errNoChange
@@ -283,10 +336,10 @@ func (m *Me) Update(ctx context.Context, cur CurrentSession, cmd UpdateProfile) 
 		}
 		return m.d.Audit.Write(ctx, AuditEntry{AccountID: a.ID, ActorKind: ActorAccount, ActorID: a.ID.String(),
 			Action: auditProfileUpdate, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: cmd.Meta.IP,
-			UserAgent: cmd.Meta.UserAgent, Details: map[string]any{"changed": changed}})
+			Details: map[string]any{"changed": changed}})
 	})
 	if err != nil && !errors.Is(err, errNoChange) {
 		return Profile{}, err
 	}
-	return m.Get(ctx, cur)
+	return out, nil
 }

@@ -94,18 +94,23 @@ func (m *MySessions) RevokeOne(ctx context.Context, cur CurrentSession, id uuid.
 }
 
 // RevokeOthers revokes every session of the account but the caller's and returns how many
-// (DELETE /v1/me/sessions). It locks the account, then the caller's session, which must still be
-// live (else TOKEN_INVALID, revoking nothing).
+// (DELETE /v1/me/sessions). It locks the account, which must still allow a full token
+// (fullAccess), then the caller's session, which must still be live (else TOKEN_INVALID); a
+// refusal revokes nothing.
 func (m *MySessions) RevokeOthers(ctx context.Context, cur CurrentSession, meta RequestMeta) (int, error) {
 	if err := m.o.Origins.Check(cur.ClientID, meta.Origin); err != nil {
 		return 0, err
 	}
 	var n int
 	err := m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
-		if _, err := m.d.Accounts.GetForUpdate(ctx, cur.AccountID); err != nil {
-			if hasCode(err, domain.CodeNotFound) {
-				return tokenInvalid()
-			}
+		a, err := m.d.Accounts.GetForUpdate(ctx, cur.AccountID)
+		if hasCode(err, domain.CodeNotFound) {
+			return tokenInvalid()
+		}
+		if err != nil {
+			return err
+		}
+		if err := fullAccess(a.Status); err != nil {
 			return err
 		}
 		s, err := m.d.Sessions.LockSession(ctx, cur.AccountID, cur.SessionID)
@@ -129,7 +134,7 @@ func (m *MySessions) RevokeOthers(ctx context.Context, cur CurrentSession, meta 
 // entry is a success audit entry of the account acting through the caller's session.
 func (m *MySessions) entry(cur CurrentSession, meta RequestMeta, action string, details map[string]any) AuditEntry {
 	return AuditEntry{AccountID: cur.AccountID, ActorKind: ActorAccount, ActorID: cur.AccountID.String(),
-		Action: action, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: meta.IP, UserAgent: meta.UserAgent,
+		Action: action, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: meta.IP,
 		Details: details}
 }
 

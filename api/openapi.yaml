@@ -498,7 +498,7 @@ paths:
       operationId: signOut
       x-auth1-restricted: true
       summary: Sign out of the current session
-      description: 'Revokes the session named by the access token or the refresh cookie, and clears the cookie. Available to a restricted session.'
+      description: 'Revokes the session named by the access token or the refresh cookie, and clears the cookie. An access token that is refused (expired, say) gives way to the refresh cookie when the request carries it. A 429 or 503 keeps the cookie, so the client can retry. Available to a restricted session.'
       security:
         - bearer: []
         - refreshCookie: []
@@ -510,6 +510,7 @@ paths:
         '401': { $ref: '#/components/responses/SessionInvalid' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me:
     get:

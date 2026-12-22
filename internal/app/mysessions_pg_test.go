@@ -187,6 +187,37 @@ func TestRevokeOthersCurrentGone(t *testing.T) {
 	}
 }
 
+// TestRevokeOthersStatusRaced: an account deleted, suspended or banned after the middleware read
+// its status is refused under the lock (TOKEN_INVALID, ACCOUNT_RESTRICTED) and revokes nothing.
+func TestRevokeOthersStatusRaced(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		status string
+		code   domain.Code
+	}{
+		{"deleted", domain.CodeTokenInvalid},
+		{"suspended", domain.CodeAccountRestricted},
+		{"banned", domain.CodeAccountRestricted},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			t.Parallel()
+			e := newMySessionsEnv(t)
+			a, b := e.login(t, "web"), e.login(t, "web")
+			e.exec(t, "UPDATE accounts SET status = ?, status_reason = CASE WHEN ? = 'deleted' THEN NULL ELSE 'abuse' END WHERE id = ?",
+				tt.status, tt.status, e.user.ID)
+			if _, err := e.my.RevokeOthers(t.Context(), e.cur(a, "web"), app.RequestMeta{}); codeOf(err) != tt.code {
+				t.Fatalf("RevokeOthers = %v, want %s", err, tt.code)
+			}
+			if got := e.revokeReason(t, b); got != "" {
+				t.Errorf("other session: reason %q, want live", got)
+			}
+			if audits := e.audits(t, "session.revoke_others"); len(audits) != 0 {
+				t.Errorf("audits %v, want none", audits)
+			}
+		})
+	}
+}
+
 func TestNewMySessionsRefuses(t *testing.T) {
 	t.Parallel()
 	if _, err := app.NewMySessions(app.MySessionsDeps{}, app.MySessionsOptions{Grace: refreshGrace}); err == nil {

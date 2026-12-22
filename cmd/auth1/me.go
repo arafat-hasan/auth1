@@ -10,7 +10,6 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app/tokens"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/bearer"
-	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 	"github.com/arafat-hasan/auth1/internal/http/problem"
 )
 
@@ -31,7 +30,6 @@ func newBearer(p registrationParts, keys app.PublicKeys, pw *problem.Writer) (*b
 	return bearer.New(bearer.Options{
 		BasePath: cfg.HTTP.BasePath, Match: gen.Match(cfg.HTTP.BasePath), Tokens: validator,
 		Sessions: postgres.NewSessions(p.db, crypto.NewFieldCrypto(p.keys.fields)), Problems: pw, Logger: p.logger,
-		ClearCookie: browser.Cookie(cfg.HTTP.BasePath, "", 0),
 	})
 }
 

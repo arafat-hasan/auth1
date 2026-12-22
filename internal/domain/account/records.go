@@ -125,3 +125,9 @@ func (c ProfileChange) String() string {
 
 // GoString is String.
 func (c ProfileChange) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c ProfileChange) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
+
+// LogValue is String.
+func (c ProfileChange) LogValue() slog.Value { return slog.StringValue(c.String()) }

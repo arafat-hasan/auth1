@@ -157,3 +157,60 @@ func toAny(ss []string) []any {
 	}
 	return out
 }
+
+// TestMeUpdateStatusRaced: an account deleted, suspended or banned after the middleware read its
+// status is refused under the lock (TOKEN_INVALID, ACCOUNT_RESTRICTED) and nothing is written: no
+// change, no event, no audit, no version move.
+func TestMeUpdateStatusRaced(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		status string
+		code   domain.Code
+	}{
+		{"deleted", domain.CodeTokenInvalid},
+		{"suspended", domain.CodeAccountRestricted},
+		{"banned", domain.CodeAccountRestricted},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			t.Parallel()
+			e := newMeEnv(t)
+			cur := e.current(t, "web")
+			e.exec(t, "UPDATE accounts SET status = ?, status_reason = CASE WHEN ? = 'deleted' THEN NULL ELSE 'abuse' END WHERE id = ?",
+				tt.status, tt.status, e.user.ID)
+			before := e.version(t, e.user.ID)
+			if _, err := e.me.Update(t.Context(), cur, app.UpdateProfile{DisplayName: strPtr("Grace")}); codeOf(err) != tt.code {
+				t.Fatalf("Update = %v, want %s", err, tt.code)
+			}
+			if evs, audits := e.profileEvents(t), e.audits(t, "profile.update"); len(evs) != 0 || len(audits) != 0 || e.version(t, e.user.ID) != before {
+				t.Errorf("a refusal wrote: %d events, %d audits, version %d → %d", len(evs), len(audits), before, e.version(t, e.user.ID))
+			}
+			if tt.status != "deleted" {
+				if p, err := e.me.Get(t.Context(), cur); err != nil || p.DisplayName != "Ada" {
+					t.Errorf("display name %q (%v), want Ada unchanged", p.DisplayName, err)
+				}
+			}
+		})
+	}
+}
+
+// TestMeUpdateAnswersFromTransaction: Update answers the profile Get gives afterwards, built in its
+// own transaction, for a change and for one that changes nothing.
+func TestMeUpdateAnswersFromTransaction(t *testing.T) {
+	t.Parallel()
+	e := newMeEnv(t)
+	cur := e.current(t, "web")
+	e.grant(t, e.user.ID, "auditor")
+	for _, cmd := range []app.UpdateProfile{{DisplayName: strPtr("Grace"), Locale: strPtr("fr")}, {Locale: strPtr("fr")}} {
+		got, err := e.me.Update(t.Context(), cur, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := e.me.Get(t.Context(), cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Update answer (-Get +Update):\n%s", diff)
+		}
+	}
+}

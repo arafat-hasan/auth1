@@ -328,8 +328,9 @@ func (r *Sessions) revokeAccount(ctx context.Context, op string, accountID, keep
 	return int(n), nil
 }
 
-// IntrospectSession implements app.IntrospectionStore: the session and its account's status in one
-// statement on primary keys, with no lock, live judged at the database's now().
+// IntrospectSession implements app.IntrospectionStore (introspection and bearer requests): the
+// session and its account's status in one statement on primary keys, with no lock, live judged
+// at the database's now().
 func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.IntrospectedSession, bool, error) {
 	var (
 		s      app.IntrospectedSession
@@ -346,22 +347,6 @@ func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.Int
 	}
 	s.Status = account.Status(status)
 	return s, true, nil
-}
-
-// State implements app.SessionStates: one statement joining the session to its account on
-// primary keys, locking nothing (TDD-04 §1).
-func (r *Sessions) State(ctx context.Context, id uuid.UUID) (app.SessionState, bool, error) {
-	var st app.SessionState
-	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status "+
-		"FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?", id).
-		Scan(&st.AccountID, &st.ClientID, &st.Live, &st.AccountStatus)
-	if errors.Is(err, sql.ErrNoRows) {
-		return app.SessionState{}, false, nil
-	}
-	if err != nil {
-		return app.SessionState{}, false, fmt.Errorf("read session state: %w", err)
-	}
-	return st, true, nil
 }
 
 // ListLive implements app.Sessions.

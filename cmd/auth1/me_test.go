@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 )
@@ -202,6 +203,44 @@ func TestSignOutStopsRefresh(t *testing.T) {
 	wantInvalidToken(t, s.call(t, meReq{method: http.MethodDelete, path: "/v1/sessions/current", token: tok}))
 }
 
+// TestSignOutExpiredToken: a browser signing out with an expired access token beside its cookie
+// is signed out by the cookie: 204, the cookie cleared, and its refresh token refused after.
+func TestSignOutExpiredToken(t *testing.T) {
+	s := startRefreshServer(t)
+	s.account(t, "exp@example.org")
+	tok, _ := s.nativeTokens(t, "exp@example.org")
+	expired := resignWith(t, tok, func(c map[string]any) {
+		past := time.Now().Add(-time.Hour).Unix()
+		c["iat"], c["nbf"], c["auth_time"], c["exp"] = past-900, past-900, past-900, past
+	})
+	wantInvalidToken(t, s.call(t, meReq{method: http.MethodGet, path: "/v1/me", token: expired}))
+
+	cookie := s.webSession(t, "exp-web@example.org")
+	out := s.call(t, meReq{method: http.MethodDelete, path: "/v1/sessions/current", token: expired, cookie: cookie, origin: webOrigin})
+	out.want(t, http.StatusNoContent, "")
+	if got := out.header.Values("Set-Cookie"); len(got) != 1 || !clearedCookie.MatchString(got[0]) {
+		t.Errorf("Set-Cookie %q, want the cleared cookie", got)
+	}
+	s.refresh(t, refreshReq{cookie: cookie, origin: webOrigin}).want(t, http.StatusUnauthorized, "SESSION_INVALID")
+}
+
+// TestSuspendedAfterIssue: a full access token of an account suspended after it was issued, its
+// sessions kept, is restricted from then on (SDD §8.1): GET /v1/me answers, PATCH /v1/me is
+// ACCOUNT_RESTRICTED.
+func TestSuspendedAfterIssue(t *testing.T) {
+	s := startRefreshServer(t)
+	id := s.account(t, "later@example.org")
+	tok, _ := s.nativeTokens(t, "later@example.org")
+	s.exec(t, "UPDATE accounts SET status = 'suspended', status_reason = 'admin_action' WHERE id = $1", id)
+	me := s.call(t, meReq{method: http.MethodGet, path: "/v1/me", token: tok})
+	me.want(t, http.StatusOK, "")
+	if me.body["status"] != "suspended" {
+		t.Errorf("me %s, want suspended", me.raw)
+	}
+	s.call(t, meReq{method: http.MethodPatch, path: "/v1/me", token: tok, body: `{"display_name":"X"}`}).want(t, http.StatusForbidden, "ACCOUNT_RESTRICTED")
+	s.call(t, meReq{method: http.MethodDelete, path: "/v1/me/sessions", token: tok}).want(t, http.StatusForbidden, "ACCOUNT_RESTRICTED")
+}
+
 // TestSignOutCrossSite: a cookie sign-out from another client's origin signs nothing out, and
 // still clears the cookie.
 func TestSignOutCrossSite(t *testing.T) {
@@ -244,6 +283,12 @@ func TestForeignAudience(t *testing.T) {
 // key, the active one (a public test key: testdata/example/README.md).
 func resign(t *testing.T, tok, aud string) string {
 	t.Helper()
+	return resignWith(t, tok, func(c map[string]any) { c["aud"] = aud })
+}
+
+// resignWith returns tok's header and claims as edit leaves them, signed as resign signs.
+func resignWith(t *testing.T, tok string, edit func(map[string]any)) string {
+	t.Helper()
 	parts := strings.Split(tok, ".")
 	if len(parts) != 3 {
 		t.Fatal("not a JWS")
@@ -253,7 +298,7 @@ func resign(t *testing.T, tok, aud string) string {
 		t.Fatalf("header %s: %v", parts[0], err)
 	}
 	c := claims(t, tok)
-	c["aud"] = aud
+	edit(c)
 	payload, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
