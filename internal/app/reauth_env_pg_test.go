@@ -23,37 +23,40 @@ import (
 const testAction = "test.operation"
 
 // countingHasher verifies and hashes to "phc:<password>", so no Argon2id runs, and counts the
-// calls that would. A call while inTx reports true fails (G-4); err, when set, fails every call.
+// calls that would. A call inside a transaction of ctxUoW fails (G-4); err, when set, fails every call.
 type countingHasher struct {
 	mu                    sync.Mutex
 	verify, dummy, hashed int
-	inTx                  func() bool
 	err                   error
+	onHash                func() // when set, Hash calls it first
 }
 
-func (h *countingHasher) call(n *int) error {
+func (h *countingHasher) call(ctx context.Context, n *int) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	*n++
-	if h.inTx != nil && h.inTx() {
+	if ctx.Value(inTxKey{}) != nil {
 		return errHashInTx
 	}
 	return h.err
 }
 
-func (h *countingHasher) Verify(_ context.Context, phc, _ string, pw []byte) (bool, bool, error) {
-	if err := h.call(&h.verify); err != nil {
+func (h *countingHasher) Verify(ctx context.Context, phc, _ string, pw []byte) (bool, bool, error) {
+	if err := h.call(ctx, &h.verify); err != nil {
 		return false, false, err
 	}
 	return phc == "phc:"+string(pw), false, nil
 }
 
-func (h *countingHasher) VerifyDummy(context.Context, []byte) (bool, error) {
-	return false, h.call(&h.dummy)
+func (h *countingHasher) VerifyDummy(ctx context.Context, _ []byte) (bool, error) {
+	return false, h.call(ctx, &h.dummy)
 }
 
-func (h *countingHasher) Hash(_ context.Context, pw []byte) (string, string, error) {
-	if err := h.call(&h.hashed); err != nil {
+func (h *countingHasher) Hash(ctx context.Context, pw []byte) (string, string, error) {
+	if h.onHash != nil {
+		h.onHash()
+	}
+	if err := h.call(ctx, &h.hashed); err != nil {
 		return "", "", err
 	}
 	return "phc:" + string(pw), "1", nil
@@ -64,6 +67,15 @@ func (h *countingHasher) runs() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.verify + h.dummy + h.hashed
+}
+
+// ctxUoW marks the context of its transactions, so that concurrent calls are told apart.
+type ctxUoW struct{ app.UnitOfWork }
+
+type inTxKey struct{}
+
+func (u ctxUoW) Do(ctx context.Context, fn func(ctx context.Context) error) error {
+	return u.UnitOfWork.Do(ctx, func(ctx context.Context) error { return fn(context.WithValue(ctx, inTxKey{}, true)) })
 }
 
 type reauthEnv struct {
@@ -78,10 +90,9 @@ type reauthEnv struct {
 func newReauthEnv(t *testing.T) *reauthEnv {
 	t.Helper()
 	e := &reauthEnv{enrolEnv: newEnrolEnv(t)}
-	open := &txTracker{UnitOfWork: e.uow}
-	e.hasher = &countingHasher{inTx: func() bool { return open.open.Load() > 0 }}
+	e.hasher = &countingHasher{}
 	e.sessions = postgres.NewSessions(e.db, e.fc)
-	e.rdeps = app.ReauthDeps{UnitOfWork: open, Accounts: e.accounts, Sessions: e.sessions,
+	e.rdeps = app.ReauthDeps{UnitOfWork: ctxUoW{e.uow}, Accounts: e.accounts, Sessions: e.sessions,
 		Throttles: e.deps.Throttles, Factors: e.factors, Audit: e.audit, Hasher: e.hasher, Limits: e.deps.Limits,
 		Logger: slog.New(slog.NewTextHandler(e.logs, nil))}
 	e.ropts = app.ReauthOptions{Origins: testOrigins, Throttle: e.opts.Throttle}

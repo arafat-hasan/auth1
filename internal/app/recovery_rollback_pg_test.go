@@ -45,15 +45,21 @@ func (e *recoveryEnv) auditDetails(t *testing.T, action string) []map[string]any
 // publish it, against api/asyncapi.yaml, and returns how many there are.
 func (e *recoveryEnv) checkResetEvents(t *testing.T) int {
 	t.Helper()
+	return e.checkEvents(t, app.EventPasswordReset)
+}
+
+// checkEvents validates every stored event of eventType as checkResetEvents does.
+func (e *mfaEnv) checkEvents(t *testing.T, eventType string) int {
+	t.Helper()
 	rows, err := e.su.QueryContext(t.Context(), `SELECT id, subject, account_version, created_at, body
-		FROM outbox WHERE destination = 'event' AND type = ? ORDER BY id`, app.EventPasswordReset)
+		FROM outbox WHERE destination = 'event' AND type = ? ORDER BY id`, eventType)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
 	v, n := eventtest.New(t), 0
 	for rows.Next() {
-		row := app.EventRow{Type: app.EventPasswordReset}
+		row := app.EventRow{Type: eventType}
 		if err := rows.Scan(&row.ID, &row.AccountID, &row.AccountVersion, &row.Time, &row.Data); err != nil {
 			t.Fatal(err)
 		}
