@@ -164,13 +164,13 @@ var introIAT = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 
 // activeAnswer is a restricted token whose account is banned now.
 func activeAnswer() app.Introspected {
-	return app.Introspected{Active: true, Status: account.StatusBanned, Claims: app.AccessClaims{
+	return app.Introspected{Active: &app.ActiveToken{Status: account.StatusBanned, Claims: app.AccessClaims{
 		Subject:   uuid.MustParse("019a4a3e-0000-7000-8000-0000000000a1"),
 		SessionID: uuid.MustParse("019a4a3e-0000-7000-8000-0000000000b1"),
 		ID:        uuid.MustParse("019a4a3e-0000-7000-8000-0000000000c1"),
 		Audience:  "https://auth.example.com/self", ClientID: "web", Roles: []string{},
 		AMR: []string{"pwd", "otp", "mfa"}, ExpiresAt: introIAT.Add(15 * time.Minute), IssuedAt: introIAT,
-	}}
+	}}}
 }
 
 func TestIntrospectTokenActive(t *testing.T) {
@@ -204,7 +204,7 @@ func TestIntrospectTokenInactiveIdentical(t *testing.T) {
 	t.Parallel()
 	rig := newIntrospectRig(t, &fakeIntrospection{})
 	var first introspected
-	for i, tok := range []string{"forged", "revoked", "deleted", ""} {
+	for i, tok := range []string{"forged", "revoked", "deleted"} {
 		got := rig.introspect(t, url.Values{"token": {tok}})
 		if got.status != http.StatusOK || string(got.body) != "{\"active\":false}\n" || got.header.Get("Cache-Control") != "no-store" {
 			t.Fatalf("%q: status %d, body %q, Cache-Control %q", tok, got.status, got.body, got.header.Get("Cache-Control"))
@@ -235,6 +235,58 @@ func TestIntrospectTokenHint(t *testing.T) {
 	rig.h.ServeHTTP(w, introspectRequest(url.Values{"token": {"tok"}, "token_type_hint": {"refresh_token"}}))
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "token_type_hint") {
 		t.Errorf("hint refresh_token: status %d %s; want 422 naming token_type_hint", w.Code, w.Body)
+	}
+	want := map[string]int64{"active=false,caller=" + gateway: 2}
+	if d := cmp.Diff(want, rig.counts(t)); d != "" {
+		t.Errorf("the refused hint is counted (-want +got):\n%s", d)
+	}
+}
+
+// TestIntrospectTokenRequired: a request without a token, an empty one, or a JSON body (which
+// binds no token) is 422 naming token, never an inactive answer, and is not counted.
+func TestIntrospectTokenRequired(t *testing.T) {
+	t.Parallel()
+	in := &fakeIntrospection{}
+	rig := newIntrospectRig(t, in)
+	jsonBody := introspectRequest(nil)
+	jsonBody.Body = io.NopCloser(strings.NewReader(`{"token":"tok"}`))
+	jsonBody.Header.Set("Content-Type", "application/json")
+	for name, r := range map[string]*http.Request{
+		"no token":    introspectRequest(url.Values{"token_type_hint": {"access_token"}}),
+		"empty token": introspectRequest(url.Values{"token": {""}}),
+		"json body":   jsonBody,
+	} {
+		w := httptest.NewRecorder()
+		rig.h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"token"`) {
+			t.Errorf("%s: status %d %s; want 422 naming token", name, w.Code, w.Body)
+		}
+	}
+	if len(in.tokens) != 0 {
+		t.Errorf("tokens passed = %q", in.tokens)
+	}
+	if c := rig.counts(t); len(c) != 0 {
+		t.Errorf("counted %v", c)
+	}
+}
+
+// TestIntrospectTokenQuery: a token in the query string is refused, with or without one in the
+// body, so a credential never comes from the URL, where proxies log it.
+func TestIntrospectTokenQuery(t *testing.T) {
+	t.Parallel()
+	in := &fakeIntrospection{}
+	rig := newIntrospectRig(t, in)
+	for name, form := range map[string]url.Values{"query only": nil, "query and body": {"token": {"tok"}}} {
+		r := introspectRequest(form)
+		r.URL.RawQuery = "token=tok"
+		w := httptest.NewRecorder()
+		rig.h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "VALIDATION_FAILED") {
+			t.Errorf("%s: status %d %s; want 422 VALIDATION_FAILED", name, w.Code, w.Body)
+		}
+	}
+	if len(in.tokens) != 0 {
+		t.Errorf("tokens passed = %q", in.tokens)
 	}
 }
 

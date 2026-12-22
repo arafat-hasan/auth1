@@ -59,13 +59,19 @@ func TestIntrospectSessionNotLive(t *testing.T) {
 	}
 }
 
+// TestIntrospectSessionStatus: the account's status is read as stored, whatever it is.
 func TestIntrospectSessionStatus(t *testing.T) {
 	t.Parallel()
 	e := sessionsDB(t)
-	s := e.start(t, "a")
-	e.exec(t, "UPDATE accounts SET status = 'banned', status_reason = 'abuse' WHERE id = ?", s.AccountID)
-	if got, _ := e.introspect(t.Context(), t, s.ID); got.Status != account.StatusBanned {
-		t.Errorf("status = %q, want banned", got.Status)
+	for _, st := range []struct {
+		status account.Status
+		reason any
+	}{{account.StatusSuspended, "review"}, {account.StatusBanned, "abuse"}, {account.StatusDeleted, nil}} {
+		s := e.start(t, string(st.status))
+		e.exec(t, "UPDATE accounts SET status = ?, status_reason = ? WHERE id = ?", string(st.status), st.reason, s.AccountID)
+		if got, found := e.introspect(t.Context(), t, s.ID); !found || got.Status != st.status || !got.Live {
+			t.Errorf("found %t, %+v; want a live session, status %s", found, got, st.status)
+		}
 	}
 }
 

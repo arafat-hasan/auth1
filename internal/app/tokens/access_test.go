@@ -2,6 +2,7 @@ package tokens_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,10 +57,10 @@ func TestValidateAccessRestricted(t *testing.T) {
 
 // TestValidateAccessRefusals: every refusal of Validate, a token for an audience that is neither
 // a client's nor the self audience (T-24), and a service token match ErrAccessTokenInvalid and
-// carry no claims.
+// carry no claims. An unsynced keyring is not a refusal here (TestValidateAccessKeysUnknown).
 func TestValidateAccessRefusals(t *testing.T) {
 	t.Parallel()
-	rows := refusals()
+	rows := slices.DeleteFunc(refusals(), func(r refusal) bool { return r.name == "keyring not synced" })
 	rows = append(rows,
 		refusal{name: "foreign audience", token: func(t *testing.T, e *env) string {
 			rsaKid, _ := e.keys.Kids()
@@ -107,5 +108,59 @@ func TestValidateAccessKeyUnusable(t *testing.T) {
 	_, err = v.ValidateAccess(tok)
 	if !errors.Is(err, app.ErrSigningKeyUnusable) || errors.Is(err, app.ErrAccessTokenInvalid) {
 		t.Errorf("err = %v; want ErrSigningKeyUnusable, not ErrAccessTokenInvalid", err)
+	}
+}
+
+// TestValidateAccessKeysUnknown: before the keyring's first sync no key is found, and a genuine
+// token is an outage (ErrPublishedKeysUnknown), never a refusal that introspection would answer
+// inactive.
+func TestValidateAccessKeysUnknown(t *testing.T) {
+	t.Parallel()
+	e := newEnv(config())
+	at, err := e.iss.IssueAccess(session(), acct(account.StatusActive), client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.keys.Unsynced()
+	_, err = e.val.ValidateAccess(at.Token)
+	if !errors.Is(err, app.ErrPublishedKeysUnknown) || errors.Is(err, app.ErrAccessTokenInvalid) {
+		t.Errorf("err = %v, want ErrPublishedKeysUnknown alone", err)
+	}
+}
+
+// syncingKeys finds no key on its first Key call, as a keyring still unsynced, and is synced from
+// then on: the set becomes known between Validate's Key and ValidateAccess's Published.
+type syncingKeys struct {
+	app.PublicKeys
+	calls int
+}
+
+func (k *syncingKeys) Key(kid string) (app.PublicKey, bool) {
+	k.calls++
+	if k.calls == 1 {
+		return app.PublicKey{}, false
+	}
+	return k.PublicKeys.Key(kid)
+}
+
+// TestValidateAccessKeysSyncedMeanwhile: a key set that becomes known after Key found nothing
+// validates the token again rather than refusing it.
+func TestValidateAccessKeysSyncedMeanwhile(t *testing.T) {
+	t.Parallel()
+	e := newEnv(config())
+	at, err := e.iss.IssueAccess(session(), acct(account.StatusActive), client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := &syncingKeys{PublicKeys: e.keys}
+	val, err := tokens.NewValidator(config(), keys, e.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := val.ValidateAccess(at.Token); err != nil {
+		t.Errorf("err = %v, want the token accepted", err)
+	}
+	if keys.calls != 2 {
+		t.Errorf("Key called %d times, want 2", keys.calls)
 	}
 }

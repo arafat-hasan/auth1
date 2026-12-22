@@ -61,7 +61,7 @@ type AccessClaims struct {
 	ID        uuid.UUID // jti
 	Audience  string
 	ClientID  string
-	Roles     []string // as signed; empty, never nil, for a restricted token
+	Roles     []string // as signed; empty, never nil, when the token has none (a restricted token)
 	AMR       []string
 	ExpiresAt time.Time
 	IssuedAt  time.Time
@@ -75,8 +75,14 @@ var ErrAccessTokenInvalid = errors.New("app: access token invalid")
 // cannot verify: a keyring fault, not a bad token, so it does not match ErrAccessTokenInvalid.
 var ErrSigningKeyUnusable = errors.New("app: published signing key cannot verify")
 
+// ErrPublishedKeysUnknown is the failure of ValidateAccess when a token names a key that is not
+// among the published keys while that set is not known yet (before the keyring's first sync with
+// the database): an outage, not a bad token, so it does not match ErrAccessTokenInvalid.
+var ErrPublishedKeysUnknown = errors.New("app: published signing keys not known yet")
+
 // AccessTokens verifies user access tokens (TDD-04 §6 steps 1–2): tokens.Validator. Form, typ,
-// key and its alg, signature, iss, times with leeway, and aud a client's or the self audience.
+// key and its alg, signature, iss, times with leeway, and aud the self audience for a restricted
+// status, a client's audience for an active one.
 type AccessTokens interface {
 	ValidateAccess(token string) (AccessClaims, error)
 }

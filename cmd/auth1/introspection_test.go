@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -132,8 +133,9 @@ func (s ccServer) serviceToken(t *testing.T) string {
 	return a.body["access_token"].(string)
 }
 
-// forgeAudience re-signs token with the example's active key (rs256.pem) with aud replaced.
-func forgeAudience(t *testing.T, token, aud string) string {
+// forgeClaims re-signs token with the example's active key (rs256.pem) with the claims in set
+// replaced.
+func forgeClaims(t *testing.T, token string, set map[string]any) string {
 	t.Helper()
 	parts := strings.Split(token, ".")
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -144,7 +146,7 @@ func forgeAudience(t *testing.T, token, aud string) string {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	c["aud"] = aud
+	maps.Copy(c, set)
 	body, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +207,7 @@ func TestIntrospectT24(t *testing.T) {
 		}
 	}
 
-	s.introspectAs(t, introGateway, forgeAudience(t, tok, "https://elsewhere.example.com")).wantInactive(t, "foreign audience")
+	s.introspectAs(t, introGateway, forgeClaims(t, tok, map[string]any{"aud": "https://elsewhere.example.com"})).wantInactive(t, "foreign audience")
 	s.introspectAs(t, introGateway, s.serviceToken(t)).wantInactive(t, "service token")
 
 	nope := s.introspectAs(t, introNotifier, tok)
@@ -215,6 +217,9 @@ func TestIntrospectT24(t *testing.T) {
 	if !counted(body, "auth1_introspections_total{", `active="true"`, `caller="`+introGateway+`"`) ||
 		!counted(body, "auth1_introspections_total{", `active="false"`, `caller="`+introGateway+`"`) {
 		t.Errorf("introspections not counted by caller and active:\n%s", body)
+	}
+	if counted(body, "auth1_introspections_total{", `caller="`+introNotifier+`"`) {
+		t.Errorf("a refused call is counted:\n%s", body)
 	}
 }
 
@@ -262,14 +267,36 @@ func TestIntrospectT8(t *testing.T) {
 }
 
 // TestIntrospectRevoked: once its session is revoked, a token that still verifies answers only
-// {"active":false}, the same bytes as a forged one.
+// {"active":false}, the same bytes as a forged one; so do a token naming no session and a deleted
+// account's token. A token in the query string is refused.
 func TestIntrospectRevoked(t *testing.T) {
 	s := startIntrospectServer(t)
 	_, tok, _ := s.webSignIn(t, "revoked@example.org")
 	if a := s.introspectAs(t, introGateway, tok); a.body["active"] != true {
 		t.Fatalf("before revocation: %s", a.raw)
 	}
+	s.introspectAs(t, introGateway, forgeClaims(t, tok, map[string]any{"sid": uuid.New().String()})).
+		wantInactive(t, "unknown session")
 	s.exec(t, "UPDATE sessions SET revoked_at = now(), revoke_reason = 'operator' WHERE id = $1", claims(t, tok)["sid"])
 	s.introspectAs(t, introGateway, tok).wantInactive(t, "revoked session")
 	s.introspectAs(t, introGateway, "forged").wantInactive(t, "forged token")
+
+	id, del, _ := s.webSignIn(t, "deleted@example.org")
+	s.exec(t, "UPDATE accounts SET status = 'deleted', status_reason = NULL, status_changed_at = now() WHERE id = $1", id)
+	s.introspectAs(t, introGateway, del).wantInactive(t, "deleted account")
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.api+"/v1/introspect?token="+url.QueryEscape(del), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Forwarded-Client-Cert", "Hash=abc;URI="+introGateway)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("token in the query string: status %d, want 422", resp.StatusCode)
+	}
 }
