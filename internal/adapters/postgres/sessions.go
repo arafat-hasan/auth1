@@ -348,6 +348,22 @@ func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.Int
 	return s, true, nil
 }
 
+// State implements app.SessionStates: one statement joining the session to its account on
+// primary keys, locking nothing (TDD-04 §1).
+func (r *Sessions) State(ctx context.Context, id uuid.UUID) (app.SessionState, bool, error) {
+	var st app.SessionState
+	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status "+
+		"FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?", id).
+		Scan(&st.AccountID, &st.ClientID, &st.Live, &st.AccountStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return app.SessionState{}, false, nil
+	}
+	if err != nil {
+		return app.SessionState{}, false, fmt.Errorf("read session state: %w", err)
+	}
+	return st, true, nil
+}
+
 // ListLive implements app.Sessions.
 func (r *Sessions) ListLive(ctx context.Context, accountID uuid.UUID) ([]session.Session, error) {
 	rows, err := Conn(ctx, r.db).QueryContext(ctx, "SELECT "+sessionColumns+" FROM sessions s "+

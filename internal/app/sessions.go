@@ -26,6 +26,22 @@ type IntrospectionStore interface {
 	IntrospectSession(ctx context.Context, id uuid.UUID) (s IntrospectedSession, found bool, err error)
 }
 
+// SessionState is what a bearer request needs of the session its token names (TDD-04 §1): read
+// without a lock, in one statement.
+type SessionState struct {
+	AccountID     uuid.UUID
+	ClientID      string
+	Live          bool           // not revoked and before both expiries, by the database's now()
+	AccountStatus account.Status // the account's status now
+}
+
+// SessionStates reads the state of a session for a bearer request (TDD-04 §1).
+type SessionStates interface {
+	// State returns the session's state and true, or false when there is no session by that
+	// id. It locks nothing.
+	State(ctx context.Context, id uuid.UUID) (SessionState, bool, error)
+}
+
 // Sessions is the repository of the session aggregate: a session with its refresh tokens
 // (TDD-01 §6, TDD-04 §2, §3). Records hold plaintext. Callers pass token hashes (SHA-256) and the
 // successor's raw value; the repository stores the hash only and seals the successor through
