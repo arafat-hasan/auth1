@@ -119,6 +119,8 @@ func TestTransitionValidation(t *testing.T) {
 
 	past := testNow.Add(-time.Second)
 	nowElsewhere := testNow.In(time.FixedZone("UTC+1", 3600))
+	// The year 9999 where the caller is, 10000 in UTC, which JSON cannot carry.
+	pastYear9999 := time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("UTC-10", -10*3600))
 	later := testNow.Add(time.Hour)
 	tests := []struct {
 		name string
@@ -159,6 +161,9 @@ func TestTransitionValidation(t *testing.T) {
 		{"until equal to now in another zone", StatusActive,
 			Change{To: StatusSuspended, ReasonCode: "admin_action", Until: &nowElsewhere},
 			[]domain.FieldError{{Field: "until", Code: domain.FieldNotFuture}}},
+		{"until past the year 9999 in UTC", StatusActive,
+			Change{To: StatusSuspended, ReasonCode: "admin_action", Until: &pastYear9999},
+			[]domain.FieldError{{Field: "until", Code: domain.FieldNotAllowed}}},
 		{"an unknown status", StatusActive,
 			Change{To: "Active"},
 			[]domain.FieldError{{Field: "status", Code: domain.FieldUnknown}}},

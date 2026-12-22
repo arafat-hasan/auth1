@@ -16,7 +16,8 @@ func (e *controlEnv) setRoles(t *testing.T, key string, id uuid.UUID, roles ...s
 	t.Helper()
 	var r result
 	var err error
-	if r.resp, err = e.ctl.SetRoles(t.Context(), write(key, "x"), app.SetRoles{AccountID: id, Roles: roles}, r.record); err != nil {
+	cmd := app.SetRoles{AccountID: id, Roles: append([]string{}, roles...)} // never nil, which is refused
+	if r.resp, err = e.ctl.SetRoles(t.Context(), write(key, "x"), cmd, r.record); err != nil {
 		t.Fatalf("SetRoles: %v", err)
 	}
 	return r
@@ -105,6 +106,12 @@ func TestSetRolesRevokesOnRemoval(t *testing.T) {
 	if len(ev) != 1 || ev[0].Data["reason"] != "roles_removed" || ev[0].Data["count"] != float64(2) || ev[0].Version != r.rec.Version {
 		t.Errorf("sessions event %v, answer at version %d", ev, r.rec.Version)
 	}
+	if a := e.audits(t, "account.set_roles"); len(a) != 2 || a[0]["sessions_revoked"] != float64(0) || a[1]["sessions_revoked"] != float64(2) {
+		t.Errorf("audits %v, want 0 then 2 sessions revoked", a)
+	}
+	if n := e.notices(t, "notice_sessions_revoked"); len(n) != 0 {
+		t.Errorf("notices %v for a role change, want none", n)
+	}
 
 	e.opts.RevokeOnRoleRemoval = false
 	e.build(t)
@@ -113,6 +120,28 @@ func TestSetRolesRevokesOnRemoval(t *testing.T) {
 	e.setRoles(t, "remove again", id, "member")
 	if got := e.revokeReason(t, c); got != "" {
 		t.Errorf("with the option off, removing a role revoked the session (%s)", got)
+	}
+}
+
+// TestSetRolesSet: a repeated role counts once, and no list at all is refused, never read as the
+// empty set, which removes every role.
+func TestSetRolesSet(t *testing.T) {
+	t.Parallel()
+	e := newControlEnv(t)
+	id := e.user.ID // holds member
+	if r := e.setRoles(t, "repeat", id, "auditor", "member", "auditor"); r.err != nil {
+		t.Fatal(r.err)
+	}
+	ev := e.events(t, id, app.EventRolesChanged)
+	if len(ev) != 1 || !cmp.Equal(ev[0].Data["roles"], []any{"auditor", "member"}) || !cmp.Equal(ev[0].Data["added"], []any{"auditor"}) {
+		t.Errorf("events %v, want auditor once", ev)
+	}
+	var r result
+	if _, err := e.ctl.SetRoles(t.Context(), write("nil", "x"), app.SetRoles{AccountID: id}, r.record); err != nil {
+		t.Fatal(err)
+	}
+	if codeOf(r.err) != domain.CodeValidationFailed || len(e.grants(t, id)) != 2 {
+		t.Errorf("nil roles: %v, grants %v; want VALIDATION_FAILED and both kept", r.err, e.grants(t, id))
 	}
 }
 

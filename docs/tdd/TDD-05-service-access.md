@@ -175,14 +175,14 @@ request hash computed as for `POST /v1/invitations` with the invitation's body.
 | `POST /v1/accounts/{id}/mfa/reset` | — | TDD-03 §6 | `account.mfa_reset` | `mfa_reset` |
 | `DELETE /v1/accounts/{id}` | — | TDD-02 §9 | `account.deleted` | — |
 
-- Every operation locks the account row first (TDD-01 §4.2).
-- It answers with the account's directory record, without values, or `204` for `DELETE`, `sessions/revoke` and `mfa/reset`. The record is read last in the transaction, and its `version` is the one the commit sets.
-- **No-op** (`active → active`, or the role set the account has): `200` with the record, no event, and an audit entry with `changed: false`. The lock still moves the version (TDD-01 §4.2). `revoke_sessions` is honoured on a no-op too. `suspended → suspended` and `banned → banned` are always changes.
-- **`account.sessions_revoked`** follows the operation's own event in the same transaction, with the reason `status_change`, `roles_removed` or `service_revoked`. It is emitted, and the notice sent, only when at least one session was revoked.
+- Every operation takes the idempotency key first (§4), then locks the account row (TDD-01 §4.2).
+- It answers with the account's directory record, without values, or `204` for `DELETE`, `sessions/revoke` and `mfa/reset`, or `202` with the started flow for `identifier-changes`. The record is read last in the transaction, and its `version` is the one the commit sets.
+- **No-op** (`active → active`, or the role set the account has): `200` with the record, no `account.status_changed` or `account.roles_changed`, and an audit entry with `changed: false`. The lock still moves the version (TDD-01 §4.2). `revoke_sessions` is honoured on a no-op too, with its event. `suspended → suspended` and `banned → banned` are always changes.
+- **`account.sessions_revoked`** has the reason `status_change`, `roles_removed` or `service_revoked`, and is emitted only when at least one session was revoked. It follows `account.status_changed` or `account.roles_changed` in the same transaction, or comes alone: on a status no-op, and for `sessions/revoke`. Only `sessions/revoke` sends the notice, under the same condition.
 - **`pending` and `deleted` accounts.** A status change follows SDD §8.1. A role change is `409 STATUS_TRANSITION_INVALID`: completing a registration or invitation sets the roles, so a change before it would be lost. `sessions/revoke` answers `204`, with nothing to revoke. An unknown account is `404 NOT_FOUND`.
 - **`granted_by`** is `service:<caller id>`, the authenticated caller. `Auth1-Actor` is recorded in the audit and the event only.
 - **Audit.** A success is written in the transaction. A refusal, a reused key included, is written after it, with the code only. A replay writes nothing.
-- **Validation:** `reason_code` must be in `statuses.reason_codes`; `until` must be in the future and only with `suspended`; roles must be in the catalog (`ROLE_UNKNOWN`).
+- **Validation:** `reason_code` must be in `statuses.reason_codes`; `until` must be in the future, no later than the year 9999 in UTC, and only with `suspended`; roles must be in the catalog (`ROLE_UNKNOWN`).
 
 ## 7. Implementation guidelines *(guideline)*
 

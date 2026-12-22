@@ -295,6 +295,12 @@ func TestSetStatusRevokes(t *testing.T) {
 		t.Errorf("sessions event %v, answer at version %d, stored %d", revoked, r.rec.Version, e.version(t, id))
 	}
 
+	a2 := e.audits(t, "account.set_status")
+	if len(a2) != 2 || a2[0]["revoke_sessions"] != false || a2[0]["sessions_revoked"] != float64(0) ||
+		a2[1]["revoke_sessions"] != true || a2[1]["sessions_revoked"] != float64(2) {
+		t.Errorf("audits %v, want none asked, then 2 sessions revoked", a2)
+	}
+
 	// None live: no sessions event.
 	e.setStatus(t, write("3", "x"), app.SetStatus{AccountID: id, Change: account.Change{To: account.StatusActive}, RevokeSessions: true})
 	if n := len(e.events(t, id, app.EventSessionsRevoked)); n != 1 {
@@ -312,29 +318,154 @@ func TestSetStatusRevokes(t *testing.T) {
 	}
 }
 
-// TestSetStatusConcurrent: two changes at once under different keys apply one after the other: each
-// event's previous_status is the status before it, and the versions follow.
+// gate stops the first call that passes through it, inside its transaction, until release.
+type gate struct {
+	once              sync.Once
+	entered, released chan struct{}
+	open              func()
+}
+
+func newGate(t *testing.T) *gate {
+	g := &gate{entered: make(chan struct{}), released: make(chan struct{})}
+	g.open = sync.OnceFunc(func() { close(g.released) })
+	t.Cleanup(g.open)
+	return g
+}
+
+func (g *gate) pass() {
+	g.once.Do(func() {
+		close(g.entered)
+		<-g.released
+	})
+}
+
+// waitEntered waits for the first call to stop at the gate, holding its locks.
+func (g *gate) waitEntered(t *testing.T) {
+	t.Helper()
+	select {
+	case <-g.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing reached the gate")
+	}
+}
+
+// gatedAudit stops the first write at the gate.
+type gatedAudit struct {
+	app.AuditWriter
+	*gate
+}
+
+func (a gatedAudit) Write(ctx context.Context, e app.AuditEntry) error {
+	a.pass()
+	return a.AuditWriter.Write(ctx, e)
+}
+
+// waitForLockWaiter waits until a backend on the test's database waits for a lock.
+func (e *controlEnv) waitForLockWaiter(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := e.su.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+	}
+	t.Fatal("nothing waited for a lock")
+}
+
+// failingAudit fails while err is set.
+type failingAudit struct {
+	app.AuditWriter
+	err error
+}
+
+func (a *failingAudit) Write(ctx context.Context, e app.AuditEntry) error {
+	if a.err != nil {
+		return a.err
+	}
+	return a.AuditWriter.Write(ctx, e)
+}
+
+// TestAccountControlUnaudited: a write whose success entry cannot be written is a failure that
+// changes nothing and keeps its key free: the retry applies.
+func TestAccountControlUnaudited(t *testing.T) {
+	t.Parallel()
+	e := newControlEnv(t)
+	audit := &failingAudit{AuditWriter: e.audit}
+	e.deps.Audit = audit
+	e.build(t)
+	id := e.user.ID
+	s := e.login(t, "web")
+	before := e.version(t, id)
+	var r result
+	ops := []struct {
+		name string
+		run  func() (app.IdempotentResponse, error)
+	}{
+		{"roles", func() (app.IdempotentResponse, error) {
+			return e.ctl.SetRoles(t.Context(), write("roles", "x"), app.SetRoles{AccountID: id, Roles: []string{"admin"}}, r.record)
+		}},
+		{"sessions", func() (app.IdempotentResponse, error) {
+			return e.ctl.RevokeSessions(t.Context(), write("sessions", "x"), id, r.empty)
+		}},
+		{"status", func() (app.IdempotentResponse, error) {
+			return e.ctl.SetStatus(t.Context(), write("status", "x"), app.SetStatus{AccountID: id,
+				Change: account.Change{To: account.StatusBanned, ReasonCode: "abuse"}, RevokeSessions: true}, r.record)
+		}},
+	}
+	audit.err = errors.New("audit gone")
+	for _, op := range ops {
+		if _, err := op.run(); !errors.Is(err, audit.err) {
+			t.Errorf("%s: %v, want the audit's failure", op.name, err)
+		}
+	}
+	a, err := e.repo.Get(t.Context(), id)
+	if err != nil || a.Status != account.StatusActive || a.Version != before || e.revokeReason(t, s) != "" ||
+		len(e.allEvents(t, id)) != 0 || len(e.notices(t, "notice_sessions_revoked")) != 0 || len(e.grants(t, id)) != 1 {
+		t.Errorf("after the failures: %s at %d (%v), session %q, events %v, roles %v; want nothing changed",
+			a.Status, a.Version, err, e.revokeReason(t, s), e.allEvents(t, id), e.grants(t, id))
+	}
+	audit.err = nil
+	for _, op := range ops {
+		if resp, err := op.run(); err != nil || resp.Status > 299 {
+			t.Errorf("%s again: %v, %v; want it applied", op.name, resp, err)
+		}
+	}
+}
+
+// TestSetStatusConcurrent: a change that comes while another holds the account waits for it: its
+// event's previous_status is the other's status, and the versions follow.
 func TestSetStatusConcurrent(t *testing.T) {
 	t.Parallel()
 	e := newControlEnv(t)
 	id := e.user.ID
 	before := e.version(t, id)
-	targets := []account.Status{account.StatusBanned, account.StatusSuspended}
-	errs := make([]error, len(targets))
+	g := newGate(t)
+	e.deps.Audit = gatedAudit{e.audit, g}
+	e.build(t)
+	errs := make([]error, 2)
 	var wg sync.WaitGroup
-	for i, to := range targets {
+	set := func(i int, to account.Status) {
 		wg.Go(func() {
 			var r result
 			_, errs[i] = e.ctl.SetStatus(context.Background(), write(string(to), "x"),
 				app.SetStatus{AccountID: id, Change: account.Change{To: to, ReasonCode: "abuse"}}, r.record)
 		})
 	}
+	set(0, account.StatusBanned)
+	g.waitEntered(t)
+	set(1, account.StatusSuspended)
+	e.waitForLockWaiter(t)
+	g.open()
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
 	ev := e.events(t, id, app.EventStatusChanged)
-	if len(ev) != 2 || ev[0].Data["previous_status"] != "active" || ev[1].Data["previous_status"] != ev[0].Data["status"] ||
+	if len(ev) != 2 || ev[0].Data["previous_status"] != "active" || ev[1].Data["previous_status"] != "banned" ||
 		ev[0].Version != before+1 || ev[1].Version != before+2 {
 		t.Errorf("events %v, want a chain from active at versions %d and %d", ev, before+1, before+2)
 	}

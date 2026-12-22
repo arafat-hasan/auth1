@@ -193,8 +193,8 @@ type RolesChanged struct {
 	Actor         EventActor `json:"actor"`
 }
 
-// SessionsRevoked is the data of account.sessions_revoked: Count sessions, every one the account
-// had, were revoked at once. Reason is service_revoked, status_change, roles_removed or operator.
+// SessionsRevoked is the data of account.sessions_revoked: Count sessions, every live one of
+// the account, were revoked at once. Reason is service_revoked, status_change, roles_removed or operator.
 type SessionsRevoked struct {
 	AccountID uuid.UUID            `json:"account_id"`
 	Reason    session.RevokeReason `json:"reason"`

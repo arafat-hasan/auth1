@@ -255,6 +255,10 @@ func TestRunRollbackFailed(t *testing.T) {
 		t.Errorf("Run = %v, render ran %d times, committed %v; want ErrSavepointRollback, no render, nothing stored",
 			err, c.renders, s.committed)
 	}
+	// Matching the refusal, the fault would be answered as its 4xx, and not logged.
+	if de := (*domain.Error)(nil); errors.As(err, &de) || !strings.Contains(err.Error(), statusConflict.Error()) {
+		t.Errorf("Run = %v, want it to name the refusal in its text and match no domain error", err)
+	}
 }
 
 // TestRunRefusesIncompleteRequest: a request without its caller, key or hash, as a handler that

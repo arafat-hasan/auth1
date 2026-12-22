@@ -55,7 +55,7 @@ func TestRevokeSessions(t *testing.T) {
 	}
 }
 
-// TestRevokeSessionsNone: with no live session, on an account of any status, the answer is still
+// TestRevokeSessionsNone: with no live session, on an active, pending or deleted account, the answer is still
 // 204, audited, and nobody is told of a revocation that did not happen.
 func TestRevokeSessionsNone(t *testing.T) {
 	t.Parallel()
@@ -95,40 +95,81 @@ func TestRevokeSessionsNoRecipient(t *testing.T) {
 	}
 }
 
-// TestRevokeSessionsRacesRefresh: whichever of a refresh and the revocation comes first, no refresh
-// token of the session works once the revocation has answered.
+// gatedAccess stops the first token issued at the gate: a refresh issues last in its transaction,
+// with its session locked and its token rotated.
+type gatedAccess struct {
+	app.AccessIssuer
+	*gate
+}
+
+func (a gatedAccess) Issue(g app.AccessGrant) (app.AccessToken, error) {
+	a.pass()
+	return a.AccessIssuer.Issue(g)
+}
+
+// TestRevokeSessionsRacesRefresh: whichever of a refresh and the revocation locks the session
+// first, the other waits for it, and no refresh token works once the revocation has answered.
 func TestRevokeSessionsRacesRefresh(t *testing.T) {
 	t.Parallel()
-	e := newControlEnv(t)
-	for i := range 10 {
-		s := e.login(t, "native")
-		var (
-			wg        sync.WaitGroup
-			refreshed app.Refreshed
-			ferr      error
-			r         result
-			rerr      error
-		)
-		wg.Go(func() {
-			refreshed, ferr = e.refresh.Refresh(context.Background(),
-				app.RefreshCommand{Token: s.Refresh, Transport: app.RefreshByBody, IP: mfaIP})
-		})
-		wg.Go(func() {
-			_, rerr = e.ctl.RevokeSessions(context.Background(), write(fmt.Sprint(i), "x"), e.user.ID, r.empty)
-		})
-		wg.Wait()
-		if rerr != nil || r.err != nil {
-			t.Fatalf("revoke: %v, %v", rerr, r.err)
-		}
-		if ferr == nil {
-			if _, err := e.byBody(t, refreshed.Refresh); codeOf(err) != domain.CodeSessionInvalid {
-				t.Errorf("the successor after the revocation: %v, want SESSION_INVALID", err)
+	for _, refreshFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("refresh first %t", refreshFirst), func(t *testing.T) {
+			t.Parallel()
+			e := newControlEnv(t)
+			s := e.login(t, "native")
+			g := newGate(t)
+			if refreshFirst {
+				e.rdeps.Access = gatedAccess{e.access, g}
+				var err error
+				if e.refresh, err = app.NewRefresh(e.rdeps, e.ropts); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				e.deps.Audit = gatedAudit{e.audit, g}
+				e.build(t)
 			}
-		} else if codeOf(ferr) != domain.CodeSessionInvalid {
-			t.Errorf("racing refresh: %v", ferr)
-		}
-		if _, err := e.byBody(t, s.Refresh); codeOf(err) != domain.CodeSessionInvalid {
-			t.Errorf("the first token after the revocation: %v, want SESSION_INVALID", err)
-		}
+			var (
+				wg         sync.WaitGroup
+				refreshed  app.Refreshed
+				ferr, rerr error
+				r          result
+			)
+			refresh := func() {
+				refreshed, ferr = e.refresh.Refresh(context.Background(),
+					app.RefreshCommand{Token: s.Refresh, Transport: app.RefreshByBody, IP: mfaIP})
+			}
+			revoke := func() {
+				_, rerr = e.ctl.RevokeSessions(context.Background(), write("k", "x"), e.user.ID, r.empty)
+			}
+			first, second := refresh, revoke
+			if !refreshFirst {
+				first, second = revoke, refresh
+			}
+			wg.Go(first)
+			g.waitEntered(t)
+			wg.Go(second)
+			e.waitForLockWaiter(t)
+			g.open()
+			wg.Wait()
+
+			if rerr != nil || r.err != nil {
+				t.Fatalf("revoke: %v, %v", rerr, r.err)
+			}
+			if got := e.revokeReason(t, s); got != "service_revoked" {
+				t.Errorf("session revoked for %q, want service_revoked", got)
+			}
+			if refreshFirst {
+				if ferr != nil {
+					t.Fatalf("the refresh that came first: %v", ferr)
+				}
+				if _, err := e.byBody(t, refreshed.Refresh); codeOf(err) != domain.CodeSessionInvalid {
+					t.Errorf("the successor after the revocation: %v, want SESSION_INVALID", err)
+				}
+			} else if codeOf(ferr) != domain.CodeSessionInvalid {
+				t.Errorf("the refresh that waited: %v, want SESSION_INVALID", ferr)
+			}
+			if _, err := e.byBody(t, s.Refresh); codeOf(err) != domain.CodeSessionInvalid {
+				t.Errorf("the first token after the revocation: %v, want SESSION_INVALID", err)
+			}
+		})
 	}
 }

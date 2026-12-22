@@ -119,6 +119,18 @@ func TestAccountControlAPI(t *testing.T) {
 	t.Run("Scopes", s.testScopes)
 }
 
+// TestRoleRemovalKeepsSessionsAPI: with roles.revoke_sessions_on_removal off, removing a role leaves
+// the sessions live.
+func TestRoleRemovalKeepsSessionsAPI(t *testing.T) {
+	s := controlServer{signInServer: signInServer{regServer: startRegServerEdit(t, withControlCallers,
+		"AUTH1_ROLES_REVOKE_SESSIONS_ON_REMOVAL=false")}, v: apitest.New(t)}
+	id := s.account(t, "kept@example.org")
+	_, rt := s.nativeTokens(t, "kept@example.org")
+	s.write(t, ctlFull, "rk-1", id, "roles", `{"roles":["user","admin"]}`).want(t, http.StatusOK, "")
+	s.write(t, ctlFull, "rk-2", id, "roles", `{"roles":["user"]}`).want(t, http.StatusOK, "")
+	s.refresh(t, refreshBody(rt)).want(t, http.StatusOK, "")
+}
+
 // testT25: each cell of SDD §8.1 for the statuses PUT accepts, a no-op and the refused transitions
 // among them.
 func (s controlServer) testT25(t *testing.T) {
@@ -229,6 +241,13 @@ func (s controlServer) testSuspendTakesEffect(t *testing.T) {
 
 	s.write(t, ctlFull, "s-2", id, "status", `{"status":"active"}`).want(t, http.StatusOK, "")
 	s.call(t, patch).want(t, http.StatusOK, "")
+	r = s.refresh(t, refreshBody(r.body["refresh_token"].(string)))
+	r.want(t, http.StatusOK, "")
+	full := claims(t, tok)
+	if c := claims(t, r.body["access_token"].(string)); c["status"] != "active" || !cmp.Equal(c["aud"], full["aud"]) ||
+		!cmp.Equal(c["roles"], []any{"user"}) {
+		t.Errorf("claims refreshed after reactivation %v, want a full token again", c)
+	}
 }
 
 // testRevokeSessions: every session ends, and the user is told.

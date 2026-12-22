@@ -50,7 +50,7 @@ type AccountControlOptions struct {
 // AccountControl changes accounts for backend services (SDD D-14, TDD-05 §6). The caller
 // middleware has checked the operation's scope. Each operation runs through serviceWrites.run: one
 // transaction that takes the idempotency key, then the account (G-5), decides, writes the change
-// with its events and audit entry, and reads the answer last.
+// with its events and audit entry, and last reads the record it answers with, if any.
 type AccountControl struct {
 	d      AccountControlDeps
 	o      AccountControlOptions
@@ -139,7 +139,8 @@ func (c *AccountControl) SetStatus(ctx context.Context, w ServiceWrite, cmd SetS
 	}, func(err error) (IdempotentResponse, error) { return render(rec, err) })
 }
 
-// SetRoles is PUT /v1/accounts/{accountId}/roles: Roles is the whole set, without repeats.
+// SetRoles is PUT /v1/accounts/{accountId}/roles: Roles is the whole set. An empty one removes every
+// role; nil is refused. A repeated role counts once.
 type SetRoles struct {
 	AccountID uuid.UUID
 	Roles     []string
@@ -153,6 +154,9 @@ type SetRoles struct {
 func (c *AccountControl) SetRoles(ctx context.Context, w ServiceWrite, cmd SetRoles, render RenderRecord) (IdempotentResponse, error) {
 	var rec DirectoryRecord
 	return c.writes.run(ctx, w, auditSetRoles, cmd.AccountID, func(ctx context.Context) error {
+		if cmd.Roles == nil {
+			return invalidField("roles", domain.FieldRequired)
+		}
 		a, err := c.d.Accounts.GetForUpdate(ctx, cmd.AccountID)
 		if err != nil {
 			return err
@@ -199,7 +203,8 @@ func (c *AccountControl) SetRoles(ctx context.Context, w ServiceWrite, cmd SetRo
 	}, func(err error) (IdempotentResponse, error) { return render(rec, err) })
 }
 
-// without returns the roles of set that are not in other, sorted, in a new slice that is never nil.
+// without returns the roles of set that are not in other, sorted and without repeats, in a new slice
+// that is never nil.
 func without(set, other []string) []string {
 	out := []string{}
 	for _, r := range set {
@@ -208,11 +213,11 @@ func without(set, other []string) []string {
 		}
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
 // RevokeSessions revokes every session of the account (POST /v1/accounts/{accountId}/sessions/revoke)
-// and, when it had any, emits account.sessions_revoked and sends the notice. An account with none,
+// and, when any was live, emits account.sessions_revoked and sends the notice. An account with none,
 // whatever its status, answers the same.
 func (c *AccountControl) RevokeSessions(ctx context.Context, w ServiceWrite, accountID uuid.UUID, render RenderEmpty) (IdempotentResponse, error) {
 	return c.writes.run(ctx, w, auditRevokeSessions, accountID, func(ctx context.Context) error {
