@@ -19,7 +19,7 @@ import (
 )
 
 // introToken is the one token the fake validator accepts.
-const introToken = "eyJ.valid.token"
+const introToken = "eyJ.valid.token" //nolint:gosec // a fake token for a fake validator
 
 var (
 	introSub = uuid.MustParse("019a4a3e-0000-7000-8000-0000000000a1")
