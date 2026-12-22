@@ -169,6 +169,28 @@ func TestDeliveryClaimDecodesIntegers(t *testing.T) {
 	}
 }
 
+// TestDeliveryClaimCarriesTraceparent checks that the trace context the outbox stored with a row
+// reaches the adapter, which forwards it to the notification service (TDD-06 §5, §8.1), and that a
+// row without one claims with none.
+func TestDeliveryClaimCarriesTraceparent(t *testing.T) {
+	t.Parallel()
+	e := relayDB(t)
+	accountID := e.flowAccount(t)
+	traced, plain := e.notice(t, accountID), e.notice(t, accountID)
+	const tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	if _, err := e.su.ExecContext(t.Context(),
+		`UPDATE outbox SET body = jsonb_set(body, '{traceparent}', to_jsonb(?::text)) WHERE id = ?`, tp, traced); err != nil {
+		t.Fatal(err)
+	}
+	got := e.claim(t, time.Minute)
+	if g := got[traced].Row.Request.Traceparent; g != tp {
+		t.Errorf("traced row's traceparent = %q, want %q", g, tp)
+	}
+	if g := got[plain].Row.Request.Traceparent; g != "" {
+		t.Errorf("plain row's traceparent = %q, want none", g)
+	}
+}
+
 // TestDeliveryClaimSkipsLocked checks FOR UPDATE SKIP LOCKED: a row another transaction holds is
 // skipped at once, not waited for.
 func TestDeliveryClaimSkipsLocked(t *testing.T) {

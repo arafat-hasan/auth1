@@ -42,4 +42,8 @@ type DeliveryRequest struct {
 	Variables map[string]any
 	// Deadline is the challenge's expiry, after which the message is dropped; nil for a notice.
 	Deadline *time.Time
+	// Traceparent is the W3C trace context the outbox stored with the row, which the notification
+	// adapter forwards; empty when none. OutboxWriter.Delivery ignores it and stores the writer's
+	// own trace context instead (TDD-06 §5).
+	Traceparent string
 }
