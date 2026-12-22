@@ -16,7 +16,10 @@ import (
 )
 
 // The audit actions of account control (TDD-05 §6).
-const auditSetStatus = "account.set_status"
+const (
+	auditSetStatus = "account.set_status"
+	auditSetRoles  = "account.set_roles"
+)
 
 // AccountControlDeps are the dependencies of AccountControl.
 type AccountControlDeps struct {
@@ -131,6 +134,78 @@ func (c *AccountControl) SetStatus(ctx context.Context, w ServiceWrite, cmd SetS
 		rec, err = c.record(ctx, a.ID)
 		return err
 	}, func(err error) (IdempotentResponse, error) { return render(rec, err) })
+}
+
+// SetRoles is PUT /v1/accounts/{accountId}/roles: Roles is the whole set, without repeats.
+type SetRoles struct {
+	AccountID uuid.UUID
+	Roles     []string
+}
+
+// SetRoles replaces the account's role set (SDD D-6) and renders its record. Every role must be in
+// the catalogue (ROLE_UNKNOWN). A pending or deleted account is STATUS_TRANSITION_INVALID:
+// completing a registration or invitation sets the roles, so a change before it would be lost. A
+// change emits account.roles_changed; removing a role also revokes every session, when configured.
+// The set the account has already is a no-op.
+func (c *AccountControl) SetRoles(ctx context.Context, w ServiceWrite, cmd SetRoles, render RenderRecord) (IdempotentResponse, error) {
+	var rec DirectoryRecord
+	return c.writes.run(ctx, w, auditSetRoles, cmd.AccountID, func(ctx context.Context) error {
+		a, err := c.d.Accounts.GetForUpdate(ctx, cmd.AccountID)
+		if err != nil {
+			return err
+		}
+		if len(without(cmd.Roles, c.o.Roles)) > 0 {
+			return &domain.Error{Code: domain.CodeRoleUnknown, Detail: "a role is not in the catalogue"}
+		}
+		if a.Status == account.StatusPending || a.Status == account.StatusDeleted {
+			return &domain.Error{Code: domain.CodeStatusTransitionInvalid,
+				Detail: "the roles of a " + string(a.Status) + " account cannot change"}
+		}
+		held, err := c.d.Accounts.Roles(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		previous := make([]string, len(held))
+		for i, r := range held {
+			previous[i] = r.Name
+		}
+		slices.Sort(previous)
+		roles := without(cmd.Roles, nil)
+		added, removed := without(roles, previous), without(previous, roles)
+		changed, revoked := len(added)+len(removed) > 0, 0
+		if changed {
+			if err := c.d.Accounts.SetRoles(ctx, a.ID, roles, "service:"+w.Caller.ID); err != nil {
+				return err
+			}
+			if err := c.d.Outbox.Event(ctx, EventRolesChanged, a.ID, RolesChanged{AccountID: a.ID, Roles: roles,
+				PreviousRoles: previous, Added: added, Removed: removed, Actor: ServiceActor(w.Caller)}); err != nil {
+				return err
+			}
+		}
+		if len(removed) > 0 && c.o.RevokeOnRoleRemoval {
+			if revoked, err = c.revokeAll(ctx, w, a.ID, session.RevokeRolesRemoved); err != nil {
+				return err
+			}
+		}
+		if err := c.d.Audit.Write(ctx, w.entry(auditSetRoles, a.ID, map[string]any{
+			"added": added, "removed": removed, "changed": changed, "sessions_revoked": revoked})); err != nil {
+			return err
+		}
+		rec, err = c.record(ctx, a.ID)
+		return err
+	}, func(err error) (IdempotentResponse, error) { return render(rec, err) })
+}
+
+// without returns the roles of set that are not in other, sorted, in a new slice that is never nil.
+func without(set, other []string) []string {
+	out := []string{}
+	for _, r := range set {
+		if !slices.Contains(other, r) {
+			out = append(out, r)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // revokeAll revokes every live session of the locked account for reason and returns how many; it
