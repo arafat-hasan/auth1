@@ -268,7 +268,8 @@ telemetry:
 - `delivery.adapter: capture` or no `service_auth.mode` outside `development`;
 - an `http.trusted_proxies` entry that is not a CIDR; outside `development`, one with a /0 prefix,
   which would trust every peer and let any client choose its own address (TDD-07 §1);
-- a client role outside the catalog; a client with `self_registration: true` and no
+- a role of `roles.catalog` that does not match the contract's `Role` pattern, which no request
+  could name (TDD-05 §6); a client role outside the catalog; a client with `self_registration: true` and no
   `default_roles`, whose completed registrations would hold no role and could never sign in
   (`ROLE_NOT_PERMITTED`, TDD-02 §3). These apply in every environment;
 - a client origin that is not exactly a scheme and host, or that is not `https` outside
