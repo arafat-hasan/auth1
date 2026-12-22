@@ -2,20 +2,25 @@ package handlers
 
 import (
 	"context"
+	"regexp"
+	"unicode/utf8"
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/bearer"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
 )
 
 // Me is the signed-in account's own operations (TDD-04 §2), app.Me.
 type Me interface {
 	Get(ctx context.Context, cur app.CurrentSession) (app.Profile, error)
 	Sessions(ctx context.Context, cur app.CurrentSession) ([]app.SessionView, error)
+	Update(ctx context.Context, cur app.CurrentSession, cmd app.UpdateProfile) (app.Profile, error)
 }
 
-// WithMe mounts m for GET /v1/me and GET /v1/me/sessions. Without it they answer 501.
+// WithMe mounts m for GET and PATCH /v1/me and GET /v1/me/sessions. Without it they answer 501.
 func (a *API) WithMe(m Me) { a.me = m }
 
 // errNoPrincipal refuses a bearer operation reached without the bearer middleware's principal.
@@ -68,6 +73,49 @@ func (a *API) ListMySessions(ctx context.Context, _ gen.ListMySessionsRequestObj
 		out.Sessions = append(out.Sessions, gs)
 	}
 	return out, nil
+}
+
+// The contract's bounds on MeUpdate.
+const (
+	maxDisplayName   = 100
+	invalidMeRequest = "The request is not a valid profile change."
+)
+
+var localePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+
+// UpdateMe serves PATCH /v1/me. The body must name at least one field, each within the contract;
+// whether the locale is allowed is the use case's check.
+func (a *API) UpdateMe(ctx context.Context, req gen.UpdateMeRequestObject) (gen.UpdateMeResponseObject, error) {
+	if a.me == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	cur, err := currentSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	if b == nil || (b.DisplayName == nil && b.Locale == nil) {
+		return nil, &domain.Error{Code: domain.CodeValidationFailed, Detail: "Give display_name or locale.",
+			Fields: []domain.FieldError{{Field: "display_name", Code: domain.FieldRequired}, {Field: "locale", Code: domain.FieldRequired}}}
+	}
+	var fields []domain.FieldError
+	if b.DisplayName != nil {
+		if n := utf8.RuneCountInString(*b.DisplayName); n < 1 || n > maxDisplayName {
+			fields = append(fields, domain.FieldError{Field: "display_name", Code: domain.FieldNotAllowed})
+		}
+	}
+	if b.Locale != nil && !localePattern.MatchString(*b.Locale) {
+		fields = append(fields, domain.FieldError{Field: "locale", Code: domain.FieldUnknown})
+	}
+	if len(fields) > 0 {
+		return nil, &domain.Error{Code: domain.CodeValidationFailed, Detail: invalidMeRequest, Fields: fields}
+	}
+	p, err := a.me.Update(ctx, cur, app.UpdateProfile{DisplayName: b.DisplayName, Locale: b.Locale,
+		Meta: app.RequestMeta{Origin: browser.Origin(ctx), IP: clientip.From(ctx)}})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateMe200JSONResponse(meBody(p)), nil
 }
 
 // meBody is the contract's Me for p.

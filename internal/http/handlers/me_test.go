@@ -42,7 +42,21 @@ type fakeMe struct {
 	cur      app.CurrentSession
 	profile  app.Profile
 	sessions []app.SessionView
+	update   *app.UpdateProfile
 	err      error
+}
+
+func (f *fakeMe) Update(_ context.Context, cur app.CurrentSession, cmd app.UpdateProfile) (app.Profile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cur, f.update = cur, &cmd
+	return f.profile, f.err
+}
+
+func (f *fakeMe) updated() *app.UpdateProfile {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.update
 }
 
 func (f *fakeMe) Get(_ context.Context, cur app.CurrentSession) (app.Profile, error) {
@@ -208,6 +222,73 @@ func TestMeHandlersWithoutPrincipal(t *testing.T) {
 		stub.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != http.StatusNotImplemented {
 			t.Errorf("%s without the use case: %d, want 501", path, w.Code)
+		}
+	}
+}
+
+func TestUpdateMe(t *testing.T) {
+	t.Parallel()
+	me := &fakeMe{profile: app.Profile{AccountID: meAccount, DisplayName: "Grace", Status: account.StatusActive,
+		Roles: []string{"member"}, Locale: "fr", Identifiers: []app.MaskedIdentifier{}}}
+	h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMe(me) })
+	status, _, body := meCall(t, h, http.MethodPatch, "/v1/me", `{"display_name":"Grace","locale":"fr"}`)
+	if status != http.StatusOK || body["display_name"] != "Grace" || body["locale"] != "fr" {
+		t.Fatalf("status %d: %v", status, body)
+	}
+	got := me.updated()
+	if got == nil || got.DisplayName == nil || *got.DisplayName != "Grace" || got.Locale == nil || *got.Locale != "fr" {
+		t.Fatalf("Update called with %v", got)
+	}
+	if me.called() != (app.CurrentSession{AccountID: meAccount, SessionID: meSession, ClientID: "web"}) {
+		t.Errorf("called with %+v", me.called())
+	}
+
+	// One field alone leaves the other nil.
+	me2 := &fakeMe{profile: me.profile}
+	h2 := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMe(me2) })
+	if status, _, body := meCall(t, h2, http.MethodPatch, "/v1/me", `{"locale":"en-GB"}`); status != http.StatusOK {
+		t.Fatalf("locale alone: %d %v", status, body)
+	}
+	if got := me2.updated(); got == nil || got.DisplayName != nil || got.Locale == nil || *got.Locale != "en-GB" {
+		t.Errorf("locale alone: Update called with %v", got)
+	}
+}
+
+// TestUpdateMeBodyChecks: a body outside MeUpdate is 422 and the use case is not called.
+func TestUpdateMeBodyChecks(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"empty object":       `{}`,
+		"only unknown":       `{"nickname":"x"}`,
+		"empty name":         `{"display_name":""}`,
+		"name of 101":        `{"display_name":"` + strings.Repeat("é", 101) + `"}`,
+		"locale pattern":     `{"locale":"EN"}`,
+		"locale empty":       `{"locale":""}`,
+		"name null":          `{"display_name":null}`,
+		"locale with spaces": `{"locale":"en GB"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			me := &fakeMe{}
+			h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMe(me) })
+			r := httptest.NewRequest(http.MethodPatch, "/v1/me", strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "VALIDATION_FAILED") {
+				t.Errorf("status %d %s; want 422 VALIDATION_FAILED", w.Code, w.Body)
+			}
+			if me.updated() != nil {
+				t.Error("the use case was called")
+			}
+		})
+	}
+	// The boundaries pass: 100 code points, a three-letter language with a region.
+	me := &fakeMe{profile: app.Profile{AccountID: meAccount, Status: account.StatusActive, Roles: []string{}, Identifiers: []app.MaskedIdentifier{}, Locale: "en"}}
+	h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMe(me) })
+	for _, body := range []string{`{"display_name":"` + strings.Repeat("é", 100) + `"}`, `{"locale":"ast-ES"}`} {
+		if status, _, out := meCall(t, h, http.MethodPatch, "/v1/me", body); status != http.StatusOK {
+			t.Errorf("%s: %d %v", body, status, out)
 		}
 	}
 }

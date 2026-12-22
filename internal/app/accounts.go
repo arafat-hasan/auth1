@@ -86,6 +86,9 @@ type Accounts interface {
 	// Activate moves a pending account that has a password to active (registration and
 	// invitation completion). Any other account is an error: activation never breaks I-17.
 	Activate(ctx context.Context, accountID uuid.UUID) error
+	// SetProfile applies c to the account's display name and locale (PATCH /v1/me), sealing the
+	// display name. The account must be locked.
+	SetProfile(ctx context.Context, accountID uuid.UUID, c account.ProfileChange) error
 
 	// TOTPFactor returns the account's TOTP factor with its secret decrypted; NOT_FOUND when it
 	// has none.

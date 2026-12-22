@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -202,4 +204,89 @@ func (m *Me) Sessions(ctx context.Context, cur CurrentSession) ([]SessionView, e
 			UserAgent: s.UserAgent, Current: s.ID == cur.SessionID})
 	}
 	return out, nil
+}
+
+// RequestMeta is what a bearer use case takes from the request besides its principal: the
+// browser's Origin (TDD-04 §4.2), and the client IP and User-Agent for the audit.
+type RequestMeta struct {
+	Origin    string
+	IP        netip.Addr
+	UserAgent string
+}
+
+// UpdateProfile is PATCH /v1/me: nil leaves a field as it is. It prints without the display name.
+type UpdateProfile struct {
+	DisplayName *string
+	Locale      *string
+	Meta        RequestMeta
+}
+
+// String describes the command without the display name.
+func (c UpdateProfile) String() string {
+	return fmt.Sprintf("update profile (display name %t, locale %t)", c.DisplayName != nil, c.Locale != nil)
+}
+
+// GoString is String.
+func (c UpdateProfile) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c UpdateProfile) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
+
+// LogValue is String.
+func (c UpdateProfile) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// auditProfileUpdate is the audit action of a profile change.
+const auditProfileUpdate = "profile.update"
+
+// errNoChange rolls back an update that changes nothing, so the account's version does not move.
+var errNoChange = errors.New("me: nothing changed")
+
+// Update changes the caller's display name and locale (PATCH /v1/me) and returns the profile.
+// The Origin and the locale are checked first; then one transaction locks the account, keeps
+// the fields whose value differs, stores them, emits account.profile_updated listing them, and
+// audits profile.update. A command that changes nothing rolls back: no event, no audit, no version
+// move. Refusals write nothing and are not audited.
+func (m *Me) Update(ctx context.Context, cur CurrentSession, cmd UpdateProfile) (Profile, error) {
+	if err := m.o.Origins.Check(cur.ClientID, cmd.Meta.Origin); err != nil {
+		return Profile{}, err
+	}
+	if cmd.Locale != nil && !slices.Contains(m.o.Locales, *cmd.Locale) {
+		return Profile{}, invalidField("locale", domain.FieldUnknown)
+	}
+	err := m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		a, err := m.d.Accounts.GetForUpdate(ctx, cur.AccountID)
+		if hasCode(err, domain.CodeNotFound) {
+			return tokenInvalid()
+		}
+		if err != nil {
+			return err
+		}
+		var (
+			change  account.ProfileChange
+			changed []string
+		)
+		if cmd.DisplayName != nil && *cmd.DisplayName != a.DisplayName {
+			change.DisplayName, changed = cmd.DisplayName, append(changed, "display_name")
+		}
+		if cmd.Locale != nil && *cmd.Locale != a.Locale {
+			change.Locale, changed = cmd.Locale, append(changed, "locale")
+		}
+		if len(changed) == 0 {
+			return errNoChange
+		}
+		if err := m.d.Accounts.SetProfile(ctx, a.ID, change); err != nil {
+			return err
+		}
+		if err := m.d.Outbox.Event(ctx, EventProfileUpdated, a.ID, ProfileUpdated{AccountID: a.ID, Changed: changed,
+			Actor: AccountActor(a.ID)}); err != nil {
+			return err
+		}
+		return m.d.Audit.Write(ctx, AuditEntry{AccountID: a.ID, ActorKind: ActorAccount, ActorID: a.ID.String(),
+			Action: auditProfileUpdate, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: cmd.Meta.IP,
+			UserAgent: cmd.Meta.UserAgent, Details: map[string]any{"changed": changed}})
+	})
+	if err != nil && !errors.Is(err, errNoChange) {
+		return Profile{}, err
+	}
+	return m.Get(ctx, cur)
 }
