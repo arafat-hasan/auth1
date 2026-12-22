@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
@@ -22,6 +24,16 @@ type Me interface {
 
 // WithMe mounts m for GET and PATCH /v1/me and GET /v1/me/sessions. Without it they answer 501.
 func (a *API) WithMe(m Me) { a.me = m }
+
+// MySessions revokes the account's own sessions (TDD-04 §2), app.MySessions.
+type MySessions interface {
+	RevokeOne(ctx context.Context, cur app.CurrentSession, id uuid.UUID, meta app.RequestMeta) error
+	RevokeOthers(ctx context.Context, cur app.CurrentSession, meta app.RequestMeta) (int, error)
+}
+
+// WithMySessions mounts m for DELETE /v1/me/sessions and DELETE /v1/me/sessions/{id}. Without it
+// they answer 501.
+func (a *API) WithMySessions(m MySessions) { a.mySessions = m }
 
 // errNoPrincipal refuses a bearer operation reached without the bearer middleware's principal.
 var errNoPrincipal = &domain.Error{Code: domain.CodeTokenInvalid, Detail: "No access token was sent."}
@@ -75,6 +87,41 @@ func (a *API) ListMySessions(ctx context.Context, _ gen.ListMySessionsRequestObj
 	return out, nil
 }
 
+// requestMeta is the request's Origin and client IP for a bearer use case.
+func requestMeta(ctx context.Context) app.RequestMeta {
+	return app.RequestMeta{Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
+}
+
+// RevokeMySession serves DELETE /v1/me/sessions/{sessionId}.
+func (a *API) RevokeMySession(ctx context.Context, req gen.RevokeMySessionRequestObject) (gen.RevokeMySessionResponseObject, error) {
+	if a.mySessions == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	cur, err := currentSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.mySessions.RevokeOne(ctx, cur, req.SessionId, requestMeta(ctx)); err != nil {
+		return nil, err
+	}
+	return gen.RevokeMySession204Response{}, nil
+}
+
+// SignOutOtherSessions serves DELETE /v1/me/sessions.
+func (a *API) SignOutOtherSessions(ctx context.Context, _ gen.SignOutOtherSessionsRequestObject) (gen.SignOutOtherSessionsResponseObject, error) {
+	if a.mySessions == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	cur, err := currentSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.mySessions.RevokeOthers(ctx, cur, requestMeta(ctx)); err != nil {
+		return nil, err
+	}
+	return gen.SignOutOtherSessions204Response{}, nil
+}
+
 // The contract's bounds on MeUpdate.
 const (
 	maxDisplayName   = 100
@@ -110,8 +157,7 @@ func (a *API) UpdateMe(ctx context.Context, req gen.UpdateMeRequestObject) (gen.
 	if len(fields) > 0 {
 		return nil, &domain.Error{Code: domain.CodeValidationFailed, Detail: invalidMeRequest, Fields: fields}
 	}
-	p, err := a.me.Update(ctx, cur, app.UpdateProfile{DisplayName: b.DisplayName, Locale: b.Locale,
-		Meta: app.RequestMeta{Origin: browser.Origin(ctx), IP: clientip.From(ctx)}})
+	p, err := a.me.Update(ctx, cur, app.UpdateProfile{DisplayName: b.DisplayName, Locale: b.Locale, Meta: requestMeta(ctx)})
 	if err != nil {
 		return nil, err
 	}

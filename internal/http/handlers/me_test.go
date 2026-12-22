@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
@@ -290,5 +292,74 @@ func TestUpdateMeBodyChecks(t *testing.T) {
 		if status, _, out := meCall(t, h, http.MethodPatch, "/v1/me", body); status != http.StatusOK {
 			t.Errorf("%s: %d %v", body, status, out)
 		}
+	}
+}
+
+// fakeMySessions records each call and answers err.
+type fakeMySessions struct {
+	mu    sync.Mutex
+	calls []string
+	cur   app.CurrentSession
+	id    uuid.UUID
+	err   error
+}
+
+func (f *fakeMySessions) RevokeOne(_ context.Context, cur app.CurrentSession, id uuid.UUID, _ app.RequestMeta) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.cur, f.id = append(f.calls, "one"), cur, id
+	return f.err
+}
+
+func (f *fakeMySessions) RevokeOthers(_ context.Context, cur app.CurrentSession, _ app.RequestMeta) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.cur = append(f.calls, "others"), cur
+	return 2, f.err
+}
+
+func (f *fakeMySessions) seen() ([]string, app.CurrentSession, uuid.UUID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls), f.cur, f.id
+}
+
+func TestRevokeMySessions(t *testing.T) {
+	t.Parallel()
+	other := uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7b03")
+	want := app.CurrentSession{AccountID: meAccount, SessionID: meSession, ClientID: "web"}
+
+	my := &fakeMySessions{}
+	h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMySessions(my) })
+	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions/"+other.String(), ""); status != http.StatusNoContent {
+		t.Fatalf("revoke one: %d %v", status, body)
+	}
+	if calls, cur, id := my.seen(); !slices.Equal(calls, []string{"one"}) || cur != want || id != other {
+		t.Errorf("revoke one: calls %v with %+v, %s", calls, cur, id)
+	}
+	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions", ""); status != http.StatusNoContent {
+		t.Fatalf("revoke others: %d %v", status, body)
+	}
+	if calls, cur, _ := my.seen(); !slices.Equal(calls, []string{"one", "others"}) || cur != want {
+		t.Errorf("revoke others: calls %v with %+v", calls, cur)
+	}
+
+	// A refusal passes through.
+	gone := &fakeMySessions{err: &domain.Error{Code: domain.CodeNotFound, Detail: "No such session."}}
+	h = meRig(t, &mePrinc, func(a *handlers.API) { a.WithMySessions(gone) })
+	if status, _, body := meCall(t, h, http.MethodDelete, "/v1/me/sessions/"+other.String(), ""); status != http.StatusNotFound || body["code"] != "NOT_FOUND" {
+		t.Errorf("not found: %d %v", status, body)
+	}
+
+	// Without a principal: TOKEN_INVALID, nothing called.
+	none := &fakeMySessions{}
+	h = meRig(t, nil, func(a *handlers.API) { a.WithMySessions(none) })
+	for _, path := range []string{"/v1/me/sessions/" + other.String(), "/v1/me/sessions"} {
+		if status, _, body := meCall(t, h, http.MethodDelete, path, ""); status != http.StatusUnauthorized || body["code"] != "TOKEN_INVALID" {
+			t.Errorf("%s without a principal: %d %v", path, status, body)
+		}
+	}
+	if calls, _, _ := none.seen(); len(calls) != 0 {
+		t.Errorf("calls without a principal: %v", calls)
 	}
 }

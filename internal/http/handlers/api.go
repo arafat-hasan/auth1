@@ -28,9 +28,10 @@ type API struct {
 
 	recovery Recovery // nil: the password reset operations answer 501
 
-	directory Directory // nil: the directory operations answer 501
-	refresh   Refresh   // nil: refresh answers 501
-	me        Me        // nil: GET /v1/me and GET /v1/me/sessions answer 501
+	directory  Directory  // nil: the directory operations answer 501
+	refresh    Refresh    // nil: refresh answers 501
+	me         Me         // nil: GET /v1/me and GET /v1/me/sessions answer 501
+	mySessions MySessions // nil: DELETE /v1/me/sessions[/{id}] answer 501
 
 	introspection  Introspection // nil: introspection answers 501
 	introspections metric.Int64Counter
