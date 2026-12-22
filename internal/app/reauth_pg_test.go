@@ -26,7 +26,13 @@ func (e *reauthEnv) mustRun(t *testing.T, what string, cur app.CurrentSession, p
 }
 
 // refused fails the test unless the reauthentication is refused with code before the operation.
-func (e *reauthEnv) refused(t *testing.T, what string, cur app.CurrentSession, p app.ReauthProof, code domain.Code) *domain.Error {
+func (e *reauthEnv) refused(t *testing.T, what string, cur app.CurrentSession, p app.ReauthProof, code domain.Code) {
+	t.Helper()
+	_ = e.refusal(t, what, cur, p, code)
+}
+
+// refusal is refused, returning the refusal.
+func (e *reauthEnv) refusal(t *testing.T, what string, cur app.CurrentSession, p app.ReauthProof, code domain.Code) *domain.Error {
 	t.Helper()
 	ran, err := e.run(t, cur, p)
 	if ran {
@@ -90,14 +96,14 @@ func TestReauthSameAnswer(t *testing.T) {
 	e.mustRun(t, "first use", cur, proof(mfaPassword, totpValue(used)))
 	const wrongPassword = "not the password"
 	wrong := e.wrongTOTP()
-	want := e.refused(t, "wrong password", cur, proof(wrongPassword, totpValue(totpAt(mfa.Step(e.clock.Now())+1))), domain.CodeReauthenticationRequired)
+	want := e.refusal(t, "wrong password", cur, proof(wrongPassword, totpValue(totpAt(mfa.Step(e.clock.Now())+1))), domain.CodeReauthenticationRequired)
 	for name, p := range map[string]app.ReauthProof{
 		"missing factor": proof(mfaPassword),
 		"wrong factor":   proof(mfaPassword, totpValue(wrong)),
 		"replayed code":  proof(mfaPassword, totpValue(used)),
 		"both wrong":     proof(wrongPassword, totpValue(wrong)),
 	} {
-		if diff := cmp.Diff(want, e.refused(t, name, cur, p, domain.CodeReauthenticationRequired)); diff != "" {
+		if diff := cmp.Diff(want, e.refusal(t, name, cur, p, domain.CodeReauthenticationRequired)); diff != "" {
 			t.Errorf("%s answers differently (-wrong password +%s):\n%s", name, name, diff)
 		}
 	}
@@ -142,7 +148,7 @@ func TestReauthWrongPasswordThrottled(t *testing.T) {
 		t.Errorf("version %d after failures, want %d", v, version)
 	}
 	runs := e.hasher.runs()
-	if de := e.refused(t, "delayed", cur, proof(mfaPassword), domain.CodeSignInDelayed); de.RetryAfter <= 0 {
+	if de := e.refusal(t, "delayed", cur, proof(mfaPassword), domain.CodeSignInDelayed); de.RetryAfter <= 0 {
 		t.Errorf("RetryAfter = %v, want above 0", de.RetryAfter)
 	}
 	if n := e.hasher.runs() - runs; n != 0 {
@@ -186,7 +192,7 @@ func TestReauthFactorLimit(t *testing.T) {
 	}
 	runs := e.hasher.runs()
 	for _, pw := range []string{mfaPassword, "nope"} {
-		if de := e.refused(t, "at the limit", cur, proof(pw, totpValue(e.totpNow())), domain.CodeRateLimited); de.RetryAfter <= 0 {
+		if de := e.refusal(t, "at the limit", cur, proof(pw, totpValue(e.totpNow())), domain.CodeRateLimited); de.RetryAfter <= 0 {
 			t.Errorf("RetryAfter = %v, want above 0", de.RetryAfter)
 		}
 	}

@@ -64,7 +64,7 @@ func NewPasswordChange(d PasswordChangeDeps, policy password.Policy) (*PasswordC
 // auditPasswordChange is the audit action of a password change.
 const auditPasswordChange = "password.change"
 
-// ChangePassword is PUT /v1/me/password. It formats and logs without either password or the
+// ChangePassword is POST /v1/me/password. It formats and logs without either password or the
 // second factor.
 type ChangePassword struct {
 	Proof       ReauthProof

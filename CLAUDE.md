@@ -774,3 +774,36 @@ sweeps every bearer operation), `internal/app/me_pg_test.go`, `me_update_pg_test
 (`newMeEnv`), `mysessions_pg_test.go` (`newMySessionsEnv`), `internal/http/handlers/me_test.go`
 (`meRig` puts a principal in the context) and `cmd/auth1/me_test.go` (`signInServer.call`,
 `nativeTokens`, `resign` / `resignWith` for a token with other claims).
+
+Reauthentication, password and TOTP changes (TDD-03 §1.5, §5): `app.Reauthentication`
+(`NewReauthentication`; `newReauthentication` in `cmd/auth1/credentials.go`, over
+`newCredentialPorts`) is the one check of every sensitive operation, for WP-62 and WP-63 too; never
+verify a password or a second factor for one by hand. An operation calls `Password(ctx,
+ReauthRequest{Current, Proof, Meta, Action, Require, Shadow})` outside any transaction, does its
+slow work (a hash, a secret), then `Do(ctx, passed, op)`, whose `op(ctx, in)` makes the writes under
+the account lock and writes the success audit from `in.Entry` (it holds `bucket` and
+`second_factor`; add details); it opens no transaction of its own. `op` returns `(answer, err)`:
+either rolls everything back, so the code sent was not accepted and stays usable, and only `answer`
+is audited, by `Do`. `op` may lock flows and challenges: `Do` re-reads the caller's session without
+a lock (G-5). `Password` checks the Origin, L-2 (and L-12 with a `second_factor`), the status
+(`fullAccess`), the session, `Require(hasTOTP)` (for `MFA_STATE_INVALID`; an operation that
+must check its state after reauthenticating leaves it nil and answers from `op`), L-11 for an
+account with TOTP, the throttle's delay, then the password; `Do` repeats the status, session,
+`Require` and L-11, refuses a `changed_at` that moved, runs `SecondFactor.Verify` and resets the
+bucket. The bucket is the session's device (`IntrospectedSession.DeviceID`), else `untrusted`.
+Every failed part, a missing factor included (it counts in `factor_failures`), is the same
+`REAUTHENTICATION_REQUIRED`; the audit's `failed` says which (`password`, `second_factor`,
+`second_factor_missing`, `password_changed`). `Shadow` is the slow work a success does next, run on
+a failed one so that both take as long. `app.PasswordChange` (`(*handlers.API).WithPasswordChange`)
+answers `PASSWORD_REJECTED` only from `op`, revokes every other session (`password_changed`), sends
+`notice_password_changed` (`how: changed`) and emits `account.password_changed`
+(`app.PasswordChanged`). `app.MyTOTP` (`WithMyTOTP`) has `StartReplacement` (a `totp_replacement`
+flow with `pending_secret`, for `mfa.replacement_flow_ttl`), `ConfirmReplacement` (any live session
+of the account with the handle; the code against the pending secret, `ReplaceTOTP` at its step, so a
+step the old factor used is a wrong code; L-10, L-11; recovery codes kept) and
+`RegenerateRecoveryCodes`; none emits an event. `totpKit` (`internal/app/totpkit.go`) makes the
+URI, label and recovery codes for these and for `Enrolment`; `refuse` audits a refusal for any use
+case. Tests: `internal/app/reauth_env_pg_test.go` (`newReauthEnv`, `browser`, `proof`,
+`countingHasher`), `reauth_pg_test.go`, `passwordchange_pg_test.go`, `mytotp_pg_test.go`,
+`internal/http/handlers/credentials_test.go` and `cmd/auth1/credentials_test.go` (T-32;
+`signInServer.me`, `proofJSON`).

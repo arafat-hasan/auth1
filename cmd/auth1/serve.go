@@ -324,6 +324,24 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		return err
 	}
 	api.WithMySessions(mySessions)
+	ports, err := newCredentialPorts(parts)
+	if err != nil {
+		return err
+	}
+	reauth, err := newReauthentication(parts, ports)
+	if err != nil {
+		return err
+	}
+	passwordChange, err := newPasswordChange(parts, ports, reauth)
+	if err != nil {
+		return err
+	}
+	api.WithPasswordChange(passwordChange)
+	myTOTP, err := newMyTOTP(parts, ports, reauth)
+	if err != nil {
+		return err
+	}
+	api.WithMyTOTP(myTOTP)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
 		if err != nil {

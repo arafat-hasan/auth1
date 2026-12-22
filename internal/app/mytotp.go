@@ -129,7 +129,7 @@ func (r TOTPReplacement) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, 
 func (r TOTPReplacement) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
 // StartReplacement reauthenticates the caller and opens a totp_replacement flow holding a new
-// secret (TDD-03 §5.2 step 1, POST /v1/me/mfa/totp/replacement), cancelling an earlier one. The
+// secret (TDD-03 §5.2 step 1, POST /v1/me/totp/replacement), cancelling an earlier one. The
 // current factor stays in use until ConfirmReplacement commits.
 func (m *MyTOTP) StartReplacement(ctx context.Context, cur CurrentSession, p ReauthProof, meta RequestMeta) (TOTPReplacement, error) {
 	passed, err := m.d.Reauth.Password(ctx, ReauthRequest{Current: cur, Proof: p, Meta: meta,
@@ -169,7 +169,7 @@ func (m *MyTOTP) StartReplacement(ctx context.Context, cur CurrentSession, p Rea
 }
 
 // ConfirmReplacement confirms a replacement with a first code of the new authenticator
-// (POST /v1/me/mfa/totp/replacement/confirm). It formats and logs as its flow only.
+// (POST /v1/me/totp/replacement/confirm). It formats and logs as its flow only.
 type ConfirmReplacement struct {
 	FlowID uuid.UUID
 	Handle flow.Secret
@@ -245,19 +245,20 @@ func (m *MyTOTP) ConfirmReplacement(ctx context.Context, cur CurrentSession, cmd
 		}
 		return m.d.Audit.Write(ctx, entry)
 	})
-	switch {
-	case err == nil:
-		return nil
-	case err == errWrongCode: //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
 		failure, ferr := m.d.Factors.Fail(ctx, f.AccountID, &f)
 		if ferr != nil {
 			return fmt.Errorf("%s: %w", op, ferr)
 		}
 		return fail(m.d.Factors.Answer(failure, true))
-	case err == errRefused: //nolint:errorlint // as above
+	}
+	if err == errRefused { //nolint:errorlint // as above
 		return fail(answer)
 	}
-	return fmt.Errorf("%s: %w", op, err)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return nil
 }
 
 // replace is ConfirmReplacement's transaction but for the audit. answer is a refusal, and err
@@ -314,7 +315,7 @@ func (m *MyTOTP) replace(ctx context.Context, cur CurrentSession, f flow.Flow, c
 }
 
 // RegenerateRecoveryCodes reauthenticates the caller and replaces the recovery codes (TDD-03
-// §5.3, POST /v1/me/mfa/recovery-codes), returning the new ones as shown, in this answer only:
+// §5.3, POST /v1/me/recovery-codes), returning the new ones as shown, in this answer only:
 // one transaction deletes the old batch, used and unused, stores the new one's MACs, sends the
 // notice and audits.
 func (m *MyTOTP) RegenerateRecoveryCodes(ctx context.Context, cur CurrentSession, p ReauthProof, meta RequestMeta) ([]string, error) {
