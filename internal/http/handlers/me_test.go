@@ -1,0 +1,213 @@
+package handlers_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/propagation"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/http/clientip"
+	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/handlers"
+	"github.com/arafat-hasan/auth1/internal/http/health"
+	"github.com/arafat-hasan/auth1/internal/http/middleware/bearer"
+	"github.com/arafat-hasan/auth1/internal/http/problem"
+	"github.com/arafat-hasan/auth1/internal/http/server"
+	"github.com/arafat-hasan/auth1/internal/testing/apitest"
+)
+
+var (
+	meAccount = uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7b01")
+	meSession = uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7b02")
+	mePrinc   = bearer.Principal{AccountID: meAccount, SessionID: meSession, ClientID: "web"}
+)
+
+// fakeMe records the session it was called with and answers with what it is given.
+type fakeMe struct {
+	mu       sync.Mutex
+	cur      app.CurrentSession
+	profile  app.Profile
+	sessions []app.SessionView
+	err      error
+}
+
+func (f *fakeMe) Get(_ context.Context, cur app.CurrentSession) (app.Profile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cur = cur
+	return f.profile, f.err
+}
+
+func (f *fakeMe) Sessions(_ context.Context, cur app.CurrentSession) ([]app.SessionView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cur = cur
+	return f.sessions, f.err
+}
+
+func (f *fakeMe) called() app.CurrentSession {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cur
+}
+
+// meRig serves the API with the principal p in every request's context (none when nil), as the
+// bearer middleware would put it; edit mounts the use cases.
+func meRig(t *testing.T, p *bearer.Principal, edit func(*handlers.API)) http.Handler {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	hist, err := noop.NewMeterProvider().Meter("test").Float64Histogram("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := handlers.NewAPI(keySet{}, handlers.MetadataOptions{Issuer: "https://id.example.com"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edit != nil {
+		edit(api)
+	}
+	pw := problem.New(logger)
+	ips, err := clientip.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p != nil {
+				r = r.WithContext(bearer.With(r.Context(), *p))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	return server.NewRouter(server.Options{
+		Logger: logger, Problems: pw, ClientIP: ips,
+		TracerProvider: tracenoop.NewTracerProvider(), Propagator: propagation.TraceContext{},
+		RequestDuration: hist, Health: health.New(logger), Routes: gen.Routes(api, pw),
+		APIMiddleware: []func(http.Handler) http.Handler{principal},
+	})
+}
+
+// meCall serves method path with body (none when empty) and a bearer header, checks the exchange
+// against the contract, and returns the status, the headers and the decoded body.
+func meCall(t *testing.T, h http.Handler, method, path, body string, headers ...string) (int, http.Header, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	r := httptest.NewRequest(method, path, rd)
+	r.Header.Set("Authorization", "Bearer x.y.z")
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for _, hd := range headers {
+		k, v, _ := strings.Cut(hd, ": ")
+		r.Header.Add(k, v)
+	}
+	resp := apitest.New(t).Serve(t, h, r)
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("body %s: %v", raw, err)
+		}
+	}
+	return resp.StatusCode, resp.Header, out
+}
+
+func TestGetMe(t *testing.T) {
+	t.Parallel()
+	verified := time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
+	until := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	me := &fakeMe{profile: app.Profile{
+		AccountID: meAccount, DisplayName: "Ada", Status: account.StatusSuspended, StatusUntil: &until,
+		Roles: []string{}, Locale: "en-GB", RecoveryCodesRemaining: 3,
+		Identifiers: []app.MaskedIdentifier{{Type: "email", Masked: "a•••@example.org", Verified: true, VerifiedAt: &verified},
+			{Type: "phone", Masked: "••••••••0100"}},
+	}}
+	p := mePrinc
+	p.Restricted = true
+	h := meRig(t, &p, func(a *handlers.API) { a.WithMe(me) })
+	status, _, body := meCall(t, h, http.MethodGet, "/v1/me", "")
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %v", status, body)
+	}
+	want := map[string]any{
+		"account_id": meAccount.String(), "display_name": "Ada", "status": "suspended",
+		"status_until": "2027-01-02T00:00:00Z", "roles": []any{}, "locale": "en-GB",
+		"mfa_enrolled": false, "recovery_codes_remaining": float64(3),
+		"identifiers": []any{
+			map[string]any{"type": "email", "masked": "a•••@example.org", "verified": true, "verified_at": "2026-11-02T09:30:00Z"},
+			map[string]any{"type": "phone", "masked": "••••••••0100", "verified": false},
+		},
+	}
+	if diff := cmp.Diff(want, body); diff != "" {
+		t.Errorf("body (-want +got):\n%s", diff)
+	}
+	if got, want := me.called(), (app.CurrentSession{AccountID: meAccount, SessionID: meSession, ClientID: "web", Restricted: true}); got != want {
+		t.Errorf("called with %+v, want %+v", got, want)
+	}
+}
+
+func TestListMySessions(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	other := uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7b03")
+	me := &fakeMe{sessions: []app.SessionView{
+		{ID: other, ClientID: "native", CreatedAt: at, LastUsedAt: at.Add(time.Hour)},
+		{ID: meSession, ClientID: "web", CreatedAt: at, LastUsedAt: at, UserAgent: "Mozilla/5.0", Current: true},
+	}}
+	h := meRig(t, &mePrinc, func(a *handlers.API) { a.WithMe(me) })
+	status, _, body := meCall(t, h, http.MethodGet, "/v1/me/sessions", "")
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %v", status, body)
+	}
+	want := map[string]any{"sessions": []any{
+		map[string]any{"session_id": other.String(), "client_id": "native", "created_at": "2026-12-01T08:00:00Z",
+			"last_used_at": "2026-12-01T09:00:00Z", "current": false},
+		map[string]any{"session_id": meSession.String(), "client_id": "web", "created_at": "2026-12-01T08:00:00Z",
+			"last_used_at": "2026-12-01T08:00:00Z", "user_agent": "Mozilla/5.0", "current": true},
+	}}
+	if diff := cmp.Diff(want, body); diff != "" {
+		t.Errorf("body (-want +got):\n%s", diff)
+	}
+}
+
+// TestMeHandlersWithoutPrincipal: a bearer handler reached without a principal answers 401
+// TOKEN_INVALID; without the use case it answers 501.
+func TestMeHandlersWithoutPrincipal(t *testing.T) {
+	t.Parallel()
+	h := meRig(t, nil, func(a *handlers.API) { a.WithMe(&fakeMe{}) })
+	for _, path := range []string{"/v1/me", "/v1/me/sessions"} {
+		if status, _, body := meCall(t, h, http.MethodGet, path, ""); status != http.StatusUnauthorized || body["code"] != "TOKEN_INVALID" {
+			t.Errorf("%s without a principal: %d %v", path, status, body)
+		}
+	}
+	stub := meRig(t, &mePrinc, nil)
+	for _, path := range []string{"/v1/me", "/v1/me/sessions"} {
+		w := httptest.NewRecorder()
+		stub.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNotImplemented {
+			t.Errorf("%s without the use case: %d, want 501", path, w.Code)
+		}
+	}
+}
