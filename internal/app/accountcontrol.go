@@ -1,0 +1,158 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
+)
+
+// The audit actions of account control (TDD-05 §6).
+const auditSetStatus = "account.set_status"
+
+// AccountControlDeps are the dependencies of AccountControl.
+type AccountControlDeps struct {
+	Idempotency *Idempotency
+	Accounts    Accounts
+	Sessions    Sessions
+	Outbox      OutboxWriter
+	Notices     *Notices
+	Records     DirectoryStore
+	Audit       AuditWriter
+	Clock       Clock
+	Logger      *slog.Logger
+}
+
+// AccountControlOptions configure AccountControl.
+type AccountControlOptions struct {
+	// ReasonCodes is statuses.reason_codes.
+	ReasonCodes []string
+	// Roles is roles.catalog.
+	Roles []string
+	// RevokeOnRoleRemoval is roles.revoke_sessions_on_removal.
+	RevokeOnRoleRemoval bool
+}
+
+// AccountControl changes accounts for backend services (SDD D-14, TDD-05 §6). The caller
+// middleware has checked the operation's scope. Each operation runs through serviceWrites.run: one
+// transaction that takes the idempotency key, then the account (G-5), decides, writes the change
+// with its events and audit entry, and reads the answer last.
+type AccountControl struct {
+	d      AccountControlDeps
+	o      AccountControlOptions
+	writes serviceWrites
+}
+
+// NewAccountControl returns the use case, or an error naming a missing dependency.
+func NewAccountControl(d AccountControlDeps, o AccountControlOptions) (*AccountControl, error) {
+	var missing []string
+	for _, m := range []struct {
+		name string
+		nil  bool
+	}{
+		{"Idempotency", d.Idempotency == nil}, {"Accounts", d.Accounts == nil}, {"Sessions", d.Sessions == nil},
+		{"Outbox", d.Outbox == nil}, {"Notices", d.Notices == nil}, {"Records", d.Records == nil},
+		{"Audit", d.Audit == nil}, {"Clock", d.Clock == nil}, {"Logger", d.Logger == nil},
+	} {
+		if m.nil {
+			missing = append(missing, m.name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("account control: missing %s", strings.Join(missing, ", "))
+	}
+	o.ReasonCodes, o.Roles = slices.Clone(o.ReasonCodes), slices.Clone(o.Roles)
+	return &AccountControl{d: d, o: o,
+		writes: serviceWrites{idem: d.Idempotency, audit: d.Audit, logger: d.Logger}}, nil
+}
+
+// SetStatus is PUT /v1/accounts/{accountId}/status.
+type SetStatus struct {
+	AccountID uuid.UUID
+	Change    account.Change
+	// RevokeSessions also revokes every session at once.
+	RevokeSessions bool
+}
+
+// SetStatus changes the account's status as account.Transition decides (SDD §8.1) and renders its
+// record. A change emits account.status_changed; a no-op does not. The sessions are left alone
+// unless the command asks (SDD D-5): the next request of a suspended or banned account is
+// restricted anyway. Asked, they are revoked on a no-op too. A deleted target is refused: closing
+// an account is an operation of its own.
+func (c *AccountControl) SetStatus(ctx context.Context, w ServiceWrite, cmd SetStatus, render RenderRecord) (IdempotentResponse, error) {
+	var rec DirectoryRecord
+	return c.writes.run(ctx, w, auditSetStatus, cmd.AccountID, func(ctx context.Context) error {
+		if cmd.Change.To == account.StatusDeleted {
+			return invalidField("status", domain.FieldNotAllowed)
+		}
+		a, err := c.d.Accounts.GetForUpdate(ctx, cmd.AccountID)
+		if err != nil {
+			return err
+		}
+		d, err := account.Transition(a.Status, cmd.Change, c.o.ReasonCodes, c.d.Clock.Now())
+		if err != nil {
+			return err
+		}
+		if err := c.d.Accounts.ApplyStatus(ctx, a.ID, d); err != nil {
+			return err
+		}
+		if d.Changed {
+			if err := c.d.Outbox.Event(ctx, EventStatusChanged, a.ID, StatusChanged{AccountID: a.ID, Status: d.Status,
+				PreviousStatus: a.Status, ReasonCode: d.Reason, Until: d.Until, SessionsRevoked: cmd.RevokeSessions,
+				Actor: ServiceActor(w.Caller)}); err != nil {
+				return err
+			}
+		}
+		revoked := 0
+		if cmd.RevokeSessions {
+			if revoked, err = c.revokeAll(ctx, w, a.ID, session.RevokeStatusChange); err != nil {
+				return err
+			}
+		}
+		details := map[string]any{"from": string(a.Status), "to": string(d.Status), "changed": d.Changed,
+			"revoke_sessions": cmd.RevokeSessions, "sessions_revoked": revoked}
+		if d.Reason != "" {
+			details["reason_code"] = d.Reason
+		}
+		if d.Until != nil {
+			details["until"] = *d.Until
+		}
+		if err := c.d.Audit.Write(ctx, w.entry(auditSetStatus, a.ID, details)); err != nil {
+			return err
+		}
+		rec, err = c.record(ctx, a.ID)
+		return err
+	}, func(err error) (IdempotentResponse, error) { return render(rec, err) })
+}
+
+// revokeAll revokes every live session of the locked account for reason and returns how many; it
+// emits account.sessions_revoked when there were any.
+func (c *AccountControl) revokeAll(ctx context.Context, w ServiceWrite, id uuid.UUID, reason session.RevokeReason) (int, error) {
+	n, err := c.d.Sessions.RevokeAll(ctx, id, reason)
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	return n, c.d.Outbox.Event(ctx, EventSessionsRevoked, id,
+		SessionsRevoked{AccountID: id, Reason: reason, Count: n, Actor: ServiceActor(w.Caller)})
+}
+
+// record reads the locked account's directory record, without identifiers, as the transaction will
+// leave it: call it after the last write and event.
+func (c *AccountControl) record(ctx context.Context, id uuid.UUID) (DirectoryRecord, error) {
+	recs, err := c.d.Records.Records(ctx, []uuid.UUID{id}, DirectoryQuery{IncludeDeleted: true})
+	if err != nil {
+		return DirectoryRecord{}, err
+	}
+	if len(recs) != 1 {
+		return DirectoryRecord{}, errors.New("account control: the locked account has no directory record")
+	}
+	return recs[0], nil
+}
