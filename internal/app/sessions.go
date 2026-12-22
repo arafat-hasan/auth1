@@ -6,8 +6,25 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
+
+// IntrospectedSession is a session's state for introspection (TDD-04 §6 step 3), read at the
+// database's now().
+type IntrospectedSession struct {
+	AccountID uuid.UUID
+	ClientID  string
+	Live      bool           // not revoked and before both expiries
+	Status    account.Status // the account's status now
+}
+
+// IntrospectionStore reads a session for introspection: one statement joining the session and
+// its account on primary keys, in no transaction, taking no lock. found is false for an unknown
+// id; an error is a store failure.
+type IntrospectionStore interface {
+	IntrospectSession(ctx context.Context, id uuid.UUID) (s IntrospectedSession, found bool, err error)
+}
 
 // Sessions is the repository of the session aggregate: a session with its refresh tokens
 // (TDD-01 §6, TDD-04 §2, §3). Records hold plaintext. Callers pass token hashes (SHA-256) and the

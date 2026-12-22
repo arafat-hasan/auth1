@@ -14,6 +14,7 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
@@ -325,6 +326,26 @@ func (r *Sessions) revokeAccount(ctx context.Context, op string, accountID, keep
 		return 0, fmt.Errorf("%s: %w", op, err)
 	}
 	return int(n), nil
+}
+
+// IntrospectSession implements app.IntrospectionStore: the session and its account's status in one
+// statement on primary keys, with no lock, live judged at the database's now().
+func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.IntrospectedSession, bool, error) {
+	var (
+		s      app.IntrospectedSession
+		status string
+	)
+	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status "+
+		"FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?", id).
+		Scan(&s.AccountID, &s.ClientID, &s.Live, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return app.IntrospectedSession{}, false, nil
+	}
+	if err != nil {
+		return app.IntrospectedSession{}, false, fmt.Errorf("introspect session: %w", err)
+	}
+	s.Status = account.Status(status)
+	return s, true, nil
 }
 
 // ListLive implements app.Sessions.
