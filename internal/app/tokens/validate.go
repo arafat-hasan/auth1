@@ -335,3 +335,20 @@ func parseServiceClaims(body []byte) (ServiceClaims, error) {
 		Scopes:    scopes,
 	}, nil
 }
+
+// ValidateAccess implements app.AccessTokens with Validate: the claims introspection answers, an
+// error matching app.ErrAccessTokenInvalid for a refusal, or one matching app.ErrSigningKeyUnusable
+// (and ErrKeyUnusable) for a key that cannot verify.
+func (v *Validator) ValidateAccess(token string) (app.AccessClaims, error) {
+	c, err := v.Validate(token)
+	switch {
+	case errors.Is(err, ErrKeyUnusable):
+		return app.AccessClaims{}, fmt.Errorf("%w: %w", app.ErrSigningKeyUnusable, err)
+	case err != nil:
+		return app.AccessClaims{}, fmt.Errorf("%w: %w", app.ErrAccessTokenInvalid, err)
+	}
+	return app.AccessClaims{
+		Subject: c.Subject, SessionID: c.SessionID, ID: c.ID, Audience: c.Audience, ClientID: c.ClientID,
+		Roles: c.Roles, AMR: c.AMR, ExpiresAt: c.ExpiresAt, IssuedAt: c.IssuedAt,
+	}, nil
+}

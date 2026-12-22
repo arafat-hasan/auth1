@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -50,4 +51,32 @@ func (t AccessToken) LogValue() slog.Value { return slog.StringValue(t.String())
 // account, a restricted one for a suspended or banned account; any other status is an error.
 type AccessIssuer interface {
 	Issue(g AccessGrant) (AccessToken, error)
+}
+
+// AccessClaims are the claims of a verified access token that introspection answers (TDD-04 §6
+// step 5). The token's status claim is not among them: introspection answers the status now.
+type AccessClaims struct {
+	Subject   uuid.UUID // sub, the account id
+	SessionID uuid.UUID // sid
+	ID        uuid.UUID // jti
+	Audience  string
+	ClientID  string
+	Roles     []string // as signed; empty, never nil, for a restricted token
+	AMR       []string
+	ExpiresAt time.Time
+	IssuedAt  time.Time
+}
+
+// ErrAccessTokenInvalid matches every refusal of AccessTokens.ValidateAccess: a token that fails
+// TDD-04 §6 steps 1–2. Its error text never holds any part of the token.
+var ErrAccessTokenInvalid = errors.New("app: access token invalid")
+
+// ErrSigningKeyUnusable is the failure of ValidateAccess when the published key a token names
+// cannot verify: a keyring fault, not a bad token, so it does not match ErrAccessTokenInvalid.
+var ErrSigningKeyUnusable = errors.New("app: published signing key cannot verify")
+
+// AccessTokens verifies user access tokens (TDD-04 §6 steps 1–2): tokens.Validator. Form, typ,
+// key and its alg, signature, iss, times with leeway, and aud a client's or the self audience.
+type AccessTokens interface {
+	ValidateAccess(token string) (AccessClaims, error)
 }
