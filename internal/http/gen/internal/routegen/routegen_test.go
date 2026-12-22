@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,7 +167,7 @@ func TestContract(t *testing.T) {
 		if o.ID == "introspectToken" {
 			found = true
 			if diff := cmp.Diff(op{ID: "introspectToken", Method: "POST", Path: "/v1/introspect", Scope: "tokens:introspect",
-				Security: []string{"serviceToken", "workload"}}, o); diff != "" {
+				Security: []string{"serviceToken", "workload"}, Form: true}, o); diff != "" {
 				t.Errorf("introspectToken (-want +got):\n%s", diff)
 			}
 		}
@@ -233,6 +234,29 @@ func TestStub(t *testing.T) {
 		if !bytes.Contains(src, []byte(want)) {
 			t.Errorf("stub source does not contain %q:\n%s", want, src)
 		}
+	}
+}
+
+// TestOperationsForm: exactly the form-encoded operations are marked Form.
+func TestOperationsForm(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := operations(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range ops {
+		if o.Form {
+			got = append(got, o.ID)
+		}
+	}
+	if want := []string{"introspectToken", "issueServiceToken"}; !slices.Equal(got, want) {
+		t.Errorf("Form operations = %v, want %v", got, want)
 	}
 }
 

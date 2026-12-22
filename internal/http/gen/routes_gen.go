@@ -13,6 +13,9 @@ type Operation struct {
 	// Browser is true for an operation a browser may call: not a service operation, and its
 	// request body, if any, is JSON. TDD-04 §4.2's Origin and Content-Type rules apply to it.
 	Browser bool
+	// Form is true for an operation whose request body is application/x-www-form-urlencoded. Such
+	// an operation takes no query string (Routes refuses one), as the binder reads the query too.
+	Form bool
 }
 
 // Operations maps each served operation's id to its route metadata.
@@ -32,8 +35,8 @@ var Operations = map[string]Operation{
 	"getJwks":                        {Method: "GET", Path: "/.well-known/jwks.json", Scope: "", Security: []string{}, Browser: true},
 	"getMe":                          {Method: "GET", Path: "/v1/me", Scope: "", Security: []string{"bearer"}, Browser: true},
 	"getServerMetadata":              {Method: "GET", Path: "/.well-known/oauth-authorization-server", Scope: "", Security: []string{}, Browser: true},
-	"introspectToken":                {Method: "POST", Path: "/v1/introspect", Scope: "tokens:introspect", Security: []string{"serviceToken", "workload"}},
-	"issueServiceToken":              {Method: "POST", Path: "/v1/oauth/token", Scope: "", Security: []string{}},
+	"introspectToken":                {Method: "POST", Path: "/v1/introspect", Scope: "tokens:introspect", Security: []string{"serviceToken", "workload"}, Form: true},
+	"issueServiceToken":              {Method: "POST", Path: "/v1/oauth/token", Scope: "", Security: []string{}, Form: true},
 	"listAccounts":                   {Method: "POST", Path: "/v1/directory/accounts/list", Scope: "directory:read", Security: []string{"serviceToken", "workload"}},
 	"listMySessions":                 {Method: "GET", Path: "/v1/me/sessions", Scope: "", Security: []string{"bearer"}, Browser: true},
 	"refreshSession":                 {Method: "POST", Path: "/v1/sessions/refresh", Scope: "", Security: []string{"refreshCookie"}, Browser: true},
