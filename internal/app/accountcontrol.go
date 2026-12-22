@@ -7,18 +7,21 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // The audit actions of account control (TDD-05 §6).
 const (
-	auditSetStatus = "account.set_status"
-	auditSetRoles  = "account.set_roles"
+	auditSetStatus      = "account.set_status"
+	auditSetRoles       = "account.set_roles"
+	auditRevokeSessions = "account.revoke_sessions"
 )
 
 // AccountControlDeps are the dependencies of AccountControl.
@@ -206,6 +209,34 @@ func without(set, other []string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// RevokeSessions revokes every session of the account (POST /v1/accounts/{accountId}/sessions/revoke)
+// and, when it had any, emits account.sessions_revoked and sends the notice. An account with none,
+// whatever its status, answers the same.
+func (c *AccountControl) RevokeSessions(ctx context.Context, w ServiceWrite, accountID uuid.UUID, render RenderEmpty) (IdempotentResponse, error) {
+	return c.writes.run(ctx, w, auditRevokeSessions, accountID, func(ctx context.Context) error {
+		a, err := c.d.Accounts.GetForUpdate(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		revoked, err := c.revokeAll(ctx, w, a.ID, session.RevokeServiceRevoked)
+		if err != nil {
+			return err
+		}
+		details := map[string]any{"sessions_revoked": revoked}
+		if revoked > 0 {
+			skip, err := c.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeSessionsRevoked, Variables: map[string]any{
+				"reason": string(session.RevokeServiceRevoked), "occurred_at": c.d.Clock.Now().Format(time.RFC3339)}})
+			if err != nil {
+				return err
+			}
+			if skip != "" {
+				details["notice_skipped"] = string(skip)
+			}
+		}
+		return c.d.Audit.Write(ctx, w.entry(auditRevokeSessions, a.ID, details))
+	}, render)
 }
 
 // revokeAll revokes every live session of the locked account for reason and returns how many; it
