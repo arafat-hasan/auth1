@@ -35,9 +35,21 @@ func TestIntrospectSessionLive(t *testing.T) {
 	if !found {
 		t.Fatal("session not found")
 	}
-	want := app.IntrospectedSession{AccountID: s.AccountID, ClientID: s.ClientID, Live: true, Status: account.StatusActive}
+	want := app.IntrospectedSession{AccountID: s.AccountID, ClientID: s.ClientID, Live: true, Status: account.StatusActive,
+		DeviceID: *s.DeviceID}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("IntrospectSession (-want +got):\n%s", diff)
+	}
+}
+
+// TestIntrospectSessionNoDevice: a native client's session has no device, which reads as zero.
+func TestIntrospectSessionNoDevice(t *testing.T) {
+	t.Parallel()
+	e := sessionsDB(t)
+	s := e.start(t, "a")
+	e.exec(t, "UPDATE sessions SET device_id = NULL WHERE id = ?", s.ID)
+	if got, found := e.introspect(t.Context(), t, s.ID); !found || got.DeviceID != uuid.Nil {
+		t.Errorf("found %t, device %s; want none", found, got.DeviceID)
 	}
 }
 

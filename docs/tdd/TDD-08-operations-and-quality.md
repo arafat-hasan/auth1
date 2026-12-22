@@ -132,6 +132,7 @@ mfa:
   recovery_codes: 10
   attempts_per_flow: 5
   sign_in_flow_ttl: 10m
+  replacement_flow_ttl: 10m
 otp:
   length: 6                            # floor 6
   ttl: 5m

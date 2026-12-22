@@ -39,7 +39,5 @@ func newEnrolment(p registrationParts, signIn *app.SignIn) (*app.Enrolment, erro
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Factors: factors, SignIn: signIn, Outbox: outbox,
 		Notices: notices, MAC: mac, Audit: postgres.NewAudit(p.db), Limits: p.limits, IDs: ids, Clock: clock,
 		Rand: rand.Reader, Logger: p.logger,
-	}, app.EnrolmentOptions{
-		Issuer: cfg.MFA.TOTP.Issuer, Label: app.TOTPLabel(cfg.MFA.TOTP.Label), RecoveryCodes: cfg.MFA.RecoveryCodes,
-	})
+	}, totpOptions(cfg))
 }

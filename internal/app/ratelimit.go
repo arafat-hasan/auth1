@@ -18,7 +18,7 @@ type Rule string
 // The Redis limits (TDD-07 §2, §8). Every rule but RuleTokenClient is keyed by the client IP.
 const (
 	RuleGlobalIP       Rule = "global_ip"       // L-1: every public API request
-	RuleSignInIP       Rule = "sign_in_ip"      // L-2: sign-in attempts
+	RuleSignInIP       Rule = "sign_in_ip"      // L-2: sign-in attempts and reauthentications
 	RuleRegistrationIP Rule = "registration_ip" // L-4: registrations
 	RuleResetIP        Rule = "reset_ip"        // L-5: reset requests
 	RuleSendIP         Rule = "send_ip"         // L-8: codes and links sent

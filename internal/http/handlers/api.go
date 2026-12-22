@@ -34,6 +34,9 @@ type API struct {
 	me         Me         // nil: GET /v1/me and GET /v1/me/sessions answer 501
 	mySessions MySessions // nil: DELETE /v1/me/sessions[/{id}] answer 501
 
+	passwordChange PasswordChange // nil: POST /v1/me/password answers 501
+	myTOTP         MyTOTP         // nil: the TOTP replacement and recovery-code operations answer 501
+
 	accountControl AccountControl  // nil: the account control operations answer 501
 	problems       *problem.Writer // renders account control's refusals
 

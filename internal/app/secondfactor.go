@@ -213,8 +213,11 @@ func (f *SecondFactor) recoveryCode(ctx context.Context, a account.Account, code
 
 // Fail counts a wrong code (TDD-07 §3) in a transaction of its own that takes no account lock:
 // the account's failure (L-11) and, when fl is not nil, the flow's attempt (L-10), which closes
-// it at mfa.attempts_per_flow. The caller runs it after its verifying transaction rolled back.
+// it at mfa.attempts_per_flow. The caller runs it after its verifying transaction rolled back. It
+// counts even when the request has ended.
 func (f *SecondFactor) Fail(ctx context.Context, accountID uuid.UUID, fl *flow.Flow) (FactorFailure, error) {
+	ctx, cancel := outlive(ctx)
+	defer cancel()
 	var out FactorFailure
 	err := f.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		n, err := f.d.Accounts.FailFactor(ctx, accountID, f.o.Limit.Window)

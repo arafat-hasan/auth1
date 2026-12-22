@@ -11,17 +11,19 @@ import (
 )
 
 // IntrospectedSession is the state of the session an access token names, read at the database's
-// now(): for introspection (TDD-04 §6 step 3) and for every bearer request (TDD-04 §1).
+// now(): for introspection (TDD-04 §6 step 3), for every bearer request (TDD-04 §1) and for
+// reauthentication (TDD-03 §5.1).
 type IntrospectedSession struct {
 	AccountID uuid.UUID
 	ClientID  string
 	Live      bool           // not revoked and before both expiries
 	Status    account.Status // the account's status now
+	DeviceID  uuid.UUID      // the device of its sign-in (TDD-07 §4), zero when none
 }
 
-// IntrospectionStore reads the session an access token names, for introspection and for bearer
-// requests: one statement joining the session and its account on primary keys, in no
-// transaction, taking no lock. found is false for an unknown id; an error is a store failure.
+// IntrospectionStore reads the session an access token names, for introspection, for bearer
+// requests and for reauthentication: one statement joining the session and its account on primary
+// keys, taking no lock. It opens no transaction, and joins the caller's if there is one. found is false for an unknown id; an error is a store failure.
 type IntrospectionStore interface {
 	IntrospectSession(ctx context.Context, id uuid.UUID) (s IntrospectedSession, found bool, err error)
 }
@@ -36,8 +38,8 @@ const (
 
 // TokenSession decides whether the session read for an access token of subject sub and client
 // clientID (s, and found as the store answered) backs it: "" when it does, else one of the
-// Session… reasons. Introspection and the bearer middleware both decide with it, so they cannot
-// drift apart.
+// Session… reasons. Introspection, the bearer middleware and reauthentication all decide with it,
+// so they cannot drift apart.
 func TokenSession(s IntrospectedSession, found bool, sub uuid.UUID, clientID string) string {
 	switch {
 	case !found:

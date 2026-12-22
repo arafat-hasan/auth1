@@ -116,6 +116,13 @@ type ProfileUpdated struct {
 	Actor     EventActor `json:"actor"`
 }
 
+// PasswordChanged is the data of account.password_changed: the account holder changed the password,
+// and every other session was revoked (TDD-03 §1.5).
+type PasswordChanged struct {
+	AccountID uuid.UUID  `json:"account_id"`
+	Actor     EventActor `json:"actor"`
+}
+
 // PasswordReset is the data of account.password_reset: a password reset completed, every session
 // was revoked, and the status and TOTP factor did not change (TDD-02 §6). SecondFactor is the
 // proof passed.

@@ -439,6 +439,7 @@ role is removed, the account's sessions are revoked *(cfg: `roles.revoke_session
 - **Rehash on sign-in** when the stored parameters or pepper key are older than the configured ones.
 - **Unknown identifiers** still run one hash against a fixed dummy, so timing does not reveal whether an account exists.
 - A **password change** needs reauthentication (D-9), revokes every other session, sends a notice and emits `account.password_changed`.
+- A password change or reset also **cancels the sign-ins still waiting for their second step**: they passed the old password, and must not end in a session, or enrol a second factor, after it.
 
 | Option | Verdict |
 |---|---|
@@ -494,7 +495,7 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - enabling, replacing or removing the TOTP factor;
 - regenerating recovery codes.
 
-- A wrong or missing value answers `403 REAUTHENTICATION_REQUIRED`, and counts as a failed sign-in and a failed factor verification for the account (D-17).
+- A wrong password, or a wrong or missing second factor, answers the same `403 REAUTHENTICATION_REQUIRED`. A wrong password counts as a failed sign-in, a wrong or missing second factor as a failed factor verification (D-17).
 - Restricted sessions cannot perform sensitive operations (`ACCOUNT_RESTRICTED`).
 - Access tokens carry `auth_time` for relying services that want their own freshness rule, but auth1 does not use it.
 
@@ -1006,7 +1007,7 @@ The other flows are in TDD-02 and TDD-03.
 | `ACCOUNT_RESTRICTED` | 403 | Not available to a suspended or banned account | No |
 | `SESSION_INVALID` | 401 | The refresh token is unknown, expired, rotated or its session revoked | No. Sign in again |
 | `TOKEN_INVALID` | 401 | A bearer token on an auth1 endpoint is invalid | No |
-| `REAUTHENTICATION_REQUIRED` | 403 | The password, or the second factor of an account with TOTP, is missing or wrong on a sensitive operation | No |
+| `REAUTHENTICATION_REQUIRED` | 403 | The password is wrong, or the second factor of an account with TOTP is missing or wrong, on a sensitive operation | No |
 | `CALLER_NOT_ALLOWED` | 403 | The workload identity or client lacks the scope | No |
 | `ORIGIN_NOT_ALLOWED` | 403 | A state-changing browser request's `Origin` is not allowed, or it carries the refresh cookie without `Origin` | No |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | The key was used for a different request | No |

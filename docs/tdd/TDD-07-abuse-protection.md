@@ -24,7 +24,7 @@ send limits and budgets, and overload behaviour.
 | # | Control | Key | Store | Default *(cfg)* | Answer | On store failure |
 |---|---|---|---|---|---|---|
 | L-1 | Global: every public API request (not service operations, probes or development routes) | IP | Redis | 600 / 1 min | `RATE_LIMITED` | Fail open, alert |
-| L-2 | Sign-in attempts | IP | Redis | 30 / 5 min | `RATE_LIMITED` | Fail open, alert |
+| L-2 | Sign-in attempts, and reauthentications (TDD-03 §5.1) | IP | Redis | 30 / 5 min | `RATE_LIMITED` | Fail open, alert |
 | L-3 | Failed sign-ins | Account × device bucket (§4) | PostgreSQL | From the 5th failure, a delay doubling from 1 s to 15 min; reset on success | `SIGN_IN_DELAYED` | — |
 | L-4 | Registrations | IP | Redis | 5 / 1 h | `RATE_LIMITED` | Fail open, alert |
 | L-5 | Reset requests | IP | Redis | 10 / 1 h | 202 (silently not sent) | Fail open, alert |
@@ -38,6 +38,8 @@ send limits and budgets, and overload behaviour.
 | L-13 | SMS budget | Deployment | PostgreSQL (counter row per hour) | `sms_budget_per_hour` (no default: required when an SMS method is configured) | SMS sends refused, `UNAVAILABLE` | — |
 | L-14 | Resume requests | IP | Redis | 10 / 1 h | 202 (silently not sent) | Fail open, alert |
 | L-15 | Token endpoint | Client id | Redis | 60 / 1 min | `invalid_client` after `429` semantics | Fail open, alert |
+
+L-12 covers a reauthentication that carries a second factor, besides L-2.
 
 L-12 counts every attempt, not only failures: the limiter's one operation (`Hit`) counts as it
 checks, and counting only failures would let a correct guess through after the limit.
@@ -89,6 +91,8 @@ signing in through its device bucket.
 
 **Native clients** (`refresh_transport: body`) get no device cookie, any cookie they send is ignored, and they always use `untrusted`. *(to be detailed: a device token in
 the body for native clients)*
+
+**Reauthentication** (TDD-03 §5.1) uses the same buckets, but takes the device from the caller's session rather than from the cookie: `device:<device_id>` when the session has one, else `untrusted` (a native client's). So, on a session with a device, failed sign-ins from elsewhere do not keep the owner from changing the password. A native client's session shares `untrusted` with them, and can be delayed.
 
 **A success** resets the bucket used. A password reset resets all of A's buckets.
 

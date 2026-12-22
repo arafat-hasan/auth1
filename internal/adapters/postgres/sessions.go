@@ -328,24 +328,25 @@ func (r *Sessions) revokeAccount(ctx context.Context, op string, accountID, keep
 	return int(n), nil
 }
 
-// IntrospectSession implements app.IntrospectionStore (introspection and bearer requests): the
+// IntrospectSession implements app.IntrospectionStore (introspection, bearer requests and reauthentication): the
 // session and its account's status in one statement on primary keys, with no lock, live judged
 // at the database's now().
 func (r *Sessions) IntrospectSession(ctx context.Context, id uuid.UUID) (app.IntrospectedSession, bool, error) {
 	var (
 		s      app.IntrospectedSession
 		status string
+		device uuid.NullUUID
 	)
-	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status "+
+	err := Conn(ctx, r.db).QueryRowContext(ctx, "SELECT s.account_id, s.client_id, "+sessionLive+", a.status, s.device_id "+
 		"FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?", id).
-		Scan(&s.AccountID, &s.ClientID, &s.Live, &status)
+		Scan(&s.AccountID, &s.ClientID, &s.Live, &status, &device)
 	if errors.Is(err, sql.ErrNoRows) {
 		return app.IntrospectedSession{}, false, nil
 	}
 	if err != nil {
 		return app.IntrospectedSession{}, false, fmt.Errorf("introspect session: %w", err)
 	}
-	s.Status = account.Status(status)
+	s.Status, s.DeviceID = account.Status(status), device.UUID
 	return s, true, nil
 }
 

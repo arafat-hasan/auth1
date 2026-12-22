@@ -61,7 +61,6 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 	if err != nil {
 		return nil, err
 	}
-	f := cfg.RateLimits.SignInFailures
 	return app.NewSignIn(app.SignInDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Sessions: postgres.NewSessions(p.db, fc),
 		Throttles: postgres.NewSignInThrottles(p.db), Notices: notices, Audit: postgres.NewAudit(p.db),
@@ -71,7 +70,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		Clients: clients, Origins: clientOrigins(cfg), FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,
 		AbsoluteTTL: cfg.Tokens.RefreshAbsoluteTTL, KnownDeviceWindow: knownDeviceWindow,
 		RestrictedSignIn: cfg.Statuses.RestrictedSignIn,
-		Throttle:         account.ThrottlePolicy{Threshold: f.Threshold, FirstDelay: f.FirstDelay, MaxDelay: f.MaxDelay},
+		Throttle:         throttlePolicy(cfg),
 	})
 }
 
