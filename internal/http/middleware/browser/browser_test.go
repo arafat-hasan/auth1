@@ -272,3 +272,15 @@ func TestOriginStored(t *testing.T) {
 		t.Errorf("Origin = %q, want %q", got, allowed)
 	}
 }
+
+// TestCookie: the refresh cookie has TDD-04 §4.1's attributes, scoped to the session endpoints
+// below the base path; a max age of 0 clears it.
+func TestCookie(t *testing.T) {
+	t.Parallel()
+	if got, want := browser.Cookie("/auth", "tok", 3600), "__Secure-auth1_rt=tok; Path=/auth/v1/sessions; Max-Age=3600; HttpOnly; Secure; SameSite=Strict"; got != want {
+		t.Errorf("Cookie = %q, want %q", got, want)
+	}
+	if got, want := browser.Cookie("", "", 0), "__Secure-auth1_rt=; Path=/v1/sessions; Max-Age=0; HttpOnly; Secure; SameSite=Strict"; got != want {
+		t.Errorf("clearing Cookie = %q, want %q", got, want)
+	}
+}
