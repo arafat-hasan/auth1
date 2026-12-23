@@ -7,8 +7,15 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 )
 
-// newAccountControl builds account control (TDD-05 §6) on PostgreSQL: each write runs once per
-// Idempotency-Key, kept for retention.idempotency_keys.
+// newIdempotency builds the Idempotency-Key runs of the service writes (TDD-05 §4), whose keys are
+// kept for retention.idempotency_keys.
+func newIdempotency(p registrationParts) (*app.Idempotency, error) {
+	uow := postgres.NewUnitOfWork(p.db, p.cfg.Database.AcquireTimeout, p.tracing)
+	keys := postgres.NewIdempotencyKeys(p.db, crypto.NewFieldCrypto(p.keys.fields))
+	return app.NewIdempotency(uow, uow, keys, p.cfg.Retention.IdempotencyKeys)
+}
+
+// newAccountControl builds account control (TDD-05 §6) on PostgreSQL.
 func newAccountControl(p registrationParts) (*app.AccountControl, error) {
 	cfg := p.cfg
 	fc := crypto.NewFieldCrypto(p.keys.fields)
@@ -16,8 +23,7 @@ func newAccountControl(p registrationParts) (*app.AccountControl, error) {
 	if err != nil {
 		return nil, err
 	}
-	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
-	idem, err := app.NewIdempotency(uow, uow, postgres.NewIdempotencyKeys(p.db, fc), cfg.Retention.IdempotencyKeys)
+	idem, err := newIdempotency(p)
 	if err != nil {
 		return nil, err
 	}

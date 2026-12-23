@@ -28,3 +28,12 @@ func newIdentifierChange(p registrationParts, c *credentialPorts, reauth *app.Re
 		PhoneFlowTTL: p.cfg.Flows.PhoneChangeTTL, LinkClients: links,
 	})
 }
+
+// newSupportChange builds the email changes support starts (TDD-02 §7.2), over c.
+func newSupportChange(p registrationParts, c *app.IdentifierChange) (*app.SupportChange, error) {
+	idem, err := newIdempotency(p)
+	if err != nil {
+		return nil, err
+	}
+	return app.NewSupportChange(c, idem)
+}

@@ -367,6 +367,11 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		return err
 	}
 	api.WithAccountControl(accountControl, pw)
+	supportChange, err := newSupportChange(parts, identifierChange)
+	if err != nil {
+		return err
+	}
+	api.WithSupportChange(supportChange, pw)
 	api.WithInvitations(invitations, pw)
 	if clientKeys != nil {
 		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)

@@ -21,6 +21,8 @@ type AccountControl interface {
 	SetStatus(ctx context.Context, w app.ServiceWrite, cmd app.SetStatus, render app.RenderRecord) (app.IdempotentResponse, error)
 	SetRoles(ctx context.Context, w app.ServiceWrite, cmd app.SetRoles, render app.RenderRecord) (app.IdempotentResponse, error)
 	RevokeSessions(ctx context.Context, w app.ServiceWrite, accountID uuid.UUID, render app.RenderEmpty) (app.IdempotentResponse, error)
+	ResetMFA(ctx context.Context, w app.ServiceWrite, accountID uuid.UUID, render app.RenderEmpty) (app.IdempotentResponse, error)
+	Close(ctx context.Context, w app.ServiceWrite, accountID uuid.UUID, render app.RenderEmpty) (app.IdempotentResponse, error)
 }
 
 // WithAccountControl returns a with c serving the account control operations, whose refusals pw
@@ -35,6 +37,8 @@ type (
 	setStatusResponse      struct{ idempotency.Response }
 	setRolesResponse       struct{ idempotency.Response }
 	revokeSessionsResponse struct{ idempotency.Response }
+	resetMFAResponse       struct{ idempotency.Response }
+	deleteAccountResponse  struct{ idempotency.Response }
 )
 
 func (r setStatusResponse) VisitSetAccountStatusResponse(w http.ResponseWriter) error {
@@ -46,6 +50,14 @@ func (r setRolesResponse) VisitSetAccountRolesResponse(w http.ResponseWriter) er
 }
 
 func (r revokeSessionsResponse) VisitRevokeAccountSessionsResponse(w http.ResponseWriter) error {
+	return r.Write(w)
+}
+
+func (r resetMFAResponse) VisitResetAccountMfaResponse(w http.ResponseWriter) error {
+	return r.Write(w)
+}
+
+func (r deleteAccountResponse) VisitDeleteAccountResponse(w http.ResponseWriter) error {
 	return r.Write(w)
 }
 
@@ -67,6 +79,16 @@ func (a *API) renderRecord(ctx context.Context, ok func(gen.DirectoryAccount) fu
 			return idempotency.RenderError(ctx, a.problems, err)
 		}
 		return idempotency.Render(ok(directoryAccounts([]app.DirectoryRecord{rec})[0]))
+	}
+}
+
+// renderEmpty renders an operation without a body as ok does, or its refusal.
+func (a *API) renderEmpty(ctx context.Context, ok func(http.ResponseWriter) error) app.RenderEmpty {
+	return func(err error) (app.IdempotentResponse, error) {
+		if err != nil {
+			return idempotency.RenderError(ctx, a.problems, err)
+		}
+		return idempotency.Render(ok)
 	}
 }
 
@@ -149,14 +171,41 @@ func (a *API) RevokeAccountSessions(ctx context.Context, req gen.RevokeAccountSe
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.accountControl.RevokeSessions(ctx, w, req.AccountId, func(err error) (app.IdempotentResponse, error) {
-		if err != nil {
-			return idempotency.RenderError(ctx, a.problems, err)
-		}
-		return idempotency.Render(gen.RevokeAccountSessions204Response{}.VisitRevokeAccountSessionsResponse)
-	})
+	resp, err := a.accountControl.RevokeSessions(ctx, w, req.AccountId, a.renderEmpty(ctx, gen.RevokeAccountSessions204Response{}.VisitRevokeAccountSessionsResponse))
 	if err != nil {
 		return nil, err
 	}
 	return revokeSessionsResponse{idempotency.Response{IdempotentResponse: resp}}, nil
+}
+
+// ResetAccountMfa serves POST /v1/accounts/{accountId}/mfa/reset.
+func (a *API) ResetAccountMfa(ctx context.Context, req gen.ResetAccountMfaRequestObject) (gen.ResetAccountMfaResponseObject, error) {
+	if a.accountControl == nil {
+		return a.Stub.ResetAccountMfa(ctx, req)
+	}
+	w, err := serviceWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.accountControl.ResetMFA(ctx, w, req.AccountId, a.renderEmpty(ctx, gen.ResetAccountMfa204Response{}.VisitResetAccountMfaResponse))
+	if err != nil {
+		return nil, err
+	}
+	return resetMFAResponse{idempotency.Response{IdempotentResponse: resp}}, nil
+}
+
+// DeleteAccount serves DELETE /v1/accounts/{accountId}, which closes the account.
+func (a *API) DeleteAccount(ctx context.Context, req gen.DeleteAccountRequestObject) (gen.DeleteAccountResponseObject, error) {
+	if a.accountControl == nil {
+		return a.Stub.DeleteAccount(ctx, req)
+	}
+	w, err := serviceWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.accountControl.Close(ctx, w, req.AccountId, a.renderEmpty(ctx, gen.DeleteAccount204Response{}.VisitDeleteAccountResponse))
+	if err != nil {
+		return nil, err
+	}
+	return deleteAccountResponse{idempotency.Response{IdempotentResponse: resp}}, nil
 }
