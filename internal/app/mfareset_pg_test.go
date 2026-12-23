@@ -3,7 +3,6 @@ package app_test
 // The MFA reset on PostgreSQL (TDD-03 §6, SDD D-8, T-33), and what races it.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -228,12 +227,12 @@ func TestResetRollsBack(t *testing.T) {
 	t.Parallel()
 	e := newResetEnv(t)
 	cur, _ := e.browser(t, e.accountID)
-	real := e.deps
+	good := e.deps
 	for name, broken := range map[string]func(d *app.AccountControlDeps){
 		"event": func(d *app.AccountControlDeps) { d.Outbox = failOutbox{e.deps.Outbox} },
 		"audit": func(d *app.AccountControlDeps) { d.Audit = &failingAudit{AuditWriter: e.audit, err: errOutbox} },
 	} {
-		e.deps = real
+		e.deps = good
 		broken(&e.deps)
 		e.build(t)
 		var r result
@@ -245,7 +244,7 @@ func TestResetRollsBack(t *testing.T) {
 		}
 	}
 	e.exec(t, "UPDATE identifiers SET retired_at = now() WHERE account_id = ?", e.accountID)
-	e.deps = real
+	e.deps = good
 	e.build(t)
 	e.reset(t, "k", e.accountID)
 	if a := e.last(t, "account.reset_mfa"); a["notice_skipped"] != string(app.NoticeNoRecipient) || a["changed"] != true {
@@ -263,7 +262,6 @@ func TestResetRaces(t *testing.T) {
 		// prepare returns the account and the step, built to audit through audit.
 		prepare func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error)
 	}
-	ctx := context.Background()
 	for _, s := range []step{
 		{"forced enrolment", domain.CodeChallengeClosed, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
 			in := e.enrolStep(t)
@@ -275,7 +273,7 @@ func TestResetRaces(t *testing.T) {
 				t.Fatal(err)
 			}
 			return e.plainID, func() error {
-				_, err := enrol.Confirm(ctx, app.ConfirmEnrolment{Handle: in.Handle, Code: e.code(raw, 0), IP: mfaIP})
+				_, err := enrol.Confirm(t.Context(), app.ConfirmEnrolment{Handle: in.Handle, Code: e.code(raw, 0), IP: mfaIP})
 				return err
 			}
 		}},
@@ -283,7 +281,7 @@ func TestResetRaces(t *testing.T) {
 			cur, _ := e.browser(t, e.plainID)
 			_, raw := e.enable(t, cur)
 			return e.plainID, func() error {
-				_, err := e.auditedTOTP(t, audit).ConfirmEnable(ctx, cur, app.ConfirmTOTP{Code: e.code(raw, 0), Meta: app.RequestMeta{IP: mfaIP}})
+				_, err := e.auditedTOTP(t, audit).ConfirmEnable(t.Context(), cur, app.ConfirmTOTP{Code: e.code(raw, 0), Meta: app.RequestMeta{IP: mfaIP}})
 				return err
 			}
 		}},
@@ -291,7 +289,7 @@ func TestResetRaces(t *testing.T) {
 			cur, _ := e.browser(t, e.accountID)
 			r := e.startReplacement(t, cur)
 			return e.accountID, func() error {
-				return e.auditedTOTP(t, audit).ConfirmReplacement(ctx, cur, app.ConfirmReplacement{FlowID: r.FlowID, Handle: r.Handle,
+				return e.auditedTOTP(t, audit).ConfirmReplacement(t.Context(), cur, app.ConfirmReplacement{FlowID: r.FlowID, Handle: r.Handle,
 					Code: e.code(r.raw, 0), Meta: app.RequestMeta{IP: mfaIP}})
 			}
 		}},
@@ -312,7 +310,7 @@ func TestResetRaces(t *testing.T) {
 					r          result
 					rerr, cerr error
 				)
-				reset := func() { _, rerr = e.ctl.ResetMFA(ctx, write("k", "x"), id, r.empty) }
+				reset := func() { _, rerr = e.ctl.ResetMFA(t.Context(), write("k", "x"), id, r.empty) }
 				step := func() { cerr = confirm() }
 				if resetFirst {
 					e.inTurn(t, g, reset, step)

@@ -34,7 +34,7 @@ func (e *mfaEnv) remains(t *testing.T, id uuid.UUID) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	for name, query := range map[string]string{
-		"password":       "SELECT count(*) FROM password_credentials WHERE account_id = ?",
+		"argon2 hash":    "SELECT count(*) FROM password_credentials WHERE account_id = ?",
 		"factor":         "SELECT count(*) FROM totp_factors WHERE account_id = ?",
 		"recovery codes": "SELECT count(*) FROM recovery_codes WHERE account_id = ?",
 		"identifiers":    "SELECT count(*) FROM identifiers WHERE account_id = ? AND retired_at IS NULL",
@@ -235,12 +235,12 @@ func TestCloseRollsBack(t *testing.T) {
 	t.Parallel()
 	e := newControlEnv(t)
 	s := e.login(t, "web")
-	real := e.deps
+	good := e.deps
 	for name, broken := range map[string]func(d *app.AccountControlDeps){
 		"event": func(d *app.AccountControlDeps) { d.Outbox = failOutbox{e.deps.Outbox} },
 		"audit": func(d *app.AccountControlDeps) { d.Audit = &failingAudit{AuditWriter: e.audit, err: errOutbox} },
 	} {
-		e.deps = real
+		e.deps = good
 		broken(&e.deps)
 		e.build(t)
 		var r result
@@ -248,12 +248,12 @@ func TestCloseRollsBack(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 		a, err := e.repo.Get(t.Context(), e.user.ID)
-		if left := e.remains(t, e.user.ID); err != nil || a.Status != account.StatusActive || left["password"] != 1 ||
+		if left := e.remains(t, e.user.ID); err != nil || a.Status != account.StatusActive || left["argon2 hash"] != 1 ||
 			left["identifiers"] != 1 || e.revokeReason(t, s) != "" {
 			t.Errorf("%s: %s with %v, session %q; want nothing changed", name, a.Status, left, e.revokeReason(t, s))
 		}
 	}
-	e.deps = real
+	e.deps = good
 	e.build(t)
 	if r := e.close(t, write("k", "x"), e.user.ID); r.resp.Status != 204 {
 		t.Errorf("the key afterwards: %v, want 204", r.resp)
@@ -312,7 +312,7 @@ func TestCloseRacesSignIn(t *testing.T) {
 	raceClose(t, domain.CodeInvalidCredentials, func(t *testing.T) (*mfaEnv, uuid.UUID, func(app.AuditWriter, app.AccessIssuer) func() error) {
 		e := newRefreshEnv(t)
 		return e.mfaEnv, e.user.ID, func(audit app.AuditWriter, _ app.AccessIssuer) func() error {
-			d := e.mfaEnv.deps
+			d := e.deps
 			d.Audit = audit
 			s, err := app.NewSignIn(d, e.opts)
 			if err != nil {
