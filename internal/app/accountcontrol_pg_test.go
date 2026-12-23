@@ -42,18 +42,25 @@ type controlEnv struct {
 func newControlEnv(t *testing.T) *controlEnv {
 	t.Helper()
 	e := &controlEnv{refreshEnv: newRefreshEnv(t)}
-	idem, err := app.NewIdempotency(e.uow, e.uow, postgres.NewIdempotencyKeys(e.db, e.fc), 24*time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.deps = app.AccountControlDeps{Idempotency: idem, Accounts: e.repo, Sessions: e.sessions,
-		Outbox: postgres.NewOutbox(e.db, system.UUIDv7{}), Notices: e.sfDeps.Notices,
-		Records: postgres.NewDirectory(e.db, e.fc, e.bidx), Audit: e.audit, Clock: e.clock,
-		Logger: slog.New(slog.NewTextHandler(e.logs, nil))}
+	e.deps = controlDeps(t, e.mfaEnv)
 	e.opts = app.AccountControlOptions{ReasonCodes: []string{"abuse", "fraud"},
 		Roles: []string{"member", "auditor", "admin"}, RevokeOnRoleRemoval: true}
 	e.build(t)
 	return e
+}
+
+// controlDeps are account control's dependencies on m's database, for a test of another environment
+// too.
+func controlDeps(t *testing.T, m *mfaEnv) app.AccountControlDeps {
+	t.Helper()
+	idem, err := app.NewIdempotency(m.uow, m.uow, postgres.NewIdempotencyKeys(m.db, m.fc), 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app.AccountControlDeps{Idempotency: idem, Accounts: m.repo, Flows: m.flows, Sessions: postgres.NewSessions(m.db, m.fc),
+		Outbox: postgres.NewOutbox(m.db, system.UUIDv7{}), Notices: m.sfDeps.Notices,
+		Records: postgres.NewDirectory(m.db, m.fc, m.bidx), Audit: m.audit, Clock: m.clock,
+		Logger: slog.New(slog.NewTextHandler(m.logs, nil))}
 }
 
 func (e *controlEnv) build(t *testing.T) {
@@ -349,6 +356,19 @@ func (g *gate) waitEntered(t *testing.T) {
 	}
 }
 
+// inTurn runs first until it stops at g, holding its locks, starts second and, once that waits for a
+// lock, lets both end.
+func (e *mfaEnv) inTurn(t *testing.T, g *gate, first, second func()) {
+	t.Helper()
+	var wg sync.WaitGroup
+	wg.Go(first)
+	g.waitEntered(t)
+	wg.Go(second)
+	e.waitForLockWaiter(t)
+	g.open()
+	wg.Wait()
+}
+
 // gatedAudit stops the first write at the gate.
 type gatedAudit struct {
 	app.AuditWriter
@@ -361,7 +381,7 @@ func (a gatedAudit) Write(ctx context.Context, e app.AuditEntry) error {
 }
 
 // waitForLockWaiter waits until a backend on the test's database waits for a lock.
-func (e *controlEnv) waitForLockWaiter(t *testing.T) {
+func (e *mfaEnv) waitForLockWaiter(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		var n int

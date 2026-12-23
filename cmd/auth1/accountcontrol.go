@@ -24,7 +24,8 @@ func newAccountControl(p registrationParts) (*app.AccountControl, error) {
 	clock := system.Clock{}
 	accounts, outbox := postgres.NewAccounts(p.db, fc, bidx), postgres.NewOutbox(p.db, system.UUIDv7{})
 	return app.NewAccountControl(app.AccountControlDeps{
-		Idempotency: idem, Accounts: accounts, Sessions: postgres.NewSessions(p.db, fc), Outbox: outbox,
+		Idempotency: idem, Accounts: accounts, Flows: postgres.NewFlows(p.db, fc, bidx),
+		Sessions: postgres.NewSessions(p.db, fc), Outbox: outbox,
 		Notices: app.NewNotices(accounts, outbox, app.NewMessages(p.types), p.registry, clock,
 			app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn}),
 		Records: postgres.NewDirectory(p.db, fc, bidx), Audit: postgres.NewAudit(p.db), Clock: clock, Logger: p.logger,

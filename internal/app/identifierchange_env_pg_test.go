@@ -39,6 +39,9 @@ type identifierEnv struct {
 	iopts  app.IdentifierChangeOptions
 	change *app.IdentifierChange
 	reg    *app.Registration // confirms the links
+
+	regDeps app.RegistrationDeps
+	regOpts app.RegistrationOptions
 }
 
 // identifierOption changes the dependencies or options before the use case is built.
@@ -98,15 +101,17 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	if e.change, err = app.NewIdentifierChange(e.ideps, e.iopts); err != nil {
 		t.Fatal(err)
 	}
-	if e.reg, err = app.NewRegistration(app.RegistrationDeps{
+	e.regDeps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: e.ideps.Challenges, Outbox: e.ideps.Outbox,
 		Audit: e.audit, Hasher: e.hasher, Registry: e.ideps.Registry, Limits: e.deps.Limits, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, MAC: e.mac, Logger: e.ideps.Logger, SignIn: noSignIn{}, EmailChange: e.change,
-	}, app.RegistrationOptions{
+	}
+	e.regOpts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}}, Origins: testOrigins,
 		Locales: []string{"en-GB"}, FlowTTL: 24 * time.Hour, Password: password.Policy{MinLength: 12, MaxLength: 128},
 		FactorLimit: account.FactorLimit{Limit: 10, Window: time.Hour},
-	}); err != nil {
+	}
+	if e.reg, err = app.NewRegistration(e.regDeps, e.regOpts); err != nil {
 		t.Fatal(err)
 	}
 	return e
