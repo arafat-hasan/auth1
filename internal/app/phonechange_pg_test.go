@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
@@ -56,6 +57,13 @@ func (e *identifierEnv) verifyPhone(t *testing.T, f phoneFlow, code flow.Secret)
 func (e *identifierEnv) resendPhone(t *testing.T, f phoneFlow) error {
 	t.Helper()
 	return e.change.ResendPhone(t.Context(), f.cur, app.PhoneResend{FlowID: f.FlowID, Handle: f.Handle, Meta: changeMeta})
+}
+
+// expireCode puts every challenge past its lifetime by the environment's clock, which stands still
+// and so falls behind the database's on a slow run.
+func (e *identifierEnv) expireCode(t *testing.T) {
+	t.Helper()
+	e.exec(t, "UPDATE challenges SET expires_at = ?", e.clock.Now().Add(-time.Second))
 }
 
 func (e *identifierEnv) phoneCode(t *testing.T, f phoneFlow) flow.Secret {
@@ -392,7 +400,7 @@ func TestResendPhone(t *testing.T) {
 	}
 
 	past()
-	e.exec(t, "UPDATE challenges SET expires_at = now() - interval '1 second'")
+	e.expireCode(t)
 	before := tables(t, e.su)
 	e.exhaust(t, app.RuleSendIP)
 	wantCode(t, e.resendPhone(t, f), domain.CodeRateLimited)
@@ -415,7 +423,7 @@ func TestResendPhoneNewCode(t *testing.T) {
 			f := e.startPhone(t, e.plainID)
 			first, code := e.challenge(t, f.FlowID, flow.PurposePhoneChange), e.phoneCode(t, f)
 			if how == "expired" {
-				e.exec(t, "UPDATE challenges SET expires_at = now() - interval '1 second'")
+				e.expireCode(t)
 			} else {
 				for range challengeRules.MaxAttempts {
 					_ = e.verifyPhone(t, f, otherCode(code))
@@ -449,7 +457,7 @@ func TestResendPhoneRefusedRollsBack(t *testing.T) {
 	t.Parallel()
 	e := newIdentifierEnv(t)
 	f := e.startPhone(t, e.plainID)
-	e.exec(t, "UPDATE challenges SET expires_at = now() - interval '1 second'")
+	e.expireCode(t)
 	before := tables(t, e.su) // the send of a moment ago fills the short window (L-7)
 	wantCode(t, e.resendPhone(t, f), domain.CodeResendTooSoon)
 	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
