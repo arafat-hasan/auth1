@@ -269,3 +269,23 @@ func TestOTPCommandsPrintNothing(t *testing.T) {
 		}
 	}
 }
+
+// TestRequestOTPRereadsIdentifier: a phone retired between the lookup and the account lock gets no
+// code.
+func TestRequestOTPRereadsIdentifier(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	e.deps.Accounts = &lockCounter{Accounts: e.deps.Accounts, before: func() {
+		e.exec(t, "UPDATE identifiers SET retired_at = now() WHERE account_id = ? AND type = 'phone'", e.plainID)
+	}}
+	e.rebuild(t)
+	if _, err := e.signIn.RequestOTP(t.Context(), ask("sms-optional", plainPhone)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.codes(t)); n != 0 {
+		t.Errorf("%d codes sent to a retired phone", n)
+	}
+	if a := e.last(t, otpRequested); a["sent"] != false || a["skipped"] != "identifier" {
+		t.Errorf("audit %v; want skipped identifier", a)
+	}
+}

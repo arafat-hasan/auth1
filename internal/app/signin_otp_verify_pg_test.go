@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
@@ -538,4 +539,34 @@ func TestVerifyOTPFailure(t *testing.T) {
 	}
 	e.exec(t, "ALTER TABLE sessions_gone RENAME TO sessions")
 	e.passes(t, c)
+}
+
+// countingMAC counts the codes it computes.
+type countingMAC struct {
+	app.MAC
+	n int
+}
+
+func (m *countingMAC) OTP(id uuid.UUID, code []byte) []byte {
+	m.n++
+	return m.MAC.OTP(id, code)
+}
+
+// TestVerifyOTPOneMAC: a verification computes one MAC whether or not the handle is known
+// (TDD-02 §5.2).
+func TestVerifyOTPOneMAC(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	c := e.sent(t, ask("sms-optional", plainPhone))
+	mac := &countingMAC{MAC: e.deps.MAC}
+	e.deps.MAC = mac
+	e.rebuild(t)
+	for what, handle := range map[string]flow.Secret{"known": c.Handle, "unknown": flow.Secret("nobody's handle")} {
+		mac.n = 0
+		_, err := e.verify(t, handle, notCode(c.code))
+		wantCodeInvalid(t, what, err)
+		if mac.n != 1 {
+			t.Errorf("%s handle: %d MACs; want 1", what, mac.n)
+		}
+	}
 }

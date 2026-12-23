@@ -97,11 +97,11 @@ func (d SignInDeps) missing() []string {
 	return out
 }
 
-// SignIn is the password sign-in (TDD-02 §5.1), the sign-in by code (§5.2) and the completion of every sign-in (§5.3). The
-// password is verified, and rehashed, outside any transaction (G-4); then one transaction locks
-// the account, decides again on what it reads under the lock, and opens the sign_in flow of a
-// second step or completes the sign-in. No identifier value, password, handle, token or cookie
-// goes into an error, an event or an audit entry (G-6).
+// SignIn is the password sign-in (TDD-02 §5.1), the sign-in by code (§5.2) and the completion of
+// every sign-in (§5.3). The password is verified, and rehashed, outside any transaction (G-4);
+// then one transaction locks the account, decides again on what it reads under the lock, and opens
+// the sign_in flow of a second step or completes the sign-in. No identifier value, password, code,
+// handle, token or cookie goes into an error, an event or an audit entry (G-6).
 type SignIn struct {
 	d SignInDeps
 	o SignInOptions
@@ -483,9 +483,9 @@ func (p FirstFactorPassed) matches() bool {
 // factor gets a sign_in flow at second_factor (MFA_REQUIRED); one without, on a client with mfa:
 // required, a sign_in flow at enrolment (MFA_ENROLMENT_REQUIRED); otherwise the sign-in completes
 // at once (Complete). A code's flow (p.Flow) moves to the step or is completed, rather than a new
-// one opened; one that does not match p is ErrCompletionMismatch, a fault. Any error is a failure, for the caller to roll back. The flow's
-// handle is drawn in the transaction: crypto/rand is not the slow work G-4 keeps out. The caller
-// audits an opened step.
+// one opened; one that does not match p is ErrCompletionMismatch, a fault. Any error is a failure,
+// for the caller to roll back. The flow's handle is drawn in the transaction: crypto/rand is not
+// the slow work G-4 keeps out. The caller audits an opened step.
 func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res SignInResult, answer, err error) {
 	c, ok := s.o.Clients[p.ClientID]
 	if !ok {
