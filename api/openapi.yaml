@@ -764,7 +764,7 @@ paths:
       tags: [Me]
       operationId: removeTotp
       summary: Turn TOTP off
-      description: 'Sensitive: needs the current password and a second factor. Erases the factor and the recovery codes, revokes every other session, sends a notice and emits `account.mfa_removed`. Idempotent: `204` when TOTP is already off. A client that requires MFA asks for enrolment at the next sign-in.'
+      description: 'Sensitive: needs the current password and a second factor. Erases the factor and the recovery codes, ends the open sign-ins waiting for a second step, revokes every other session, sends a notice and emits `account.mfa_removed`. Idempotent: `204` when TOTP is already off. A client that requires MFA asks for enrolment at the next sign-in.'
       security:
         - bearer: []
       requestBody:
@@ -786,7 +786,7 @@ paths:
       tags: [Me]
       operationId: confirmTotpEnrolment
       summary: Enable TOTP (self-service), step two
-      description: 'Confirms the secret from `POST /v1/me/totp` with a first code, enables the factor and creates the recovery codes, which are in this response only. The current session is unchanged; from the next sign-in on, every client asks for the second factor.'
+      description: 'Confirms the secret from `POST /v1/me/totp` with a first code, enables the factor and creates the recovery codes, which are in this response only. The current session is unchanged; from the next sign-in on, every client asks for the second factor. `409 MFA_STATE_INVALID` if TOTP is already on; `410 CHALLENGE_CLOSED` if there is no secret to confirm, or it was started too long ago (start again).'
       security:
         - bearer: []
       requestBody:
@@ -807,6 +807,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -1580,7 +1581,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Gone:
-      description: '`CHALLENGE_CLOSED`: the code, link or flow is used, expired or out of attempts'
+      description: '`CHALLENGE_CLOSED`: the code, link or flow is used, expired or out of attempts, or there is nothing to confirm'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

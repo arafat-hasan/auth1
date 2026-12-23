@@ -802,7 +802,7 @@ same), revokes every other session (`password_changed`), sends
 flow with `pending_secret`, for `mfa.replacement_flow_ttl`), `ConfirmReplacement` (any live session
 of the account with the handle; the code against the pending secret, `ReplaceTOTP` at its step, so a
 step the old factor used is a wrong code; L-10, L-11; recovery codes kept) and
-`RegenerateRecoveryCodes`; none emits an event. `totpKit` (`internal/app/totpkit.go`) makes the
+`RegenerateRecoveryCodes`; these three emit no event. `totpKit` (`internal/app/totpkit.go`) makes the
 URI, label and recovery codes for these and for `Enrolment`; `refuse` audits a refusal for any use
 case. A step for a bearer caller that finishes a flow starts its transaction with
 `Reauthentication.lockCaller` (account lock, `fullAccess`, live session). `countWrongPassword`,
@@ -843,6 +843,25 @@ Roles on a `pending` or `deleted` account are `STATUS_TRANSITION_INVALID`; `gran
 `internal/http/handlers/accountcontrol_test.go` (`controlRig`) and
 `cmd/auth1/accountcontrol_test.go` (`TestAccountControlAPI`: T-13 and T-25, but its `deleted`
 column, on one server; `controlServer.write`).
+
+Self-service MFA (TDD-03 §4.2, §5.4, SDD I-16): `app.MyTOTP` also has `Enable`, `ConfirmEnable` and
+`Remove` (`POST` and `DELETE /v1/me/totp`, `POST /v1/me/totp/confirm`). `Enable` refuses a confirmed
+factor (`MFA_STATE_INVALID`) before the password is verified, else stores the secret with
+`Accounts.StartTOTP`, the same unconfirmed row a forced enrolment uses, so the later start wins.
+There is no flow: `ConfirmEnable` takes any live session of the account, `CHALLENGE_CLOSED` when no
+secret was started or it is older than `mfa.replacement_flow_ttl` (`TOTPFactor.Age`, by the
+database's clock), and a wrong code counts in `factor_failures` alone, without `attempts_left`.
+`totpKit.confirm` is the one confirmation of a new factor (step, recovery codes, notice,
+`account.mfa_enrolled` with its `via`), for `Enrolment` too. Enabling revokes no session and leaves
+every `amr` as it was. `Remove` answers success and writes nothing, not even an audit, when TOTP is
+off, before the password or by the time of the lock (but a removal from another session revoked this
+one: `TOKEN_INVALID`); an unconfirmed secret is off and stays. Otherwise, with `eraseMFA`, it erases
+the factor and every recovery code and cancels the open `sign_in` and `totp_replacement` flows
+(`mfa_removed`), then revokes the other sessions (`mfa_removed`), sends `notice_mfa_changed`
+(`change: removed`) and emits `account.mfa_removed` (`app.MFARemoved`), never
+`account.sessions_revoked`. The service's MFA reset must use `eraseMFA` with its own close reason,
+before it locks a session (G-5). Tests: `internal/app/mytotp_enable_pg_test.go`,
+`mytotp_remove_pg_test.go` and `TestT37SelfServiceMFA` in `cmd/auth1/credentials_test.go`.
 
 Invitations and bootstrap (TDD-02 §8, §8.1, SDD D-11): `app.Invitations` (`NewInvitations`;
 `newInvitations` in `cmd/auth1/invitations.go`, mounted with `(*handlers.API).WithInvitations(i, pw)`)

@@ -5,7 +5,7 @@
 | Status | Draft |
 | Version | 0.6 |
 | Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.16: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.17: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,

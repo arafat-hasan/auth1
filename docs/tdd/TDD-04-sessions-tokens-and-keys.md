@@ -53,7 +53,7 @@ It carries `Cache-Control: no-store`.
 - **Revoking one:** `DELETE /v1/me/sessions/{id}` revokes one of the caller's own sessions (`user_revoked`).
 - **Revoking the others:** `DELETE /v1/me/sessions` revokes every session but the caller's (`user_revoked`). Not available to a restricted session.
 - **Sign-out:** `DELETE /v1/sessions/current` takes the bearer token or the refresh cookie, revokes that session (`signed_out`) and clears the cookie. A refused token (expired, say) gives way to the cookie when the request carries it, so a browser can sign out after its access token has expired. A `429` or `503` keeps the cookie, so the client can retry.
-- **Revoke reasons:** `signed_out`, `user_revoked`, `refresh_reuse`, `password_changed`, `password_reset`, `mfa_reset`, `status_change`, `roles_removed`, `service_revoked`, `account_deleted`, `operator`.
+- **Revoke reasons:** `signed_out`, `user_revoked`, `refresh_reuse`, `password_changed`, `password_reset`, `mfa_removed`, `mfa_reset`, `status_change`, `roles_removed`, `service_revoked`, `account_deleted`, `operator`.
 
 ## 3. Refresh rotation
 

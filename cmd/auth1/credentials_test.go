@@ -12,6 +12,8 @@ const (
 	changePasswordPath  = "/v1/me/password"
 	replaceTOTPPath     = "/v1/me/totp/replacement"
 	regeneratePath      = "/v1/me/recovery-codes"
+	totpPath            = "/v1/me/totp"
+	totpConfirmPath     = "/v1/me/totp/confirm"
 	changedPassword     = "a quite different passphrase"
 	reauthRequired      = "REAUTHENTICATION_REQUIRED"
 	mfaStateInvalidCode = "MFA_STATE_INVALID"
@@ -172,8 +174,119 @@ func TestRegenerateRecoveryCodesThroughAPI(t *testing.T) {
 	s.complete(t, handle, recoveryFactor(codes[0].(string))).want(t, http.StatusOK, "")
 }
 
-// TestSensitiveOperationsRestricted: a suspended account's session gets ACCOUNT_RESTRICTED on all
-// four operations (T-28).
+// removeTOTP is DELETE /v1/me/totp with the proof.
+func (s signInServer) removeTOTP(t *testing.T, token, body string) answer {
+	t.Helper()
+	return s.call(t, meReq{method: http.MethodDelete, path: totpPath, token: token, body: body})
+}
+
+// TestT37SelfServiceMFA is T-37: a signed-in person enables TOTP, with the recovery codes returned
+// once, and removes it with reauthentication; the next sign-in follows on every client.
+func TestT37SelfServiceMFA(t *testing.T) {
+	const email = "t37@example.org"
+	s := startRefreshServer(t)
+	id := s.account(t, email)
+	tok, rt := s.nativeTokens(t, email)
+	mfaOn := func() bool {
+		a := s.call(t, meReq{method: http.MethodGet, path: "/v1/me", token: tok})
+		a.want(t, http.StatusOK, "")
+		return a.body["mfa_enrolled"] == true
+	}
+
+	// Off: a removal is 204 whatever the password, and tells nobody.
+	s.removeTOTP(t, tok, proofJSON("wrong", "")).want(t, http.StatusNoContent, "")
+	s.me(t, tok, totpConfirmPath, `{"code":"123456"}`).want(t, http.StatusGone, "CHALLENGE_CLOSED")
+
+	s.me(t, tok, totpPath, proofJSON("wrong", "")).want(t, http.StatusForbidden, reauthRequired)
+	st := s.me(t, tok, totpPath, proofJSON(regPassword, ""))
+	st.want(t, http.StatusOK, "")
+	secret, uri := st.body["secret"].(string), st.body["otpauth_uri"].(string)
+	if st.header.Get("Cache-Control") != "no-store" || !strings.Contains(uri, "secret="+secret) {
+		t.Errorf("start: Cache-Control %q, or a URI without the secret", st.header.Get("Cache-Control"))
+	}
+	if mfaOn() {
+		t.Error("TOTP is on before a first code")
+	}
+	wrong := s.me(t, tok, totpConfirmPath, `{"code":"`+wrongCodeFor(t, secret)+`"}`)
+	wrong.want(t, http.StatusBadRequest, "CODE_INVALID")
+	if _, ok := wrong.body["attempts_left"]; ok {
+		t.Error("attempts_left without a flow")
+	}
+	ok := s.me(t, tok, totpConfirmPath, `{"code":"`+codeFor(t, secret, 0)+`"}`)
+	ok.want(t, http.StatusOK, "")
+	codes, _ := ok.body["recovery_codes"].([]any)
+	if len(codes) != 10 || ok.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d codes, Cache-Control %q", len(codes), ok.header.Get("Cache-Control"))
+	}
+	if !mfaOn() {
+		t.Error("the same session does not see TOTP on")
+	}
+	s.me(t, tok, totpPath, proofJSON(regPassword, "")).want(t, http.StatusConflict, mfaStateInvalidCode)
+	s.me(t, tok, totpConfirmPath, `{"code":"`+codeFor(t, secret, 1)+`"}`).want(t, http.StatusConflict, mfaStateInvalidCode)
+	if n := s.count(t, "SELECT factor_failures FROM accounts WHERE id = $1", id); n != 1 {
+		t.Errorf("factor_failures = %d, want the wrong code's 1 alone", n)
+	}
+	if v, _ := s.messageOf(t, email, "auth.notice_mfa_changed")["variables"].(map[string]any); v["change"] != "enrolled" {
+		t.Errorf("notice variables %v, want change enrolled", v)
+	}
+	if ev := s.eventData(t, id, "account.mfa_enrolled"); len(ev) != 1 || ev[0]["via"] != "self_service" {
+		t.Errorf("events %v, want one via self_service", ev)
+	}
+
+	// The next sign-in asks for the second factor, and a recovery code passes it.
+	for _, client := range []string{"native", "secure"} {
+		s.signIn(t, client, email, regPassword, "").want(t, http.StatusAccepted, "MFA_REQUIRED")
+	}
+	other := s.complete(t, s.mfaHandle(t, email), recoveryFactor(codes[0].(string)))
+	other.want(t, http.StatusOK, "")
+	waiting := s.mfaHandle(t, email)
+
+	s.removeTOTP(t, tok, proofJSON(regPassword, "")).want(t, http.StatusForbidden, reauthRequired)
+	s.removeTOTP(t, tok, proofJSON(regPassword, recoveryFactor(codes[1].(string)))).want(t, http.StatusNoContent, "")
+	if mfaOn() || s.count(t, "SELECT count(*) FROM recovery_codes WHERE account_id = $1", id) != 0 {
+		t.Error("TOTP is on or a recovery code is left after the removal")
+	}
+	if list := s.mySessions(t, tok); len(list) != 1 || list[0]["current"] != true {
+		t.Errorf("sessions after the removal %v, want the caller's alone", list)
+	}
+	s.refresh(t, refreshReq{body: `{"refresh_token":"` + rt + `"}`}).want(t, http.StatusOK, "")
+	s.complete(t, waiting, recoveryFactor(codes[2].(string))).want(t, http.StatusGone, "CHALLENGE_CLOSED")
+	s.removeTOTP(t, tok, proofJSON(regPassword, "")).want(t, http.StatusNoContent, "")
+	if ev := s.eventData(t, id, "account.mfa_removed"); len(ev) != 1 || ev[0]["account_id"] != id.String() {
+		t.Errorf("events %v, want one account.mfa_removed", ev)
+	}
+	if n := s.count(t, "SELECT count(*) FROM outbox WHERE body->>'type' = 'auth.notice_mfa_changed' AND body->'variables'->>'change' = 'removed'"); n != 1 {
+		t.Errorf("%d removed notices, want 1", n)
+	}
+
+	s.signIn(t, "native", email, regPassword, "").want(t, http.StatusOK, "")
+	s.signIn(t, "secure", email, regPassword, "").want(t, http.StatusAccepted, "MFA_ENROLMENT_REQUIRED")
+}
+
+// TestSelfServiceMFABrowser: a browser enables and removes TOTP from its own client's Origin only.
+func TestSelfServiceMFABrowser(t *testing.T) {
+	const email = "browser-mfa@example.org"
+	s := startRefreshServer(t)
+	s.account(t, email)
+	in := s.signIn(t, "web", email, regPassword, "")
+	in.want(t, http.StatusOK, "")
+	from := func(method, path, origin, body string) answer {
+		return s.call(t, meReq{method: method, path: path, token: in.body["access_token"].(string), origin: origin, body: body})
+	}
+	from(http.MethodPost, totpPath, secureOrigin, proofJSON(regPassword, "")).want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
+	st := from(http.MethodPost, totpPath, webOrigin, proofJSON(regPassword, ""))
+	st.want(t, http.StatusOK, "")
+	confirm := `{"code":"` + codeFor(t, st.body["secret"].(string), 0) + `"}`
+	from(http.MethodPost, totpConfirmPath, secureOrigin, confirm).want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
+	ok := from(http.MethodPost, totpConfirmPath, webOrigin, confirm)
+	ok.want(t, http.StatusOK, "")
+	remove := proofJSON(regPassword, recoveryFactor(ok.body["recovery_codes"].([]any)[0].(string)))
+	from(http.MethodDelete, totpPath, secureOrigin, remove).want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
+	from(http.MethodDelete, totpPath, webOrigin, remove).want(t, http.StatusNoContent, "")
+}
+
+// TestSensitiveOperationsRestricted: a suspended account's session gets ACCOUNT_RESTRICTED on every
+// sensitive operation (T-28).
 func TestSensitiveOperationsRestricted(t *testing.T) {
 	const email = "restricted@example.org"
 	s := startRefreshServer(t)
@@ -184,10 +297,13 @@ func TestSensitiveOperationsRestricted(t *testing.T) {
 		changePasswordPath: proofJSON(regPassword, "", newPasswordField),
 		replaceTOTPPath:    proofJSON(regPassword, ""),
 		replaceTOTPPath + "/0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7b03/confirm": `{"handle":"` + strings.Repeat("h", 43) + `","code":"123456"}`,
-		regeneratePath: proofJSON(regPassword, ""),
+		regeneratePath:  proofJSON(regPassword, ""),
+		totpPath:        proofJSON(regPassword, ""),
+		totpConfirmPath: `{"code":"123456"}`,
 	} {
 		s.me(t, tok, path, body).want(t, http.StatusForbidden, "ACCOUNT_RESTRICTED")
 	}
+	s.removeTOTP(t, tok, proofJSON(regPassword, "")).want(t, http.StatusForbidden, "ACCOUNT_RESTRICTED")
 }
 
 // TestChangePasswordBrowser: a browser's change needs an Origin of its own client, and its wrong

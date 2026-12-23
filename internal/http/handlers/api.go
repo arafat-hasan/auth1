@@ -35,7 +35,7 @@ type API struct {
 	mySessions MySessions // nil: DELETE /v1/me/sessions[/{id}] answer 501
 
 	passwordChange PasswordChange // nil: POST /v1/me/password answers 501
-	myTOTP         MyTOTP         // nil: the TOTP replacement and recovery-code operations answer 501
+	myTOTP         MyTOTP         // nil: the TOTP and recovery-code operations of /v1/me answer 501
 
 	accountControl AccountControl  // nil: the account control operations answer 501
 	invitations    Invitations     // nil: the invitation operations answer 501
