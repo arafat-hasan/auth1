@@ -621,7 +621,7 @@ open; L-8; `identifier.MaskPhone`), else `none`, and stores `PasswordResetState{
 it is repeatable. `Complete` checks L-12, the token's flow (`flowId`, started), the proof fields
 (`VALIDATION_FAILED`, uncounted), L-11, the policy and the hash before any transaction (G-4); an
 SMS code is checked in a transaction of its own (`verifySMS`: a wrong try commits, I-4, then
-`SecondFactor.Fail`; a try that reaches L-11 answers `RATE_LIMITED`; a step-up consumed already
+`SecondFactor.Fail`; a try that goes past L-11 answers `RATE_LIMITED`; a step-up consumed already
 passes); the change transaction locks the account, `Throttles.ResetAll`, the flow and challenges,
 decides the proof again (a different one is `CHALLENGE_CLOSED`), verifies TOTP or a recovery code
 through `SecondFactor.Verify` (a wrong one rolls it all back, then `Fail`), consumes the link,

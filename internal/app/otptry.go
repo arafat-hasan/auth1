@@ -46,8 +46,10 @@ func tryOTP(ctx context.Context, flows Flows, mac MAC, ch flow.ChallengeRecord, 
 }
 
 // wrongOTP counts a committed wrong OTP try on the flow f (L-10) and its account (L-11), and
-// returns the answer: RATE_LIMITED when it reached L-11; else CHALLENGE_CLOSED when it left the
-// challenge no tries; else CODE_INVALID with the fewer tries left of the challenge and the flow.
+// returns the answer: CHALLENGE_CLOSED when the flow closed; else RATE_LIMITED when the try took the
+// account past L-11 (the one that reaches it is still answered as wrong); else CHALLENGE_CLOSED when
+// it left the challenge no tries; else CODE_INVALID with the fewer tries left of the challenge and
+// the flow.
 // Call it after the transaction that counted the try, outside any.
 func (s *SecondFactor) wrongOTP(ctx context.Context, f flow.Flow, left int) (answer, err error) {
 	failure, err := s.Fail(ctx, f.AccountID, &f)

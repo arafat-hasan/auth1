@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -210,6 +211,48 @@ func TestPhoneChangeFactorLimit(t *testing.T) {
 	}
 }
 
+// TestPhoneChangeFactorLimitUnderLock: an account that reached L-11 after the first check has no
+// code checked.
+func TestPhoneChangeFactorLimitUnderLock(t *testing.T) {
+	t.Parallel()
+	var e *identifierEnv
+	reach := false
+	e = newIdentifierEnv(t, func(e *identifierEnv) {
+		e.ideps.UnitOfWork = hookUoW{UnitOfWork: e.uow, before: func() {
+			if reach {
+				e.exec(t, "UPDATE accounts SET factor_failures = 10, factor_failures_since = now() WHERE id = ?", e.plainID)
+			}
+		}}
+	})
+	f := e.startPhone(t, e.plainID)
+	code := e.phoneCode(t, f)
+	reach = true
+	wantCode(t, e.verifyPhone(t, f, code), domain.CodeRateLimited)
+	if ch := e.challenge(t, f.FlowID, flow.PurposePhoneChange); ch.Consumed {
+		t.Error("the code was used")
+	}
+	if n := e.count(t, "SELECT attempts FROM challenges WHERE flow_id = ?", f.FlowID); n != 0 {
+		t.Errorf("%d tries counted; want 0", n)
+	}
+}
+
+// TestPhoneChangeOtherKind: the account's own flow of another kind is not a phone change's.
+func TestPhoneChangeOtherKind(t *testing.T) {
+	t.Parallel()
+	e := newIdentifierEnv(t)
+	cur, _ := e.browser(t, e.plainID)
+	f := phoneFlow{e.mustStartEmail(t, newEmail), cur}
+	f.Handle = flow.Secret("a handle nobody was given")
+	h := sha256.Sum256(f.Handle)
+	e.exec(t, "UPDATE flows SET handle_hash = ? WHERE id = ?", h[:], f.FlowID)
+	before := tables(t, e.su)
+	wantCode(t, e.verifyPhone(t, f, flow.Secret("000000")), domain.CodeChallengeClosed)
+	wantCode(t, e.resendPhone(t, f), domain.CodeChallengeClosed)
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+		t.Errorf("a refusal changed the tables:\n%s", diff)
+	}
+}
+
 // TestPhoneChangeForeignFlow: another account's session with the right handle and code finds
 // nothing, and counts nothing.
 func TestPhoneChangeForeignFlow(t *testing.T) {
@@ -388,6 +431,9 @@ func TestResendPhoneNewCode(t *testing.T) {
 			second := e.challenge(t, f.FlowID, flow.PurposePhoneChange)
 			if second.ID == first.ID {
 				t.Fatal("no new code")
+			}
+			if n := e.count(t, "SELECT count(*) FROM challenges WHERE id = ? AND closed_at IS NOT NULL AND secret IS NULL", first.ID); n != 1 {
+				t.Error("the replaced code is not closed and erased")
 			}
 			wantCode(t, e.verifyPhone(t, f, otherCode(e.phoneCode(t, f))), domain.CodeCodeInvalid)
 			if err := e.verifyPhone(t, f, e.phoneCode(t, f)); err != nil {

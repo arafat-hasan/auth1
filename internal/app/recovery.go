@@ -762,7 +762,7 @@ func resetFactor(p flow.Proof, second flow.SecondFactor) ResetFactor {
 // the account, flow and challenge locks it decides the proof again (still sms, to the same phone),
 // checks L-11, counts the try on the open step-up challenge (I-4), and consumes it on a match. A
 // wrong try commits, closing the challenge at max_attempts; its failure is then counted by
-// SecondFactor.Fail (L-11, L-10), and the answer is RATE_LIMITED when that try reached L-11, else
+// SecondFactor.Fail (L-11, L-10), and the answer is RATE_LIMITED when that try went past L-11, else
 // CHALLENGE_CLOSED when the challenge or the flow closed, else CODE_INVALID with the fewer attempts
 // left. A challenge consumed already passes without the code: the code was proven by a request
 // with the same link token, whose change then failed, and the retry still needs the token and a
