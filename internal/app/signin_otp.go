@@ -95,7 +95,7 @@ func otpFactor(ch message.Channel) (flow.Method, flow.FirstFactor) {
 // first_factor under that handle, with a sign_in challenge, sent. Anything else, a send refused by
 // L-7 or L-9 included, opens and sends nothing, so a sign-in in progress stays as it was whoever
 // asks again. Every value that normalises takes the address lock and counts its sends, and every
-// request is audited, so neither tells a hit from a miss; a hit still does more work.
+// request is audited, or fails, so neither tells a hit from a miss; a hit still does more work.
 func (s *SignIn) RequestOTP(ctx context.Context, cmd RequestSignInOTP) (OTPStarted, error) {
 	const op = "request sign-in code"
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditSignInOTPRequest, ClientID: cmd.ClientID, IP: cmd.IP}
@@ -133,9 +133,9 @@ func (s *SignIn) RequestOTP(ctx context.Context, cmd RequestSignInOTP) (OTPStart
 	}
 	if skipped != "" {
 		entry.Outcome, entry.Details = OutcomeSuccess, map[string]any{"sent": false, "skipped": skipped}
+		// It fails the request, as it does one that sends: otherwise a 503 would tell a hit from a miss.
 		if err := s.d.Audit.Write(ctx, entry); err != nil {
-			s.d.Logger.LogAttrs(ctx, slog.LevelError, "audit write failed", slog.String("action", entry.Action),
-				slog.String("error", err.Error()))
+			return OTPStarted{}, fmt.Errorf("%s: %w", op, err)
 		}
 	}
 	return out, nil

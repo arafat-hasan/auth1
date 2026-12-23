@@ -388,7 +388,8 @@ OTP sign-in (TDD-02 §5.2, SDD D-17): `app.SignIn` also has `RequestOTP` (`POST 
 others are `VALIDATION_FAILED` before any lookup. After L-2 and L-8 (both `429`; WP-80's SMS budget and
 bot defence belong there, before the lookup) `RequestOTP` always answers a handle and now +
 `otp.ttl`: what sends nothing (no such identifier, status, roles, L-7 or L-9) takes the address lock
-all the same (`SendBatch` with none), writes nothing but its audit (`sign_in.otp_request`, `skipped`)
+all the same (`SendBatch` with none), writes nothing but its audit (`sign_in.otp_request`, `skipped`;
+one that cannot be written fails the request, as it does a hit)
 and gives a handle that matches nothing. A new request ends no sign-in in progress. A hit opens a
 `sign_in` flow at `StepFirstFactor` and `Challenges.OpenSignIn` in one transaction.
 `VerifyOTP` answers one `CODE_INVALID` without `attempts_left` for whatever does not sign in, a foreign
@@ -442,7 +443,7 @@ the display name or none) and `Confirm` (L-12, L-11, recovery codes drawn and MA
 transaction; under the account and flow locks: L-11, `decide`, `mfa.Match` on the unconfirmed
 secret (none is `CHALLENGE_CLOSED`, not counted), `ConfirmTOTP` at the step (I-19), `ReplaceRecoveryCodes`, the `notice_mfa_changed`
 notice (`change: enrolled`), `account.mfa_enrolled` (`app.MFAEnrolled`, `via: sign_in`), audit
-`mfa.enrol`, then `SignIn.Complete` with `amr` `pwd, otp, mfa` and the locked flow's state). A wrong code rolls back and
+`mfa.enrol`, then `SignIn.Complete` with `amr` the flow's first factor, `otp`, `mfa` and the locked flow's state). A wrong code rolls back and
 counts through `SecondFactor.Fail`; no session exists before a confirmed factor (I-16).
 `TOTPSetup`, `Enrolled` and the commands print without secrets. `completeRegistration` and
 `confirmEnrolment` declare no `User-Agent`, so those sessions have none (`CompleteRegistration`

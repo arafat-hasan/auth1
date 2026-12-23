@@ -248,12 +248,21 @@ func TestRequestOTPSharesBudget(t *testing.T) {
 // TestRequestOTPUnavailable: a store failure is a failure, for a hit and a miss alike, never a 202.
 func TestRequestOTPUnavailable(t *testing.T) {
 	t.Parallel()
-	e := newOTPEnv(t)
-	e.exec(t, "ALTER TABLE challenge_sends RENAME TO gone")
-	for _, v := range []string{plainPhone, "+447400900999"} {
-		if _, err := e.signIn.RequestOTP(t.Context(), ask("sms-optional", v)); err == nil {
-			t.Errorf("RequestOTP answered while the store fails")
-		}
+	for _, table := range []string{"challenge_sends", "auth_audit"} {
+		t.Run(table, func(t *testing.T) {
+			t.Parallel()
+			e := newOTPEnv(t)
+			e.exec(t, "DELETE FROM account_roles WHERE account_id = ?", e.accountID) // skipped: roles
+			e.exec(t, "ALTER TABLE "+table+" RENAME TO gone")
+			for what, v := range map[string]string{"hit": plainPhone, "skipped": mfaPhone, "unknown": "+447400900999", "malformed": "x"} {
+				if what == "malformed" && table == "challenge_sends" {
+					continue // reads no table: it names no address
+				}
+				if _, err := e.signIn.RequestOTP(t.Context(), ask("sms-optional", v)); err == nil {
+					t.Errorf("%s: RequestOTP answered while the store fails", what)
+				}
+			}
+		})
 	}
 }
 
