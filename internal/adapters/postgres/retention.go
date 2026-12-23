@@ -194,3 +194,63 @@ func deleteBy(ctx context.Context, tx bun.Tx, table, column string, ids []string
 	}
 	return nil
 }
+
+// lockDueAccounts locks the accounts deleted while pending, found by the flow that marks them.
+const lockDueAccounts = "SELECT a.id FROM flows f JOIN accounts a ON a.id = f.account_id WHERE " + flowIsClosed + " AND " + flowClosedAt +
+	" < now() - ? * interval '1 microsecond' AND " + pendingMark + " ORDER BY " + flowClosedAt + " LIMIT ? FOR UPDATE OF a SKIP LOCKED"
+
+// accountTables are the tables that reference accounts and that nothing references, once the
+// flows and sessions are gone.
+var accountTables = []string{"sign_in_throttles", "recovery_codes", "totp_factors", "password_credentials", "account_roles", "identifiers"}
+
+// PurgeExpiredAccounts deletes the accounts that were deleted while pending, by expiry or by a
+// service, before the horizon, with every row that references them. No other account is ever
+// deleted. Their audit and outbox rows, which reference nothing, stay. It needs the caller's
+// transaction (ErrNoTransaction): it locks the accounts, their flows, challenges and sessions, in
+// that order (G-5), each before it deletes what references it.
+func (r *Retention) PurgeExpiredAccounts(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	const op = "purge expired accounts"
+	t := txFrom(ctx)
+	if t == nil {
+		return 0, fmt.Errorf("%s: %w", op, ErrNoTransaction)
+	}
+	accounts, err := lockIDs(ctx, t.tx, lockDueAccounts, micros(olderThan), limit)
+	if err != nil {
+		return 0, fmt.Errorf("%s: lock: %w", op, err)
+	}
+	if len(accounts) == 0 {
+		return 0, nil
+	}
+	if err := deleteAccounts(ctx, t.tx, accounts); err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return len(accounts), nil
+}
+
+// deleteAccounts deletes the accounts, which the transaction has locked, with what references them.
+func deleteAccounts(ctx context.Context, tx bun.Tx, accounts []string) error {
+	ofAccounts := pgdialect.Array(accounts)
+	flows, err := lockIDs(ctx, tx, "SELECT id FROM flows WHERE account_id = ANY(?::uuid[]) ORDER BY id FOR UPDATE", ofAccounts)
+	if err != nil {
+		return fmt.Errorf("lock flows: %w", err)
+	}
+	if err := deleteFlows(ctx, tx, flows); err != nil {
+		return err
+	}
+	sessions, err := lockIDs(ctx, tx, "SELECT id FROM sessions WHERE account_id = ANY(?::uuid[]) ORDER BY id FOR UPDATE", ofAccounts)
+	if err != nil {
+		return fmt.Errorf("lock sessions: %w", err)
+	}
+	if err := deleteBy(ctx, tx, "refresh_tokens", "session_id", sessions); err != nil {
+		return err
+	}
+	if err := deleteBy(ctx, tx, "sessions", "id", sessions); err != nil {
+		return err
+	}
+	for _, table := range accountTables {
+		if err := deleteBy(ctx, tx, table, "account_id", accounts); err != nil {
+			return err
+		}
+	}
+	return deleteBy(ctx, tx, "accounts", "id", accounts)
+}

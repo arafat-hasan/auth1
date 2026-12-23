@@ -54,6 +54,7 @@ func retentionStatements() []retentionStatement {
 		{"revoked sessions", purgeRevokedSessions, "sessions_revoked"},
 		{"expired sessions", purgeExpiredSessions, "sessions_expiry"},
 		{"flows", lockDueFlows, "flows_closed"},
+		{"accounts", lockDueAccounts, "flows_closed"},
 	}
 }
 
