@@ -254,3 +254,26 @@ func deleteAccounts(ctx context.Context, tx bun.Tx, accounts []string) error {
 	}
 	return deleteBy(ctx, tx, "accounts", "id", accounts)
 }
+
+// The clearing statements. auth1_app may update these two columns of auth_audit and no other, and
+// delete nothing (I-11). The outer condition on at repeats the cut-off so that the planner leaves
+// out the partitions that hold only newer rows.
+var (
+	clearAuditDetails = `UPDATE auth_audit SET ip = NULL, user_agent = NULL
+		WHERE at < now() - ?0 * interval '1 microsecond' AND id = ANY(ARRAY(
+			SELECT id FROM auth_audit WHERE at < now() - ?0 * interval '1 microsecond' AND (ip IS NOT NULL OR user_agent IS NOT NULL)
+			ORDER BY at LIMIT ?1 FOR UPDATE SKIP LOCKED))`
+	clearSessionUserAgents = "UPDATE sessions SET user_agent = NULL WHERE id = ANY(ARRAY(" +
+		due("sessions", "id", "last_used_at", " AND user_agent IS NOT NULL") + "))"
+)
+
+// ClearAuditDetails nulls the IP address and the user agent of the audit rows written before the
+// horizon.
+func (r *Retention) ClearAuditDetails(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	return r.batch(ctx, "clear audit details", clearAuditDetails, olderThan, limit)
+}
+
+// ClearSessionUserAgents nulls the user agent of the sessions last used before the horizon.
+func (r *Retention) ClearSessionUserAgents(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	return r.batch(ctx, "clear session user agents", clearSessionUserAgents, olderThan, limit)
+}

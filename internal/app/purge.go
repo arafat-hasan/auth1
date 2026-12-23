@@ -52,20 +52,12 @@ type PurgeWindows struct {
 	PublishedOutbox      time.Duration
 }
 
-// purgeKind is one kind of row to purge.
-type purgeKind struct {
-	name      string
-	take      func(ctx context.Context, olderThan time.Duration, limit int) (int, error)
-	olderThan time.Duration
-	limit     int
-}
-
 // Purge is the leader-elected job that deletes the rows past the horizons of TDD-01 §5. Every
 // batch is one short transaction that re-reads its rows under their locks, so two leaders that
 // briefly overlap delete nothing twice and never wait for each other in a circle.
 type Purge struct {
 	uow    UnitOfWork
-	kinds  []purgeKind
+	kinds  []retentionKind
 	logger *slog.Logger
 }
 
@@ -90,7 +82,7 @@ func NewPurge(uow UnitOfWork, store PurgeStore, w PurgeWindows, logger *slog.Log
 			return nil, fmt.Errorf("purge: %s kept for %v, want above 0", c.name, c.d)
 		}
 	}
-	return &Purge{uow: uow, logger: logger, kinds: []purgeKind{
+	return &Purge{uow: uow, logger: logger, kinds: []retentionKind{
 		{"accounts", store.PurgeExpiredAccounts, w.ExpiredRegistrations, purgeParentBatch},
 		{"challenges", store.PurgeChallenges, w.ClosedChallenges, purgeBatch},
 		{"flows", store.PurgeFlows, w.ClosedChallenges, purgeBatch},
@@ -108,35 +100,5 @@ func NewPurge(uow UnitOfWork, store PurgeStore, w PurgeWindows, logger *slog.Log
 // Run purges each kind until a batch comes back short. A kind that fails fails the run, but the
 // others still run; a context that ends stops the run after the batch in hand.
 func (p *Purge) Run(ctx context.Context) error {
-	var errs []error
-	for _, k := range p.kinds {
-		if ctx.Err() != nil {
-			break
-		}
-		total := 0
-		err := drain(ctx, k.limit, func(ctx context.Context, limit int) (int, error) {
-			n := 0
-			err := p.uow.Do(ctx, func(ctx context.Context) error {
-				var err error
-				n, err = k.take(ctx, k.olderThan, limit)
-				return err
-			})
-			if err != nil {
-				return 0, err
-			}
-			total += n
-			return n, nil
-		})
-		if total > 0 {
-			p.logger.LogAttrs(ctx, slog.LevelInfo, "rows purged", slog.String("job", PurgeJob),
-				slog.String("kind", k.name), slog.Int("count", total))
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", k.name, err))
-		}
-	}
-	if err := errors.Join(append(errs, ctx.Err())...); err != nil {
-		return fmt.Errorf("%s: %w", PurgeJob, err)
-	}
-	return nil
+	return runRetention(ctx, p.uow, p.kinds, p.logger, PurgeJob, "rows purged")
 }
