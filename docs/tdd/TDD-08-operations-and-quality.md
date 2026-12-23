@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
-| Date | 2026-11-02 |
-| SDD | [design.md](../design.md) 0.8: D-1, D-18, D-19, §6, §13, §14, §15 |
+| Version | 0.6 |
+| Date | 2026-12-23 |
+| SDD | [design.md](../design.md) 0.16: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -282,6 +282,12 @@ telemetry:
   may pass for the other); a repeated service client `id`; a service client with no
   `service_auth.callers` entry for its id, which could never be granted a scope; a `jwks_file` that
   is not a JWKS with a usable key (TDD-05 §2). These apply in every environment;
+- a client with the id `invitation`, the word `registered_via` and `account.registered` use for an
+  invited account. This applies in every environment;
+- a `bootstrap.emails_file` with a line that is not an address the email policy accepts, naming the
+  line and never its value; or, when it has an address, no `email` identifier type, an empty
+  `bootstrap.roles` or a role outside the catalog, or no client that has a `link_base_url` and allows
+  every bootstrap role (TDD-02 §8.1). These apply in every environment;
 - an SMS method configured with `sms_budget_per_hour: 0`;
 - with `delivery.adapter: direct`:
   - no `templates_dir`, or a directory whose templates do not load (TDD-06 §8.2);

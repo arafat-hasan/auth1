@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.2 |
-| Date | 2026-10-27 |
-| SDD | [design.md](../design.md) 0.4: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| Version | 0.3 |
+| Date | 2026-12-23 |
+| SDD | [design.md](../design.md) 0.16: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The
@@ -178,7 +178,7 @@ Verifying a code:
 On success, in the same transaction:
 - the identifier becomes verified, if it was not. The unique index may refuse it: answer `IDENTIFIER_TAKEN` (I-1), with the challenge consumed and no new handle, as in §3;
 - the flow's handle is replaced (I-20: the old one stops working);
-- answer `200` with `flow_id`, the new `handle` and `pending_types`. For an invitation not yet accepted, the answer says so, and the client continues with acceptance (§8).
+- answer `200` with `flow_id`, the new `handle` and `pending_types`. For an invitation the answer has `accepted`, by code and by link alike; while it is false, the client continues with acceptance (§8), giving `flow_id` and the new `handle` in place of the link token, and a link's `complete` is false whatever `pending_types` holds.
 
 ## 5. Sign-in
 
@@ -295,29 +295,52 @@ on a page the product shows.
 
 ## 8. Invitations
 
-1. **Invite.** `POST /v1/invitations` (`accounts:invite`, `Idempotency-Key`, `Auth1-Actor`; `email`, `display_name`, `client_id`, `roles`, `locale`):
-   - every role must be in the catalog;
-   - the email must not be another account's verified email;
-   - `[tx]`: create an account `pending` with `registered_via = 'invitation'`, an unverified email identifier, the roles, an `invitation` flow and an `invitation` challenge, sent;
-   - answer `201` with `account_id`.
-2. **Accept.** `POST /v1/invitations/accept` (`token`, `password`, `identifiers` for the other required types, `locale`):
-   1. Find the `invitation` challenge; it must be open.
-   2. Check the policy (the password against all identifiers), then hash.
+1. **Invite.** `POST /v1/invitations` (`accounts:invite`, `Idempotency-Key`, `Auth1-Actor`; `email`, `display_name`, `client_id`, `roles`, `locale`, by default `locales.default`):
+   - the client must be configured and have a `link_base_url`: else `VALIDATION_FAILED` on `client_id`;
+   - every role must be in the catalog (`ROLE_UNKNOWN`), and at least one in the client's `allowed_roles`: else `VALIDATION_FAILED` on `roles` (`not_allowed`), since completing would end in `ROLE_NOT_PERMITTED`. The others are kept for other clients (SDD D-6);
+   - the email must not be another account's verified email (`IDENTIFIER_TAKEN`). An unverified one does not block, as at registration;
+   - `[tx]`: create an account `pending` with `registered_via = 'invitation'`, no password, an unverified email identifier, the roles with their `granted_by`, an `invitation` flow and an `invitation` challenge, both for `links.invitation_ttl`, sent. The flow's handle is drawn and given to nobody. `pending_types` holds the email and every other type the policy requires;
+   - a send refused by L-7 or L-9 refuses the invitation: `RESEND_TOO_SOON` or `RATE_LIMITED`, everything rolled back, the key unused. Nothing can send an unaccepted invitation again, so one created unsent would be stranded;
+   - answer `201` with the account's directory record, without values (TDD-05 §6). No event: `account.registered` comes at completion.
+2. **Accept.** `POST /v1/invitations/accept` (`token`, or `flow_id` and `handle` after a resume (§4); `password`; `identifiers` for the other required types; `locale`):
+   1. Find the flow by its `invitation` challenge, or by id and handle. It must be open and not accepted, with its invitation challenge open: else `CHALLENGE_CLOSED`. Only a resume gives anyone a handle to an unaccepted invitation, and it proves the same mailbox as the link.
+   2. Check the identifiers (every required type but the email, which is refused here; a value verified by another account is `IDENTIFIER_TAKEN`) and the policy (the password against all identifiers), then hash.
    3. `[tx]`:
-      - verify the email (unique index);
-      - store the password;
-      - insert the other identifiers, unverified, with one `verify_identifier` challenge each, sent;
+      - verify the email (unique index), unless a resume already has;
+      - store the password, and the locale when given;
+      - insert the other identifiers, unverified, with one `verify_identifier` challenge each, living as at registration, sent (a refused send leaves its challenge open for a resend, §3);
       - set `accepted`, replace the handle, and consume the invitation challenge.
-   4. Answer `200` with `flow_id`, `handle` and `pending_types`.
-3. **Verify and complete.** The flow continues on the registration endpoints (`/v1/registrations/{flowId}/verify`, `/resend`, `/complete`), which accept `invitation` flows. `complete` grants the invited roles instead of the client's defaults, emits `account.registered` with `client_id: invitation`, and continues by the invitation client's `mfa`, as for a registration (§3): `202 MFA_ENROLMENT_REQUIRED` or `200` with the tokens.
+   4. Answer `200` with `flow_id`, `handle`, `pending_types` and `expires_at`, which acceptance does not move.
+
+   Every refusal, `IDENTIFIER_TAKEN` on the email included, rolls back, so the invitation stays usable and a retry gets the same answer.
+3. **Verify and complete.** The flow continues on the registration endpoints (`/v1/registrations/{flowId}/verify`, `/resend`, `/complete`), which accept `invitation` flows once they are accepted; before, each answers `CHALLENGE_CLOSED`, whatever `pending_types` holds. `complete` grants the invited roles instead of the client's defaults, keeping who granted them, emits `account.registered` with `client_id: invitation`, and continues by the invitation client's `mfa`, as for a registration (§3): `202 MFA_ENROLMENT_REQUIRED` or `200` with the tokens.
 
 ### 8.1 Bootstrap
 
-At start-up, the leader checks whether any account that is not `deleted` holds a role in
-`bootstrap.roles`. If none does, it invites each email in `bootstrap.emails_file` with those roles,
-on the first client whose `allowed_roles` include them, with the actor `system:bootstrap`. Each
-invitation uses a deterministic idempotency key (`bootstrap:<email bidx>`), so restarts do not
-duplicate it.
+At start-up, the leader checks whether an account **past `pending`** and not `deleted` holds a role
+in `bootstrap.roles`. If one does, bootstrap is finished: there is someone who can invite others.
+A `pending` account is not a holder, or a crash after the first invitation would leave the other
+emails uninvited.
+
+If none does, it takes the emails of `bootstrap.emails_file` one by one, each in its own
+transaction. An email that a `pending` account holds as a current identifier, together with a
+bootstrap role, is already invited and is skipped. Any other is invited as §8 describes:
+- with the roles of `bootstrap.roles`, on the first client that has a `link_base_url` and whose
+  `allowed_roles` include all of them;
+- with the email's local part as the display name, which the person can change, and
+  `locales.default` as the locale;
+- with the actor and `granted_by` `system:bootstrap`, and the idempotency key
+  `bootstrap:<email bidx>`, which settles two leaders overlapping.
+
+An invitation that expired is sent again at the next start. While the key is kept
+(`retention.idempotency_keys`), an account closed or expired since is not invited again: the replay
+is logged. A refused email (`IDENTIFIER_TAKEN`, a reused key) is logged by its position in the file,
+never its value, and skipped. A refused send or a failure does not stop the other emails; the run
+then fails, and the scheduler tries it again.
+
+**The file** is UTF-8 with one address per line. Blank lines and lines starting with `#` are
+ignored, and an address repeated after normalisation counts once. An empty path or a file with no
+address turns bootstrap off. TDD-08 §3.1 has what start-up refuses.
 
 ## 9. Closing an account
 
