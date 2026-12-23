@@ -29,14 +29,14 @@ here match `api/openapi.yaml`, which is the final word on shapes.
 | `invitation` | 72 h | `roles`, `accepted`, `pending_types` |
 | `sign_in` | 10 min | `first_factor` (`pwd`, `sms`, `email`), `step` (`first_factor`, `second_factor`, `enrolment`), `device_id` |
 | `password_reset` | 30 min | `started`, `proof` (`totp`, `sms`, `none`) |
-| `email_change` | 24 h | `confirm_old` (`required`, `notify`, `support`), `old_confirmed`, `new_confirmed` |
-| `phone_change` | 15 min | — |
+| `email_change` | 24 h (`links.verification_ttl`, as its links) | `confirm_old` (`required`, `notify`, `support`), `old_confirmed`, `new_confirmed` |
+| `phone_change` | 15 min (`flows.phone_change_ttl`) | — |
 | `totp_replacement` | 10 min | — (the pending secret is in `flows.pending_secret`, encrypted) |
 
 - **Opening** a flow draws a 256-bit handle (base64url, 43 characters) and stores its SHA-256.
 - **Opening a flow of the same kind** for the same account cancels the previous open one (`close_reason = 'replaced'`, or `expired` when it is past `expires_at` and the expiry job (§2.5) has not closed it yet), except `sign_in`, where several may be open (several devices).
 - **Finding** a flow: `SELECT … FROM flows WHERE id = $1 AND handle_hash = sha256($2) AND completed_at IS NULL AND cancelled_at IS NULL AND expires_at > now() FOR UPDATE`. No match answers `CHALLENGE_CLOSED`; the answer is the same for an unknown id, a wrong handle and an expired flow.
-- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`), and closes the flow's open challenges (§2.3).
+- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`, `identifier_taken`), and closes the flow's open challenges (§2.3).
 
 The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) are in TDD-01 §4.
 
@@ -52,7 +52,7 @@ The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) 
 1. Compute the MAC of the input and compare it in constant time with `secret_mac`.
 2. Under the challenge row lock, increment `attempts` with `UPDATE … SET attempts = attempts + 1 WHERE id = $1 AND closed_at IS NULL AND attempts < max_attempts RETURNING attempts` (I-4).
 3. On a wrong code, answer `CODE_INVALID` with `attempts_left`. At `max_attempts`, close the challenge (`exhausted`: no reason is stored; a challenge closed unconsumed with `attempts = max_attempts` is exhausted) and answer `CHALLENGE_CLOSED`.
-4. Count the failure against the account's second-factor failures (TDD-07).
+4. For a resume code (§4), a reset step-up code (§6) and a phone-change code (§7.3), count the wrong code against the account's second-factor failures too (L-11, TDD-07 §3). A code of `/v1/registrations/{flowId}/verify` does not count there: its challenge's attempts and L-12 bound it.
 
 A **link token** is found by `secret_mac = sha256(token)` through the unique index, so there is no attempt counter: a wrong token simply matches nothing.
 
@@ -243,7 +243,7 @@ after the first factor alone or after the second:
       - decide the proof again; a different one is `CHALLENGE_CLOSED`;
       - store the hash;
       - consume the challenge and complete the flow;
-      - cancel the account's open `sign_in` flows (`password_changed`): each passed the old password;
+      - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
       - revoke every session and clear the sign-in throttles (TDD-07 §4);
       - leave the status and the TOTP factor unchanged;
       - send the `notice_password_changed` notice with `how: reset` (TDD-06 §7);
@@ -256,21 +256,29 @@ after the first factor alone or after the second:
 
 `POST /v1/me/email-changes` (`current_password`, `second_factor` when the account has TOTP, `new_email`), with a full session:
 
-1. Reauthenticate (TDD-03 §5).
-2. Normalise. The new value must differ from the current email and must not be another account's verified email (`IDENTIFIER_TAKEN`).
+1. The session's client must have a `link_base_url`, else `VALIDATION_FAILED` (without `errors`): no link could be sent. Normalise the value (`IDENTIFIER_NOT_ALLOWED`). Check L-8, once per message (two for `required`). None of these depends on the password, so they say nothing about it.
+2. Reauthenticate (TDD-03 §5).
 3. `[tx]`:
-   - open an `email_change` flow with `confirm_old` from configuration;
-   - open an `email_change_new` challenge (`target_value`, `target_bidx` = the new value), and, if `required`, an `email_change_old` challenge on the current identifier, and send them;
-   - if `notify`, send the old address the `email_change_requested` notice.
-4. Answer `202` with `flow_id`.
+   - the new value must differ from the current email (`VALIDATION_FAILED` on `new_email`, `not_allowed`) and must not be another account's verified email (`IDENTIFIER_TAKEN`). Both are answered only after the second factor has passed;
+   - open an `email_change` flow with `confirm_old` from configuration, or `notify` when the account has no current email, for as long as its links live;
+   - open an `email_change_new` challenge (`target_value`, `target_bidx` = the new value), and, if `required`, an `email_change_old` challenge on the current identifier, and send them all or none: a send that L-7 or L-9 refuses rolls everything back, so a previous change stays open;
+   - if `notify`, send the old address, when there is one, the `email_change_requested` notice.
+4. Answer `202` with `flow_id` and `expires_at`.
 
-**Confirming** a link (`POST /v1/verification-links/confirm`) marks its side. When the flow's
-requirement is met, `[tx]`:
-- retire the old identifier;
-- insert the new one, current and verified. The unique index decides a race (`IDENTIFIER_TAKEN`);
+**Confirming** a link (`POST /v1/verification-links/confirm`) consumes it and marks its side, `[tx]`.
+The account must be `active`; under `required`, the old address must still be its current email.
+Otherwise the answer is `CHALLENGE_CLOSED` and nothing is written. The answer's `complete` says
+whether the change applied. When the flow's requirement is met, in the same transaction:
+- retire the old identifier, if any;
+- insert the new one, current and verified;
 - complete the flow;
 - send the `identifier_changed` notice to the **old** address (resolved as retired, TDD-06 §7);
-- emit `account.identifier_changed`.
+- emit `account.identifier_changed`, without `previous_identifier_id` when there was no old one.
+
+**Losing a race.** The unique index decides whether another account has verified the value
+meanwhile. If so, the retirement and the insertion are rolled back to a savepoint, so the old
+identifier stays current; the challenge stays consumed, the flow is cancelled (`identifier_taken`),
+and the answer is `IDENTIFIER_TAKEN`. The person starts again with another value.
 
 ### 7.2 Email, by support
 
@@ -282,13 +290,15 @@ applies. The audit records the caller and the actor.
 ### 7.3 Phone
 
 1. `POST /v1/me/phone-changes` (`current_password`, `second_factor` when the account has TOTP, `new_phone`):
-   - reauthenticate and normalise; the new value must not be another account's verified phone;
-   - `[tx]`: open a `phone_change` flow with a `phone_change` challenge to the new number, sent;
-   - answer `202` with `flow_id` and `handle`.
-2. `POST /v1/me/phone-changes/{flowId}/verify` (`handle`, `code`). On success, `[tx]`:
-   - retire the old phone and insert the new one, verified;
-   - send the account's email the `identifier_changed` notice;
+   - normalise and check L-8, then reauthenticate, as §7.1 does;
+   - `[tx]`: the new value must differ from the current phone and not be another account's verified phone, as in §7.1; open a `phone_change` flow with a `phone_change` challenge to the new number, sent. A refused send rolls everything back;
+   - answer `202` with `flow_id`, `handle` and `expires_at`.
+2. `POST /v1/me/phone-changes/{flowId}/verify` (`handle`, `code`), with a full session of the flow's account, any of them; another account's flow is `CHALLENGE_CLOSED`. L-11 is checked before the code. A wrong code counts on the challenge (I-4), the flow (L-10) and the account (L-11). On success, `[tx]`:
+   - retire the old phone, if any, and insert the new one, verified. A lost race ends as in §7.1;
+   - complete the flow;
+   - send the account's email the `identifier_changed` notice (the old phone, when the deployment has no email type);
    - emit `account.identifier_changed`.
+3. `POST /v1/me/phone-changes/{flowId}/resend` (`handle`), with the same session rule: §2.4's resend, to the flow's number.
 
 A support-driven phone change works like §7.2, with an OTP to the new number that the person enters
 on a page the product shows.
@@ -341,7 +351,7 @@ Answer `204`. No notice is sent: the product decides how to tell the person.
 | Complete | `VERIFICATION_INCOMPLETE`, `CHALLENGE_CLOSED` |
 | Sign in | `INVALID_CREDENTIALS`, `SIGN_IN_DELAYED`, `REGISTRATION_INCOMPLETE`, `ACCOUNT_RESTRICTED`, `ROLE_NOT_PERMITTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Reset | `CHALLENGE_CLOSED`, `CODE_INVALID`, `PASSWORD_REJECTED`, `RATE_LIMITED` |
-| Changes | `REAUTHENTICATION_REQUIRED`, `ACCOUNT_RESTRICTED`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `CODE_INVALID`, `CHALLENGE_CLOSED` |
+| Changes | `VALIDATION_FAILED`, `REAUTHENTICATION_REQUIRED`, `ACCOUNT_RESTRICTED`, `SIGN_IN_DELAYED`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `CODE_INVALID`, `CHALLENGE_CLOSED`, `RESEND_TOO_SOON`, `RATE_LIMITED` |
 
 ## 11. Implementation guidelines *(guideline)*
 

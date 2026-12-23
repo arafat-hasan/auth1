@@ -71,8 +71,8 @@ channels:
   account_identifier_changed:
     address: account.identifier_changed
     title: account.identifier_changed
-    description: An email or phone change applied, by the account or through support. The previous identifier
-      is no longer current.
+    description: An email or phone change applied, by the account or through support. The previous identifier,
+      if any, is no longer current.
     messages:
       account_identifier_changed_v1:
         $ref: '#/components/messages/account_identifier_changed_v1'
@@ -318,8 +318,8 @@ operations:
   publish_account_identifier_changed:
     action: send
     title: Publish account.identifier_changed
-    summary: An email or phone change applied, by the account or through support. The previous identifier
-      is no longer current.
+    summary: An email or phone change applied, by the account or through support. The previous identifier,
+      if any, is no longer current.
     channel:
       $ref: '#/channels/account_identifier_changed'
     messages:
@@ -740,8 +740,8 @@ components:
     account_identifier_changed_v1:
       name: account.identifier_changed
       title: account.identifier_changed v1
-      summary: An email or phone change applied, by the account or through support. The previous identifier
-        is no longer current.
+      summary: An email or phone change applied, by the account or through support. The previous identifier,
+        if any, is no longer current.
       traits:
       - $ref: '#/components/messageTraits/cloudEvent'
       payload:
@@ -760,7 +760,6 @@ components:
               - account_id
               - identifier_type
               - identifier_id
-              - previous_identifier_id
               - actor
               properties:
                 account_id:
@@ -773,6 +772,7 @@ components:
                 previous_identifier_id:
                   type: string
                   format: uuid
+                  description: Absent when the account had no current identifier of the type.
                 actor:
                   $ref: '#/components/schemas/Actor'
       examples:

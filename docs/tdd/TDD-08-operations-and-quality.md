@@ -146,6 +146,7 @@ links:
   invitation_ttl: 72h
 flows:
   pending_registration_ttl: 24h
+  phone_change_ttl: 15m
 recovery:
   via: email
   sms_step_up: false                   # SMS code for accounts without TOTP that have a verified phone (SDD D-10)

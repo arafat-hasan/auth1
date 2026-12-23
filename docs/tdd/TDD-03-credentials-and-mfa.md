@@ -63,7 +63,7 @@ CPU, with `max_concurrent × memory` within the pod's memory limit plus headroom
 3. `[tx]`:
    - verify the second factor (§5.1), then answer a rejected policy, rolling back;
    - store the hash and `changed_at`;
-   - cancel the account's open `sign_in` flows (`password_changed`): each passed the old password;
+   - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
    - revoke every session except the current one;
    - send the `notice_password_changed` notice with `how: changed`;
    - emit `account.password_changed`.

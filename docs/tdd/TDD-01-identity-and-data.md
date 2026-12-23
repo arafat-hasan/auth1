@@ -187,7 +187,7 @@ CREATE TABLE flows (
     expires_at    timestamptz NOT NULL,
     completed_at  timestamptz,
     cancelled_at  timestamptz,
-    close_reason  text,                                         -- replaced, expired, account_closed, attempts, password_changed
+    close_reason  text,                                         -- replaced, expired, account_closed, attempts, password_changed, identifier_taken
     created_at    timestamptz NOT NULL,
     CHECK ((completed_at IS NULL AND cancelled_at IS NULL) OR pending_secret IS NULL)
 );
