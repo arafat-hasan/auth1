@@ -60,13 +60,14 @@ func (d MyTOTPDeps) missing() []string {
 // MyTOTPOptions are the settings of the account's own TOTP operations from configuration.
 type MyTOTPOptions struct {
 	TOTP    EnrolmentOptions
-	FlowTTL time.Duration // mfa.replacement_flow_ttl: how long a replacement may be confirmed
+	FlowTTL time.Duration // mfa.replacement_flow_ttl: how long a new authenticator may be confirmed
 }
 
-// MyTOTP is what an account with a confirmed TOTP factor does to it itself: replace the
-// authenticator (TDD-03 §5.2) and regenerate the recovery codes (§5.3). Without one, both are
-// MFA_STATE_INVALID. Neither emits an event: the account's state does not change. No secret, URI,
-// handle or code goes into an error, an audit entry or a log (G-6).
+// MyTOTP is what a signed-in account does to its own TOTP factor: enable it (TDD-03 §4.2), replace
+// the authenticator (§5.2) and regenerate the recovery codes (§5.3). Enabling it when it is on, or
+// the others when it is off, is MFA_STATE_INVALID. Only enabling emits an event: the others do not
+// change the account's state. No secret, URI, handle or code goes into an error, an audit entry or
+// a log (G-6).
 type MyTOTP struct {
 	d   MyTOTPDeps
 	kit *totpKit
@@ -91,6 +92,7 @@ func NewMyTOTP(d MyTOTPDeps, o MyTOTPOptions) (*MyTOTP, error) {
 
 // The audit actions of the account's own TOTP operations.
 const (
+	auditMFAEnrolStart    = "mfa.enrol_start"
 	auditMFAReplaceStart  = "mfa.replace_start"
 	auditMFAReplace       = "mfa.replace"
 	auditMFARecoveryCodes = "mfa.recovery_codes"
@@ -108,6 +110,182 @@ func needsTOTP(hasTOTP bool) error {
 		return nil
 	}
 	return &domain.Error{Code: domain.CodeMFAStateInvalid, Detail: "The account has no authenticator set up."}
+}
+
+// needsNoTOTP refuses an account with a confirmed TOTP factor.
+func needsNoTOTP(hasTOTP bool) error {
+	if !hasTOTP {
+		return nil
+	}
+	return &domain.Error{Code: domain.CodeMFAStateInvalid, Detail: "The account has an authenticator set up already."}
+}
+
+// Enable reauthenticates the caller and starts self-service enrolment (TDD-03 §4.2 step 1, POST
+// /v1/me/totp): it stores a new secret as the account's unconfirmed factor, replacing an earlier
+// unconfirmed one, and answers it. An account with TOTP on is refused before the password is
+// verified: its reauthentication would need a second factor. Nothing changes at sign-in until
+// ConfirmEnable.
+func (m *MyTOTP) Enable(ctx context.Context, cur CurrentSession, p ReauthProof, meta RequestMeta) (TOTPSetup, error) {
+	passed, err := m.d.Reauth.Password(ctx, ReauthRequest{Current: cur, Proof: p, Meta: meta,
+		Action: auditMFAEnrolStart, Require: needsNoTOTP})
+	if err != nil {
+		return TOTPSetup{}, err
+	}
+	secret, err := mfa.NewSecret(m.d.Rand)
+	if err != nil {
+		return TOTPSetup{}, fmt.Errorf("%s: %w", auditMFAEnrolStart, err)
+	}
+	defer clear(secret)
+	var label string
+	err = m.d.Reauth.Do(ctx, passed, func(ctx context.Context, in Reauthenticated) (answer, err error) {
+		if label, err = m.kit.label(ctx, in.Account); err != nil {
+			return nil, err
+		}
+		if ok, err := m.d.Accounts.StartTOTP(ctx, in.Account.ID, secret); err != nil {
+			return nil, err
+		} else if !ok {
+			return needsNoTOTP(true), nil
+		}
+		return nil, nil
+	})
+	if err != nil {
+		return TOTPSetup{}, err
+	}
+	return m.kit.setup(label, secret), nil
+}
+
+// ConfirmTOTP confirms self-service enrolment with a first code (POST /v1/me/totp/confirm). It
+// formats and logs without its code.
+type ConfirmTOTP struct {
+	Code flow.Secret
+	Meta RequestMeta
+}
+
+// String describes the command without its code.
+func (ConfirmTOTP) String() string { return "ConfirmTOTP{}" }
+
+// GoString is String.
+func (c ConfirmTOTP) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c ConfirmTOTP) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c ConfirmTOTP) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// ConfirmEnable turns TOTP on (TDD-03 §4.2 step 2) and returns the recovery codes as shown, in this
+// answer only. In order: the Origin; L-12; the account's status; L-11. The recovery codes are
+// drawn, then one transaction locks the account, checks the status, the session and L-11 again and
+// confirms the unconfirmed factor (totpKit.confirm: the notice, account.mfa_enrolled via
+// self_service), and audits. TOTP on already is MFA_STATE_INVALID; no unconfirmed secret, or one
+// older than FlowTTL, is CHALLENGE_CLOSED; neither counts. A wrong code rolls back and counts in
+// the account (L-11) alone: there is no flow. Any live session of the account may confirm; every
+// session stays as it signed in.
+func (m *MyTOTP) ConfirmEnable(ctx context.Context, cur CurrentSession, cmd ConfirmTOTP) (RecoveryCodes, error) {
+	const op = auditMFAEnrol
+	entry := AuditEntry{AccountID: cur.AccountID, ActorKind: ActorAccount, ActorID: cur.AccountID.String(),
+		Action: op, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: cmd.Meta.IP,
+		Details: map[string]any{"via": MFAEnrolledViaSelfService}}
+	if err := m.precheck(ctx, cur, cmd.Meta, entry, op); err != nil {
+		return nil, err
+	}
+	shown, codes, err := m.kit.recoveryCodes(cur.AccountID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	err = m.confirmed(ctx, entry, op, nil, func(ctx context.Context) (skip NoticeSkip, answer, err error) {
+		a, answer, err := m.d.Reauth.lockCaller(ctx, cur)
+		if err != nil || answer != nil {
+			return "", answer, err
+		}
+		if err := m.d.Factors.Limited(a); err != nil {
+			return "", err, nil
+		}
+		f, err := m.d.Accounts.TOTPFactor(ctx, a.ID)
+		if hasCode(err, domain.CodeNotFound) {
+			return "", challengeClosed(), nil
+		} else if err != nil {
+			return "", nil, err
+		}
+		defer clear(f.Secret)
+		if f.ConfirmedAt != nil {
+			return "", needsNoTOTP(true), nil
+		}
+		if !m.d.Clock.Now().Before(f.CreatedAt.Add(m.ttl)) {
+			return "", challengeClosed(), nil
+		}
+		skip, err = m.kit.confirm(ctx, a, f.Secret, cmd.Code, codes, MFAEnrolledViaSelfService)
+		return skip, nil, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return shown, nil
+}
+
+// precheck is what a confirmation checks before its transaction: L-12, not audited, the account's
+// status and L-11, whose refusals are, as entry. The Origin comes first.
+func (m *MyTOTP) precheck(ctx context.Context, cur CurrentSession, meta RequestMeta, entry AuditEntry, op string) error {
+	fail := func(err error) error { return refuse(ctx, m.d.Audit, m.d.Logger, entry, op, err) }
+	if err := m.d.Reauth.checkOrigin(cur, meta); err != nil {
+		return fail(err)
+	}
+	if err := m.d.Limits.CheckIP(ctx, RuleVerifyIP, meta.IP); err != nil {
+		return err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	return m.checkAccount(ctx, cur, entry, op)
+}
+
+// checkAccount refuses, on an unlocked read, an account without full access or at L-11.
+func (m *MyTOTP) checkAccount(ctx context.Context, cur CurrentSession, entry AuditEntry, op string) error {
+	a, err := m.d.Accounts.Get(ctx, cur.AccountID)
+	if hasCode(err, domain.CodeNotFound) {
+		return tokenInvalid() // purged since the middleware's check: no account to audit
+	} else if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if err = fullAccess(a.Status); err == nil {
+		err = m.d.Factors.Limited(a)
+	}
+	if err != nil {
+		return refuse(ctx, m.d.Audit, m.d.Logger, entry, op, err)
+	}
+	return nil
+}
+
+// confirmed runs a confirmation, step, and its success audit in one transaction. A refusal, step's
+// answer, rolls back and is audited; errWrongCode rolls back and counts in the account and, when
+// there is one, the flow f.
+func (m *MyTOTP) confirmed(ctx context.Context, entry AuditEntry, op string, f *flow.Flow, step func(ctx context.Context) (skip NoticeSkip, answer, err error)) error {
+	var answer error
+	err := m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		var (
+			skip NoticeSkip
+			err  error
+		)
+		if skip, answer, err = step(ctx); err != nil {
+			return err
+		} else if answer != nil {
+			return errRefused
+		}
+		if skip != "" {
+			entry.Details["notice_skipped"] = string(skip)
+		}
+		return m.d.Audit.Write(ctx, entry)
+	})
+	switch {
+	case err == nil:
+		return nil
+	case err == errWrongCode: //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		failure, ferr := m.d.Factors.Fail(ctx, entry.AccountID, f)
+		if ferr != nil {
+			return fmt.Errorf("%s: %w", op, ferr)
+		}
+		answer = m.d.Factors.Answer(failure, f != nil)
+	case err != errRefused: //nolint:errorlint // as above
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return refuse(ctx, m.d.Audit, m.d.Logger, entry, op, answer)
 }
 
 // TOTPReplacement is a started replacement: its flow, the handle (returned once, stored as its
@@ -224,50 +402,12 @@ func (m *MyTOTP) ConfirmReplacement(ctx context.Context, cur CurrentSession, cmd
 		return fail(challengeClosed())
 	}
 	entry.Details["flow_id"], entry.Details["kind"] = f.ID.String(), string(f.Kind)
-	a, err := m.d.Accounts.Get(ctx, cur.AccountID)
-	if hasCode(err, domain.CodeNotFound) {
-		return tokenInvalid() // purged since the middleware's check: no account to audit
-	} else if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
+	if err := m.checkAccount(ctx, cur, entry, op); err != nil {
+		return err
 	}
-	if err := fullAccess(a.Status); err != nil {
-		return fail(err)
-	}
-	if err := m.d.Factors.Limited(a); err != nil {
-		return fail(err)
-	}
-
-	var answer error
-	err = m.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
-		var (
-			skip NoticeSkip
-			err  error
-		)
-		skip, answer, err = m.replace(ctx, cur, f, cmd.Code)
-		if err != nil {
-			return err
-		} else if answer != nil {
-			return errRefused
-		}
-		if skip != "" {
-			entry.Details["notice_skipped"] = string(skip)
-		}
-		return m.d.Audit.Write(ctx, entry)
+	return m.confirmed(ctx, entry, op, &f, func(ctx context.Context) (NoticeSkip, error, error) {
+		return m.replace(ctx, cur, f, cmd.Code)
 	})
-	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
-		failure, ferr := m.d.Factors.Fail(ctx, f.AccountID, &f)
-		if ferr != nil {
-			return fmt.Errorf("%s: %w", op, ferr)
-		}
-		return fail(m.d.Factors.Answer(failure, true))
-	}
-	if err == errRefused { //nolint:errorlint // as above
-		return fail(answer)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
-	}
-	return nil
 }
 
 // replace is ConfirmReplacement's transaction but for the audit. skip is why the notice was not
