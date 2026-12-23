@@ -998,7 +998,7 @@ The other flows are in TDD-02 and TDD-03.
 | `IDENTIFIER_TAKEN` | 409 | The value is another account's verified identifier | No |
 | `VERIFICATION_INCOMPLETE` | 409 | A registration was completed before every required identifier was verified | No |
 | `CODE_INVALID` | 400 | Wrong OTP, TOTP or recovery code; `attempts_left` | No |
-| `CHALLENGE_CLOSED` | 410 | The code, link or flow is used, expired or out of attempts | No. Start again |
+| `CHALLENGE_CLOSED` | 410 | The code, link or flow is used, expired or out of attempts, or there is nothing to confirm | No. Start again |
 | `RESEND_TOO_SOON` | 429 | A new code was asked for before `retry_after` | Yes, after `retry_after` |
 | `INVALID_CREDENTIALS` | 401 | Wrong identifier or password, or a deleted account | No |
 | `SIGN_IN_DELAYED` | 429 | Too many failures; `retry_after` | Yes, after `retry_after` |
@@ -1250,4 +1250,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.13 | 2026-10-30 | D-16: a display-name reference, `auth1:display-name:<account id>`, so the invitation can carry the display name without a plain personal value in the outbox; before, TDD-06 §7 called it a reference but none was defined. `api/openapi.yaml` names the reference forms |
 | 0.14 | 2026-12-21 | §10: `ORIGIN_NOT_ALLOWED` (403) answers a state-changing browser request refused by the `Origin` rules of TDD-04 §4.2; before, no code was named. `api/openapi.yaml` lists `403` on every state-changing browser operation, and the refresh and sign-out `401` (`SessionInvalid`) declares the cookie it clears (TDD-04 §4.1) |
 | 0.15 | 2026-12-22 | §10: `STATUS_TRANSITION_INVALID` also answers a role change on a `pending` or `deleted` account; before, no code was named for it |
-| 0.16 | 2026-12-23 | I-16 is about the sessions *created* while TOTP is on: enabling it leaves the existing ones as they signed in (TDD-03 §4.2); before, the two contradicted each other. D-8: removing or resetting MFA also ends the sign-ins waiting for their second step (for the reset, TDD-03 §6 said so already), and removing names the session revocation. `api/openapi.yaml` lists `410` on `confirmTotpEnrolment` |
+| 0.16 | 2026-12-23 | I-16 is about the sessions *created* while TOTP is on: enabling it leaves the existing ones as they signed in (TDD-03 §4.2); before, the two contradicted each other. D-8: removing or resetting MFA also ends the sign-ins waiting for their second step (for the reset, TDD-03 §6 said so already), and removing names the session revocation. §10: `CHALLENGE_CLOSED` also answers a confirmation with nothing to confirm. `api/openapi.yaml` lists `410` on `confirmTotpEnrolment` |

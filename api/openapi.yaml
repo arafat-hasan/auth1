@@ -1571,7 +1571,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Gone:
-      description: '`CHALLENGE_CLOSED`: the code, link or flow is used, expired or out of attempts'
+      description: '`CHALLENGE_CLOSED`: the code, link or flow is used, expired or out of attempts, or there is nothing to confirm'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

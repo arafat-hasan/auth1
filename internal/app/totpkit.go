@@ -160,16 +160,16 @@ func eraseMFA(ctx context.Context, accounts Accounts, flows Flows, accountID uui
 // confirm confirms the account's unconfirmed factor, whose secret is given, with a first code
 // (TDD-03 §4), in the caller's transaction under its account lock: the factor is confirmed at the
 // code's step (I-19), codes become the recovery codes, and the notice and account.mfa_enrolled are
-// written. A code that does not match, or of a step used already, is errWrongCode, for the caller
-// to roll back and count. skip is why no notice was sent.
+// written. A code that does not match is errWrongCode, for the caller to roll back and count. skip is why no notice was sent.
 func (k *totpKit) confirm(ctx context.Context, a account.Account, secret []byte, code flow.Secret, codes []account.RecoveryCode, via MFAEnrolledVia) (skip NoticeSkip, err error) {
 	now := k.clock.Now()
 	step, ok := mfa.Match(secret, code, now, k.skew)
 	if !ok {
 		return "", errWrongCode
 	}
-	// ConfirmTOTP is conditional on last_step (I-19); StartTOTP cleared it, so under the lock a
-	// refusal here is a step already used, counted as a wrong code.
+	// ConfirmTOTP is conditional on an unconfirmed factor and on last_step (I-19). The caller saw the
+	// first under the lock and StartTOTP cleared the second, so no refusal is expected here; one
+	// would count as a wrong code.
 	if ok, err := k.accounts.ConfirmTOTP(ctx, a.ID, step); err != nil {
 		return "", err
 	} else if !ok {

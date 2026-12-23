@@ -149,7 +149,7 @@ CREATE TABLE password_credentials (
 CREATE TABLE totp_factors (
     account_id    uuid PRIMARY KEY REFERENCES accounts (id),
     secret        bytea NOT NULL,                               -- enc
-    confirmed_at  timestamptz,                                  -- null while enrolling or replacing
+    confirmed_at  timestamptz,                                  -- null while enrolling
     last_step     bigint,                                       -- I-19
     created_at    timestamptz NOT NULL
 );

@@ -85,7 +85,7 @@ func TestSecondFactorLimited(t *testing.T) {
 
 // TestSecondFactorAnswerRetryAfter: a failure that takes the account past L-11 is RATE_LIMITED
 // for the rest of the window it counted in, as Limited answers, and for the whole window only
-// when the window's start is unknown.
+// when the window's start is unknown; with a flow or without one.
 func TestSecondFactorAnswerRetryAfter(t *testing.T) {
 	t.Parallel()
 	f, err := app.NewSecondFactor(secondFactorDeps(fakes.NewClock(now)), secondFactorOpts)
@@ -100,12 +100,14 @@ func TestSecondFactorAnswerRetryAfter(t *testing.T) {
 		"start unknown":  {time.Time{}, time.Hour},
 		"start ahead":    {now.Add(time.Minute), time.Hour},
 	} {
-		err := f.Answer(app.FactorFailure{Count: 11, Attempts: 1, Since: c.since}, true)
-		var de *domain.Error
-		if !errors.As(err, &de) || de.Code != domain.CodeRateLimited {
-			t.Errorf("%s: %v, want RATE_LIMITED", name, err)
-		} else if de.RetryAfter != c.want {
-			t.Errorf("%s: retry after %v, want %v", name, de.RetryAfter, c.want)
+		for _, inFlow := range []bool{true, false} {
+			err := f.Answer(app.FactorFailure{Count: 11, Attempts: 1, Since: c.since}, inFlow)
+			var de *domain.Error
+			if !errors.As(err, &de) || de.Code != domain.CodeRateLimited {
+				t.Errorf("%s, in a flow %t: %v, want RATE_LIMITED", name, inFlow, err)
+			} else if de.RetryAfter != c.want {
+				t.Errorf("%s, in a flow %t: retry after %v, want %v", name, inFlow, de.RetryAfter, c.want)
+			}
 		}
 	}
 }
