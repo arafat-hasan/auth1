@@ -16,6 +16,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
 // IdentifierChangeDeps are the ports the identifier changes use. Every field is required.
@@ -211,4 +212,73 @@ func sendRefusal(err error) (answer, failure error) {
 		return err, nil
 	}
 	return nil, err
+}
+
+// finish applies the change that the locked, open flow f confirmed and completes f. When another
+// account has taken the value meanwhile, answer is IDENTIFIER_TAKEN: f is cancelled, the account
+// keeps its old identifier, and the caller commits. What changed goes into details, for the audit.
+// It does not ask who started or confirmed the change: actor is who the event names.
+func (c *IdentifierChange) finish(ctx context.Context, a account.Account, f flow.Flow, idType, value string, actor EventActor, details map[string]any) (answer, err error) {
+	answer, err = c.apply(ctx, a, idType, value, actor, details)
+	if err != nil {
+		return nil, err
+	}
+	if answer != nil {
+		return answer, c.d.Flows.Cancel(ctx, f.ID, flow.CloseIdentifierTaken)
+	}
+	return nil, c.d.Flows.Complete(ctx, f.ID)
+}
+
+// apply makes value the verified, current identifier of type idType of the locked account a: it
+// retires the old one, if any, emits account.identifier_changed and sends the notice. The unique
+// index decides whether another account holds the value (I-1); IDENTIFIER_TAKEN undoes the
+// retirement alone, under a savepoint, so the transaction goes on with the old one current.
+func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType, value string, actor EventActor, details map[string]any) (answer, err error) {
+	old, err := c.current(ctx, a.ID, idType)
+	if err != nil {
+		return nil, err
+	}
+	data := IdentifierChanged{AccountID: a.ID, IdentifierType: idType, IdentifierID: c.d.IDs.New(), Actor: actor}
+	err = c.d.Savepoints.Savepoint(ctx, func(ctx context.Context) error {
+		if old != nil { // first: one current identifier per type (I-2)
+			if err := c.d.Accounts.RetireIdentifier(ctx, old.ID); err != nil {
+				return err
+			}
+		}
+		return c.d.Accounts.AddIdentifier(ctx, a.ID, account.NewIdentifier{ID: data.IdentifierID, Type: idType, Value: value, Verified: true})
+	})
+	if hasCode(err, domain.CodeIdentifierTaken) && !errors.Is(err, ErrSavepointRollback) {
+		return err, nil
+	} else if err != nil {
+		return nil, err
+	}
+	details["identifier_type"], details["identifier_id"] = idType, data.IdentifierID.String()
+	if old != nil {
+		data.PreviousIdentifierID = &old.ID
+		details["previous_identifier_id"] = old.ID.String()
+	}
+	if err := c.d.Outbox.Event(ctx, EventIdentifierChanged, a.ID, data); err != nil {
+		return nil, err
+	}
+	skip, err := c.notifyChanged(ctx, a, idType, old)
+	if skip != "" {
+		details["notice_skipped"] = string(skip)
+	}
+	return nil, err
+}
+
+// notifyChanged sends the identifier_changed notice (TDD-06 §7): an email change's to the old
+// address, a phone change's to the account's email. A deployment with no email type tells the old
+// phone. With no old address, there is nobody to tell but the one who just confirmed the new one.
+func (c *IdentifierChange) notifyChanged(ctx context.Context, a account.Account, idType string, old *account.Identifier) (NoticeSkip, error) {
+	email := (identifier.Email{}).Name()
+	n := Notice{Purpose: message.NoticeIdentifierChanged,
+		Variables: map[string]any{"type": idType, "occurred_at": c.d.Clock.Now().Format(time.RFC3339)}}
+	if _, hasEmail := c.d.Registry.Type(email); idType == email || !hasEmail {
+		if old == nil {
+			return NoticeNoRecipient, nil
+		}
+		n.To = old
+	}
+	return c.d.Notices.Send(ctx, a, n)
 }

@@ -52,6 +52,17 @@ func TestMFAEnrolledData(t *testing.T) {
 	}
 }
 
+// TestIdentifierChangedData checks app.IdentifierChanged against account.identifier_changed v1, for
+// a changed identifier and an added one, which names no previous.
+func TestIdentifierChangedData(t *testing.T) {
+	t.Parallel()
+	id, previous := uuid.New(), uuid.New()
+	for _, prev := range []*uuid.UUID{&previous, nil} {
+		checkEventData(t, app.EventIdentifierChanged, id, app.IdentifierChanged{AccountID: id, IdentifierType: "email",
+			IdentifierID: uuid.New(), PreviousIdentifierID: prev, Actor: app.AccountActor(id)})
+	}
+}
+
 // serviceActors are a calling service with and without an Auth1-Actor.
 var serviceActors = []app.EventActor{
 	app.ServiceActor(app.ServiceCaller{ID: "spiffe://cluster.local/ns/test/sa/backoffice"}),

@@ -266,7 +266,19 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
-	registration, err := newRegistration(parts, signIn)
+	ports, err := newCredentialPorts(parts)
+	if err != nil {
+		return err
+	}
+	reauth, err := newReauthentication(parts, ports)
+	if err != nil {
+		return err
+	}
+	identifierChange, err := newIdentifierChange(parts, ports, reauth)
+	if err != nil {
+		return err
+	}
+	registration, err := newRegistration(parts, signIn, identifierChange)
 	if err != nil {
 		return err
 	}
@@ -324,14 +336,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		return err
 	}
 	api.WithMySessions(mySessions)
-	ports, err := newCredentialPorts(parts)
-	if err != nil {
-		return err
-	}
-	reauth, err := newReauthentication(parts, ports)
-	if err != nil {
-		return err
-	}
 	passwordChange, err := newPasswordChange(parts, ports, reauth)
 	if err != nil {
 		return err

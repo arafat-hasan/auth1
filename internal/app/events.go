@@ -98,6 +98,17 @@ type IdentifierVerified struct {
 	Actor          EventActor `json:"actor"`
 }
 
+// IdentifierChanged is the data of account.identifier_changed: an email or phone change applied. It
+// holds no value (G-6). PreviousIdentifierID, no longer current, is nil when the account had no
+// identifier of the type.
+type IdentifierChanged struct {
+	AccountID            uuid.UUID  `json:"account_id"`
+	IdentifierType       string     `json:"identifier_type"`
+	IdentifierID         uuid.UUID  `json:"identifier_id"`
+	PreviousIdentifierID *uuid.UUID `json:"previous_identifier_id,omitempty"`
+	Actor                EventActor `json:"actor"`
+}
+
 // RegistrationExpired is the data of account.registration_expired: a registration or invitation
 // expired before it completed, its pending account's identifiers were released and the account
 // deleted (TDD-02 §2.5).

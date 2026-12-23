@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
@@ -108,4 +111,117 @@ func (c *IdentifierChange) sendEmailLinks(ctx context.Context, a account.Account
 			Outgoing: Outgoing{Account: a, Challenge: ch, IdentifierID: current.ID}})
 	}
 	return c.d.Challenges.SendAll(ctx, out)
+}
+
+// ConfirmEmailLink confirms a link of an email change (TDD-02 §7.1): Registration.ConfirmLink found
+// f and found, unlocked, counted the attempt and checked the Origin. One transaction locks the
+// account, the flow and its links (G-5) and consumes the link; once every address that must
+// confirm has, it applies the change and completes the flow. The holder of a link has no session,
+// so the account is checked here: only an active one's email changes, and with confirm_old
+// required the address asked to confirm must still be its email. Otherwise, as for a link used
+// meanwhile, the answer is CHALLENGE_CLOSED and nothing is written: the link works again if the
+// account is reinstated before it expires. IDENTIFIER_TAKEN keeps the old email, uses the link and
+// ends the flow.
+func (c *IdentifierChange) ConfirmEmailLink(ctx context.Context, f flow.Flow, found flow.ChallengeRecord, cmd ConfirmLink) (LinkConfirmed, error) {
+	const op = auditEmailChangeConfirm
+	entry := AuditEntry{AccountID: f.AccountID, ActorKind: ActorAnonymous, Action: op, IP: cmd.IP,
+		Details: map[string]any{"purpose": string(found.Purpose)}}
+	entry.withFlow(f)
+	out := LinkConfirmed{Purpose: found.Purpose, FlowID: f.ID}
+	var answer error
+	err := c.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		a, lf, links, refusal, err := c.lockEmailChange(ctx, f, found.ID)
+		if err != nil {
+			return err
+		} else if refusal != nil {
+			answer = refusal
+			return errRefused
+		}
+		if ok, err := c.d.Flows.CloseChallenge(ctx, found.ID, true); err != nil {
+			return err
+		} else if !ok {
+			answer = challengeClosed()
+			return errRefused
+		}
+		state, _ := lf.State.(flow.EmailChangeState)
+		if found.Purpose == flow.PurposeEmailChangeOld {
+			state.OldConfirmed = true
+		} else {
+			state.NewConfirmed = true
+		}
+		if err := c.d.Flows.Update(ctx, lf.ID, state, lf.Attempts); err != nil {
+			return err
+		}
+		details := map[string]any{"complete": state.Met()}
+		if state.Met() {
+			value, err := c.d.Flows.ChallengeTarget(ctx, links[flow.PurposeEmailChangeNew].ID)
+			if err != nil {
+				return err
+			}
+			// A taken value commits: the link is used and the flow ended.
+			if answer, err = c.finish(ctx, a, lf, (identifier.Email{}).Name(), value, AccountActor(a.ID), details); err != nil || answer != nil {
+				return err
+			}
+			out.Complete = true
+		}
+		e := entry // the holder of a link acts for the account
+		e.Outcome, e.ActorKind, e.ActorID = OutcomeSuccess, ActorAccount, a.ID.String()
+		e.Details = maps.Clone(entry.Details)
+		maps.Copy(e.Details, details)
+		return c.d.Audit.Write(ctx, e)
+	})
+	if err != nil && err != errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		return LinkConfirmed{}, fmt.Errorf("%s: %w", op, err)
+	}
+	if answer != nil {
+		return LinkConfirmed{}, refuse(ctx, c.d.Audit, c.d.Logger, entry, op, answer)
+	}
+	return out, nil
+}
+
+// lockEmailChange locks the account, the flow f and its links, returned by purpose, and decides
+// whether the link linkID may still be confirmed: refusal is CHALLENGE_CLOSED when not.
+func (c *IdentifierChange) lockEmailChange(ctx context.Context, f flow.Flow, linkID uuid.UUID) (a account.Account, lf flow.Flow, links map[flow.Purpose]flow.ChallengeRecord, refusal, err error) {
+	none := func(err error) (account.Account, flow.Flow, map[flow.Purpose]flow.ChallengeRecord, error, error) {
+		if err == nil || hasCode(err, domain.CodeNotFound, domain.CodeChallengeClosed) {
+			return account.Account{}, flow.Flow{}, nil, challengeClosed(), nil
+		}
+		return account.Account{}, flow.Flow{}, nil, nil, err
+	}
+	if a, err = c.d.Accounts.GetForUpdate(ctx, f.AccountID); err != nil {
+		return none(err)
+	}
+	if a.Status != account.StatusActive {
+		return none(nil)
+	}
+	if lf, err = c.d.Flows.LockFlow(ctx, f); err != nil {
+		return none(err)
+	}
+	state, ok := lf.State.(flow.EmailChangeState)
+	if !ok {
+		return none(nil)
+	}
+	challenges, err := c.d.Flows.LockChallenges(ctx, lf.ID)
+	if err != nil {
+		return none(err)
+	}
+	open := false
+	links = map[flow.Purpose]flow.ChallengeRecord{}
+	for _, ch := range challenges {
+		links[ch.Purpose] = ch
+		open = open || (ch.ID == linkID && ch.End(c.d.Clock.Now()) == flow.EndOpen)
+	}
+	if !open {
+		return none(nil)
+	}
+	if state.ConfirmOld == flow.ConfirmOldRequired {
+		current, err := c.current(ctx, a.ID, (identifier.Email{}).Name())
+		if err != nil {
+			return none(err)
+		}
+		if asked := links[flow.PurposeEmailChangeOld].IdentifierID; current == nil || asked == nil || current.ID != *asked {
+			return none(nil)
+		}
+	}
+	return a, lf, links, nil, nil
 }

@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -10,13 +11,17 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/amqp"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
+	"github.com/arafat-hasan/auth1/internal/domain/password"
+	"github.com/arafat-hasan/auth1/internal/testing/eventtest"
 )
 
 // The identifier-change tests run on the reauthentication environment: accountID holds mfaEmail
@@ -33,6 +38,7 @@ type identifierEnv struct {
 	ideps  app.IdentifierChangeDeps
 	iopts  app.IdentifierChangeOptions
 	change *app.IdentifierChange
+	reg    *app.Registration // confirms the links
 }
 
 // identifierOption changes the dependencies or options before the use case is built.
@@ -90,6 +96,17 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	}
 	var err error
 	if e.change, err = app.NewIdentifierChange(e.ideps, e.iopts); err != nil {
+		t.Fatal(err)
+	}
+	if e.reg, err = app.NewRegistration(app.RegistrationDeps{
+		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: e.ideps.Challenges, Outbox: e.ideps.Outbox,
+		Audit: e.audit, Hasher: e.hasher, Registry: e.ideps.Registry, Limits: e.deps.Limits, IDs: ids, Clock: e.clock,
+		Rand: rand.Reader, MAC: e.mac, Logger: e.ideps.Logger, SignIn: noSignIn{}, EmailChange: e.change,
+	}, app.RegistrationOptions{
+		Clients: map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}}, Origins: testOrigins,
+		Locales: []string{"en-GB"}, FlowTTL: 24 * time.Hour, Password: password.Policy{MinLength: 12, MaxLength: 128},
+		FactorLimit: account.FactorLimit{Limit: 10, Window: time.Hour},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -226,4 +243,58 @@ func (e *identifierEnv) leaksNothing(t *testing.T, errs []error, values ...strin
 			}
 		}
 	}
+}
+
+// link confirms token as an emailed link.
+func (e *identifierEnv) link(t *testing.T, token flow.Secret) (app.LinkConfirmed, error) {
+	t.Helper()
+	return e.reg.ConfirmLink(t.Context(), app.ConfirmLink{Token: token, IP: mfaIP})
+}
+
+// changedEvents returns the data of the account's account.identifier_changed events, each checked
+// against the contract.
+func (e *identifierEnv) changedEvents(t *testing.T, id uuid.UUID) []map[string]any {
+	t.Helper()
+	v := eventtest.New(t)
+	var out []map[string]any
+	for _, ev := range e.events(t, id, app.EventIdentifierChanged) {
+		data, err := json.Marshal(ev.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := amqp.Envelope(app.EventRow{ID: id, Type: app.EventIdentifierChanged, AccountID: id,
+			AccountVersion: ev.Version, Time: time.Now(), Data: data}, "/auth1", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Check(t, msg.Body)
+		out = append(out, ev.Data)
+	}
+	return out
+}
+
+// changedNotices returns the values the resolver gives the notification service for the recipients
+// of the identifier_changed notices, oldest first.
+func (e *identifierEnv) changedNotices(t *testing.T) []string {
+	t.Helper()
+	r, err := app.NewResolver(app.ResolverOptions{Store: postgres.NewDeliveryReferences(e.db, e.fc, e.ideps.Logger),
+		Audit: e.audit, Links: map[string]string{"web": "https://web.example.com"}, RetiredWindow: window, Logger: e.ideps.Logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const typ = "auth.notice_identifier_changed"
+	var rows []struct{ RequestID, Recipient string }
+	if err := e.su.NewRaw(`SELECT body->>'request_id' AS request_id, body->>'recipient' AS recipient FROM outbox
+		WHERE body->>'type' = ? ORDER BY id`, typ).Scan(t.Context(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, row := range rows {
+		res, err := r.Hook(t.Context(), app.HookRequest{RequestID: row.RequestID, Type: typ, References: []string{row.Recipient}, CallerID: "notifier"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, res.Values[row.Recipient])
+	}
+	return out
 }

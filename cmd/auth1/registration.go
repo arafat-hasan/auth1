@@ -42,8 +42,8 @@ type registrationParts struct {
 }
 
 // newRegistration builds the registration flow and resume (TDD-02 §3, §4) on PostgreSQL; signIn
-// signs in a completed registration.
-func newRegistration(p registrationParts, signIn *app.SignIn) (*app.Registration, error) {
+// signs in a completed registration, and emailChange confirms the links of email changes.
+func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.IdentifierChange) (*app.Registration, error) {
 	cfg := p.cfg
 	fc := crypto.NewFieldCrypto(p.keys.fields)
 	bidx, err := crypto.NewBlindIndex(p.keys.blindIndex)
@@ -57,11 +57,7 @@ func newRegistration(p registrationParts, signIn *app.SignIn) (*app.Registration
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	flows := postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
-	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, rand.Reader, app.ChallengeRules{
-		OTPLength: cfg.OTP.Length, MaxAttempts: cfg.OTP.MaxAttempts, OTPTTL: cfg.OTP.TTL, LinkTTL: cfg.Links.VerificationTTL,
-		Windows:  app.SendWindows{Short: cfg.OTP.ResendAfter, Long: sendWindowLong},
-		MaxShort: sendsPerShortWindow, MaxLong: cfg.OTP.MaxSendsPerHour, Cooldown: cfg.OTP.Cooldown,
-	})
+	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, rand.Reader, verificationRules(cfg))
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +69,7 @@ func newRegistration(p registrationParts, signIn *app.SignIn) (*app.Registration
 		UnitOfWork: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		Accounts:   postgres.NewAccounts(p.db, fc, bidx), Flows: flows, Challenges: challenges, Outbox: outbox,
 		Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
-		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn,
+		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn, EmailChange: emailChange,
 	}, app.RegistrationOptions{
 		Clients: clients, Origins: clientOrigins(cfg), Locales: cfg.Locales.Allowed, FlowTTL: cfg.Flows.PendingRegistrationTTL, Password: p.policy,
 		FactorLimit: account.FactorLimit{Limit: cfg.RateLimits.FactorFailures.Limit, Window: cfg.RateLimits.FactorFailures.Window},

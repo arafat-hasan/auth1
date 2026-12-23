@@ -65,6 +65,15 @@ type RegistrationDeps struct {
 	MAC        MAC
 	Logger     *slog.Logger // for what cannot be answered or audited, such as a lost audit entry
 	SignIn     SignInStepper
+	// EmailChange confirms the links of email changes, which share the endpoint of ConfirmLink.
+	EmailChange EmailChangeConfirmer
+}
+
+// EmailChangeConfirmer confirms a link of an email change (TDD-02 §7.1): *IdentifierChange. f and
+// ch are the open flow and link that ConfirmLink found, unlocked; it has counted the attempt and
+// checked the Origin.
+type EmailChangeConfirmer interface {
+	ConfirmEmailLink(ctx context.Context, f flow.Flow, ch flow.ChallengeRecord, cmd ConfirmLink) (LinkConfirmed, error)
 }
 
 // SignInStepper decides a sign-in's second step after its first factor (TDD-03 §3.4), inside the
@@ -83,7 +92,7 @@ func (d RegistrationDeps) missing() []string {
 		{"Challenges", d.Challenges == nil}, {"Outbox", d.Outbox == nil}, {"Audit", d.Audit == nil},
 		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Limits", d.Limits == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"MAC", d.MAC == nil},
-		{"Logger", d.Logger == nil}, {"SignIn", d.SignIn == nil},
+		{"Logger", d.Logger == nil}, {"SignIn", d.SignIn == nil}, {"EmailChange", d.EmailChange == nil},
 	}
 	var out []string
 	for _, f := range fields {
@@ -375,7 +384,8 @@ type ConfirmLink struct {
 }
 
 // LinkConfirmed is a confirmed link: its purpose, its flow, whether the flow needs nothing more
-// verified, and the types it still needs. A resume link also gives the flow's new handle.
+// verified, and the types it still needs, nil for an email change, whose Complete says that the
+// change applied. A resume link also gives the flow's new handle.
 type LinkConfirmed struct {
 	Purpose      flow.Purpose
 	FlowID       uuid.UUID
@@ -650,8 +660,9 @@ func (r *Registration) Resend(ctx context.Context, cmd ResendRegistration) error
 // errRefused rolls back a transaction whose answer is a refusal that must not commit.
 var errRefused = errors.New("refused")
 
-// ConfirmLink confirms an emailed link (TDD-02 §3, §4). L-12 counts the attempt first. Of the link
-// purposes, it serves verify_identifier and resume; a token of another purpose or flow kind, or one
+// ConfirmLink confirms an emailed link (TDD-02 §3, §4, §7.1). L-12 counts the attempt first. Of the
+// link purposes, it serves verify_identifier and resume itself, and gives the two of an email change
+// to EmailChangeConfirmer once the Origin is checked; a token of another purpose or flow kind, or one
 // that matches no open challenge, is CHALLENGE_CLOSED. A link has no attempt counter: a wrong
 // token matches nothing (TDD-02 §2.2). Complete says whether the flow has nothing left to verify.
 // A resume link resumes the flow as a resume code does (VerifyResume), giving its new handle.
@@ -663,7 +674,9 @@ func (r *Registration) ConfirmLink(ctx context.Context, cmd ConfirmLink) (LinkCo
 	}
 	h := sha256.Sum256(cmd.Token)
 	f, found, err := r.d.Flows.FindLink(ctx, h[:])
-	if err == nil && ((found.Purpose != flow.PurposeVerifyIdentifier && found.Purpose != flow.PurposeResume) ||
+	emailChange := err == nil && f.Kind == flow.KindEmailChange &&
+		(found.Purpose == flow.PurposeEmailChangeOld || found.Purpose == flow.PurposeEmailChangeNew)
+	if err == nil && !emailChange && ((found.Purpose != flow.PurposeVerifyIdentifier && found.Purpose != flow.PurposeResume) ||
 		(f.Kind != flow.KindRegistration && f.Kind != flow.KindInvitation)) {
 		err = challengeClosed()
 	}
@@ -674,8 +687,14 @@ func (r *Registration) ConfirmLink(ctx context.Context, cmd ConfirmLink) (LinkCo
 	if found.Purpose == flow.PurposeResume {
 		entry.Action = auditResume // a resume is audited as one, by link or by code
 	}
+	if emailChange {
+		entry.Action = auditEmailChangeConfirm
+	}
 	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
 		return LinkConfirmed{}, r.fail(ctx, entry, op, err)
+	}
+	if emailChange {
+		return r.d.EmailChange.ConfirmEmailLink(ctx, f, found, cmd)
 	}
 	var (
 		answer error
