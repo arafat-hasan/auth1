@@ -127,7 +127,7 @@ func TestPurgeSkipsLockedSession(t *testing.T) {
 		}
 		other, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
-		if n, err := e.ret.PurgeExpiredSessions(other, 90*day, 100); err != nil || n != 0 {
+		if n, err := e.ret.PurgeExpiredSessions(other, 90*day, 100); err != nil || n != 0 { //nolint:contextcheck // outside this transaction
 			t.Errorf("purge beside the lock = %d, %v; want 0 at once", n, err)
 		}
 		return nil

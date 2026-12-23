@@ -192,7 +192,7 @@ func TestPurgeAccountsSkipsLocked(t *testing.T) {
 		}
 		other, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
-		return e.uow.Do(other, func(ctx context.Context) error {
+		return e.uow.Do(other, func(ctx context.Context) error { //nolint:contextcheck // a second transaction, beside this one
 			n, err := e.ret.PurgeExpiredAccounts(ctx, 7*day, 10)
 			if n != 0 {
 				t.Errorf("purged %d locked accounts", n)

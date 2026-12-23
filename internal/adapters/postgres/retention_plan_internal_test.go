@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 )
@@ -77,24 +79,31 @@ func TestRetentionPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range retentionStatements() {
-		rows, err := db.QueryContext(t.Context(), "EXPLAIN "+s.query, (300 * 24 * time.Hour).Microseconds(), 500)
-		if err != nil {
-			t.Fatalf("%s: %v", s.name, err)
-		}
-		var plan strings.Builder
-		for rows.Next() {
-			var line string
-			if err := rows.Scan(&line); err != nil {
-				t.Fatal(err)
-			}
-			plan.WriteString(line + "\n")
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		_ = rows.Close()
-		if !strings.Contains(plan.String(), s.index) || strings.Contains(plan.String(), "Seq Scan") {
-			t.Errorf("%s: want a plan on %s with no sequential scan, got\n%s", s.name, s.index, plan.String())
+		plan := explainRetention(t, db, s.query)
+		if !strings.Contains(plan, s.index) || strings.Contains(plan, "Seq Scan") {
+			t.Errorf("%s: want a plan on %s with no sequential scan, got\n%s", s.name, s.index, plan)
 		}
 	}
+}
+
+// explainRetention is the plan of a retention statement for a batch of 500 older than 300 days.
+func explainRetention(t *testing.T, db *bun.DB, query string) string {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "EXPLAIN "+query, (300 * 24 * time.Hour).Microseconds(), 500)
+	if err != nil {
+		t.Fatalf("%v in %s", err, query)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return plan.String()
 }
