@@ -277,3 +277,27 @@ func (r *Retention) ClearAuditDetails(ctx context.Context, olderThan time.Durati
 func (r *Retention) ClearSessionUserAgents(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
 	return r.batch(ctx, "clear session user agents", clearSessionUserAgents, olderThan, limit)
 }
+
+// partitionLockTimeout bounds the wait for auth_audit's lock. Creating a partition locks the table
+// against every write, and while it waits behind a long transaction every audited request queues
+// behind it (TDD-08 §7).
+const partitionLockTimeout = "2s"
+
+// CreateAuditPartitions creates the audit partitions that are missing for this month and the next
+// months, UTC, and returns how many. It needs the caller's transaction (ErrNoTransaction), to
+// which its lock timeout is confined. With none missing it takes no lock on auth_audit.
+func (r *Retention) CreateAuditPartitions(ctx context.Context, months int) (int, error) {
+	const op = "create audit partitions"
+	t := txFrom(ctx)
+	if t == nil {
+		return 0, fmt.Errorf("%s: %w", op, ErrNoTransaction)
+	}
+	if _, err := t.tx.ExecContext(ctx, "SET LOCAL lock_timeout = '"+partitionLockTimeout+"'"); err != nil {
+		return 0, fmt.Errorf("%s: lock timeout: %w", op, err)
+	}
+	var n int
+	if err := t.tx.QueryRowContext(ctx, "SELECT auth_audit_create_partitions(?)", months).Scan(&n); err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return n, nil
+}
