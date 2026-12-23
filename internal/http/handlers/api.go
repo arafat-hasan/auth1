@@ -38,6 +38,7 @@ type API struct {
 	myTOTP         MyTOTP         // nil: the TOTP replacement and recovery-code operations answer 501
 
 	accountControl AccountControl  // nil: the account control operations answer 501
+	invitations    Invitations     // nil: the invitation operations answer 501
 	problems       *problem.Writer // renders account control's refusals
 
 	introspection  Introspection // nil: introspection answers 501
