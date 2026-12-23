@@ -786,7 +786,7 @@ paths:
       tags: [Me]
       operationId: confirmTotpEnrolment
       summary: Enable TOTP (self-service), step two
-      description: 'Confirms the secret from `POST /v1/me/totp` with a first code, enables the factor and creates the recovery codes, which are in this response only. The current session is unchanged; from the next sign-in on, every client asks for the second factor.'
+      description: 'Confirms the secret from `POST /v1/me/totp` with a first code, enables the factor and creates the recovery codes, which are in this response only. The current session is unchanged; from the next sign-in on, every client asks for the second factor. `409 MFA_STATE_INVALID` if TOTP is already on; `410 CHALLENGE_CLOSED` if there is no secret to confirm, or it was started too long ago (start again).'
       security:
         - bearer: []
       requestBody:
@@ -807,6 +807,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
