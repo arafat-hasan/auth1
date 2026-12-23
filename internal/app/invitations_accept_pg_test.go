@@ -74,13 +74,13 @@ func TestAccept(t *testing.T) {
 }
 
 // TestAcceptWithPhone: the other required identifiers are stored unverified, each with a
-// verification of its own, living as at registration and not as the invitation.
+// verification of its own, sent in the locale given, not the inviter's.
 func TestAcceptWithPhone(t *testing.T) {
 	t.Parallel()
 	e := newInviteEnv(t, true)
 	id := e.invite(t, "web", inviteEmail)
 	cmd := acceptCmd(e.token(t, id))
-	cmd.Identifiers = map[string]string{"phone": "+44 7400 123456"}
+	cmd.Identifiers, cmd.Locale = map[string]string{"phone": "+44 7400 123456"}, "de"
 	got, err := e.inv.Accept(t.Context(), cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -92,21 +92,29 @@ func TestAcceptWithPhone(t *testing.T) {
 	if !ch.Open || ch.Sends != 1 || !near(ch.TTL, challengeRules.OTPTTL) {
 		t.Errorf("phone challenge %+v; want it open, sent, for the OTP's lifetime", ch)
 	}
+	var locale string
+	if err := e.su.QueryRowContext(t.Context(), `SELECT body->>'locale' FROM outbox
+		WHERE destination = 'delivery' AND body->>'request_id' = ?`, ch.ID.String()+":1").Scan(&locale); err != nil || locale != "de" {
+		t.Errorf("the code goes in %q, %v; want de", locale, err)
+	}
 	e.checkNoPersonal(t, string(ch.Secret))
 }
 
 // TestAcceptUnsentVerification: a verification the send limits refuse stays open, unsent, for a
-// resend, and the audit names it, as at registration.
+// resend, and the audit names it, as at registration. The resend sends it, and the person completes.
 func TestAcceptUnsentVerification(t *testing.T) {
 	t.Parallel()
 	e := newInviteEnv(t, true)
 	first, second := e.invite(t, "web", inviteEmail), e.invite(t, "web", "second@example.org")
+	var unsent registration
 	for i, id := range []uuid.UUID{first, second} {
 		cmd := acceptCmd(e.token(t, id))
 		cmd.Identifiers = map[string]string{"phone": invitePhone}
-		if _, err := e.inv.Accept(t.Context(), cmd); err != nil {
+		s, err := e.inv.Accept(t.Context(), cmd)
+		if err != nil {
 			t.Fatal(err)
 		}
+		unsent = registration{flowID: s.FlowID, handle: s.Handle, accountID: id}
 		if ch := e.challenge(t, id, "verify_identifier", "phone"); !ch.Open || ch.Sends != 1-i {
 			t.Errorf("invitation %d: challenge %+v; want it open with %d sends", i, ch, 1-i)
 		}
@@ -114,6 +122,22 @@ func TestAcceptUnsentVerification(t *testing.T) {
 	a := e.audits(t, "invitation.accept")
 	if len(a) != 2 || fmt.Sprint(a[1]["unsent_types"]) != "[phone]" || a[0]["unsent_types"] != nil {
 		t.Errorf("audits = %v; want the second to name the unsent phone", a)
+	}
+	e.age(t)
+	if err := e.reg.Resend(t.Context(), app.ResendRegistration{FlowID: unsent.flowID, Handle: unsent.handle,
+		IdentifierType: "phone", IP: mfaIP}); err != nil {
+		t.Fatalf("Resend = %v", err)
+	}
+	ch := e.challenge(t, second, "verify_identifier", "phone")
+	if !ch.Open || ch.Sends != 1 {
+		t.Errorf("after the resend: challenge %+v; want it open and sent once", ch)
+	}
+	if _, err := e.reg.VerifyCode(t.Context(), app.VerifyRegistrationCode{FlowID: unsent.flowID, Handle: unsent.handle,
+		IdentifierType: "phone", Code: ch.Secret, IP: mfaIP}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.complete(t, unsent); err != nil || got.Tokens == nil {
+		t.Errorf("complete = %v; want tokens", err)
 	}
 }
 
@@ -172,6 +196,7 @@ func TestAcceptLeavesInvitationUsable(t *testing.T) {
 	}{
 		"weak password":       {func(c *app.AcceptInvitation) { c.Password = flow.Secret("short") }, "PASSWORD_REJECTED"},
 		"password with email": {func(c *app.AcceptInvitation) { c.Password = flow.Secret("grace.hopper@example.org") }, "PASSWORD_REJECTED"},
+		"password with phone": {func(c *app.AcceptInvitation) { c.Password = flow.Secret(invitePhone) }, "PASSWORD_REJECTED"},
 		"missing type":        {func(c *app.AcceptInvitation) { c.Identifiers = nil }, "VALIDATION_FAILED identifiers.phone: required"},
 		"unknown type": {func(c *app.AcceptInvitation) {
 			c.Identifiers = map[string]string{"phone": invitePhone, "username": "grace"}
@@ -226,6 +251,15 @@ func TestAcceptMisses(t *testing.T) {
 	pending := e.invite(t, "web", inviteEmail)
 	resumed := e.resume(t, pending, inviteEmail)
 	again := e.resume(t, pending, inviteEmail) // replaces the first resume's handle
+	// An open resume link of an unaccepted invitation resumes it, and never accepts it.
+	e.age(t)
+	if err := e.reg.RequestResume(t.Context(), app.RequestResume{ClientID: "web", IdentifierType: "email", Value: inviteEmail, IP: mfaIP}); err != nil {
+		t.Fatal(err)
+	}
+	resumeLink := e.challenge(t, pending, "resume", "email")
+	if !resumeLink.Open || len(resumeLink.Secret) == 0 {
+		t.Fatalf("resume challenge %+v; want it open", resumeLink)
+	}
 	// A handle that no resume gave: the email it would vouch for is not verified.
 	unproven := e.invite(t, "web", "unproven@example.org")
 	e.exec(t, "UPDATE flows SET handle_hash = ? WHERE account_id = ?", hashOf("guess"), unproven)
@@ -244,6 +278,7 @@ func TestAcceptMisses(t *testing.T) {
 		"unknown token":         acceptCmd(flow.Secret("nothing")),
 		"no token or handle":    acceptCmd(nil),
 		"registration's link":   acceptCmd(e.challenge(t, reg.accountID, "verify_identifier", "email").Secret),
+		"resume link":           acceptCmd(resumeLink.Secret),
 		"registration's handle": byHandle(reg.flowID, reg.handle),
 		"replaced handle":       byHandle(resumed.FlowID, resumed.Handle),
 		"another flow's handle": byHandle(done.FlowID, again.Handle),

@@ -229,12 +229,16 @@ func (s inviteServer) testScopeAndReplay(t *testing.T) {
 // testErrorRows: the refusals' statuses, a refused send's 429 leaving its key free (P-5), and the
 // one answer of every closed invitation.
 func (s inviteServer) testErrorRows(t *testing.T) {
-	const email = "rows@example.org"
+	const email, taken, takenPhone = "rows@example.org", "rows-taken@example.org", "+447400111005"
+	_, first := s.invited(t, "web", taken)
+	a := s.post(t, "/v1/invitations/accept", `{"token":"`+first+`","password":"`+regPassword+`","identifiers":{"phone":"`+takenPhone+`"}}`)
+	a.want(t, http.StatusOK, "")
+	s.verify(t, a.body["flow_id"].(string), a.body["handle"].(string), s.phoneCode(t, takenPhone)).want(t, http.StatusOK, "")
 	s.invite(t, inviter, "e-1", strings.Replace(inviteBody("web", email), `["user"]`, `["admin"]`, 1)).
 		want(t, http.StatusUnprocessableEntity, "VALIDATION_FAILED")
 	s.invite(t, inviter, "e-2", strings.Replace(inviteBody("web", email), `["user"]`, `["root"]`, 1)).
 		want(t, http.StatusUnprocessableEntity, "ROLE_UNKNOWN")
-	s.invite(t, inviter, "e-3", inviteBody("web", "t21-web@example.org")).want(t, http.StatusConflict, "IDENTIFIER_TAKEN")
+	s.invite(t, inviter, "e-3", inviteBody("web", taken)).want(t, http.StatusConflict, "IDENTIFIER_TAKEN")
 	id, token := s.invited(t, "web", email)
 	// links.invitation_ttl, not the 24 h of a verification link.
 	if n := s.count(t, `SELECT count(*) FROM flows f JOIN challenges c ON c.flow_id = f.id WHERE f.account_id = $1
@@ -254,7 +258,7 @@ func (s inviteServer) testErrorRows(t *testing.T) {
 		return s.post(t, "/v1/invitations/accept", `{"token":"`+tok+`","password":"`+password+`","identifiers":{"phone":"`+phone+`"}}`)
 	}
 	accept(token, "short", "+447400111004").want(t, http.StatusUnprocessableEntity, "PASSWORD_REJECTED")
-	accept(token, regPassword, "+447400111001").want(t, http.StatusConflict, "IDENTIFIER_TAKEN")
+	accept(token, regPassword, takenPhone).want(t, http.StatusConflict, "IDENTIFIER_TAKEN")
 	body := `{"token":"` + token + `","password":"` + regPassword + `","identifiers":{"phone":"+447400111004"}}`
 	s.postFrom(t, secureOrigin, "/v1/invitations/accept", body).want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
 	s.postFrom(t, webOrigin, "/v1/invitations/accept", body).want(t, http.StatusOK, "")
