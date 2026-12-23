@@ -975,6 +975,10 @@ paths:
         verifies them and calls `complete` through the registration flow endpoints, which
         activates the account with the invited roles and signs in (after enrolment, when the
         invitation's client requires MFA).
+
+        Give `token` from the invitation link or, for an invitation resumed before it was accepted,
+        `flow_id` and `handle` from the resume: exactly one of the two. A refusal leaves the
+        invitation usable.
       security: []
       requestBody:
         required: true
@@ -1285,7 +1289,11 @@ paths:
       tags: [Invitations]
       operationId: createInvitation
       summary: Invite an email to a new account with roles
-      description: 'Creates a pending account for the email, with the roles, and sends an invitation link. Refused if another account has verified the email.'
+      description: |
+        Creates a pending account for the email, with the roles, and sends an invitation link.
+        Refused if another account has verified the email, if a role is not in the catalog, or if
+        the client allows none of the roles. When the send limits refuse the message, answers
+        `429` and creates nothing; the same `Idempotency-Key` can be used again.
       x-auth1-scope: accounts:invite
       security:
         - workload: []
@@ -1309,6 +1317,8 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/hooks/delivery/resolve:
     post:
@@ -1790,7 +1800,7 @@ components:
       properties:
         flow_id: { type: string, format: uuid }
         kind: { type: string, enum: [registration, invitation] }
-        accepted: { type: boolean, description: 'For an invitation: whether it was already accepted. If not, continue with `/v1/invitations/accept`' }
+        accepted: { type: boolean, description: 'For an invitation: whether it was already accepted. If not, continue with `/v1/invitations/accept`, giving `flow_id` and `handle`' }
         handle: { $ref: '#/components/schemas/Handle' }
         pending_types:
           type: array
@@ -1824,7 +1834,8 @@ components:
       properties:
         purpose: { type: string, enum: [verify_identifier, resume, email_change_old, email_change_new] }
         flow_id: { type: string, format: uuid }
-        complete: { type: boolean, description: Whether the flow needs nothing more from links }
+        complete: { type: boolean, description: Whether the flow needs nothing more from links. False for an invitation not yet accepted }
+        accepted: { type: boolean, description: 'For a resume link of an invitation: whether it was already accepted. If not, continue with `/v1/invitations/accept`, giving `flow_id` and `handle`' }
         handle: { $ref: '#/components/schemas/Handle' }
         pending_types:
           type: array
@@ -2032,14 +2043,17 @@ components:
 
     InvitationAccept:
       type: object
-      required: [token, password]
+      required: [password]
+      description: 'Exactly one of `token`, and `flow_id` with `handle`.'
       properties:
-        token: { type: string }
+        token: { type: string, minLength: 43, maxLength: 64, description: The token of the invitation link }
+        flow_id: { type: string, format: uuid, description: The flow of a resumed invitation }
+        handle: { $ref: '#/components/schemas/Handle' }
         password: { $ref: '#/components/schemas/Password' }
         locale: { $ref: '#/components/schemas/Locale' }
         identifiers:
           type: object
-          description: A value for every identifier type the policy requires other than the invited email
+          description: A value for every identifier type the policy requires other than the invited email, and for any optional type to add. Each must be verified before completing
           additionalProperties: { type: string, minLength: 3, maxLength: 320 }
           example: { phone: '+15555550100' }
 

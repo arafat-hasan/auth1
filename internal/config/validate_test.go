@@ -101,10 +101,12 @@ func TestValidateRequired(t *testing.T) {
 		{name: "issuer not a URL", change: func(c *Config, _ string) { c.HTTP.Issuer = "https://%zz" }, want: []string{"http.issuer"}},
 		{name: "no clients", change: func(c *Config, _ string) { c.Clients = nil }, want: []string{"clients"}},
 		{name: "client without id", change: func(c *Config, _ string) { c.Clients[0].ID = "" }, want: []string{"clients[0].id"}},
+		{name: "client named as invitations are", change: func(c *Config, _ string) { c.Clients[0].ID = "invitation" }, want: []string{"clients[0].id"}},
 		{name: "client without audience", change: func(c *Config, _ string) { c.Clients[0].Audience = "" }, want: []string{"clients[0].audience"}},
 		{name: "duplicate client id", change: func(c *Config, _ string) {
 			c.Clients = append(c.Clients, c.Clients[0])
 		}, want: []string{"clients[1].id"}},
+		{name: "default locale not allowed", change: func(c *Config, _ string) { c.Locales.Default = "xx" }, want: []string{"locales.default"}},
 		{name: "no identifier policy", change: func(c *Config, _ string) { c.Identifiers = nil }, want: []string{"identifiers"}},
 
 		{name: "bootstrap emails not configured", change: func(c *Config, _ string) { c.Bootstrap.EmailsFile = NewSecretFile("") }},
@@ -400,6 +402,8 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"otp.max_sends_per_hour"}},
 		{name: "zero verification link ttl", change: func(c *Config) { c.Links.VerificationTTL = 0 },
 			want: []string{"links.verification_ttl"}},
+		{name: "zero invitation link ttl", change: func(c *Config) { c.Links.InvitationTTL = 0 },
+			want: []string{"links.invitation_ttl"}},
 		{name: "zero pending registration ttl", change: func(c *Config) { c.Flows.PendingRegistrationTTL = 0 },
 			want: []string{"flows.pending_registration_ttl"}},
 		{name: "zero database connections", change: func(c *Config) { c.Database.MaxConns = 0 },

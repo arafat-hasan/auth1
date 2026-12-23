@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
-| Date | 2026-11-02 |
-| SDD | [design.md](../design.md) 0.8: D-1, D-18, D-19, §6, §13, §14, §15 |
+| Version | 0.6 |
+| Date | 2026-12-23 |
+| SDD | [design.md](../design.md) 0.17: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -282,6 +282,13 @@ telemetry:
   may pass for the other); a repeated service client `id`; a service client with no
   `service_auth.callers` entry for its id, which could never be granted a scope; a `jwks_file` that
   is not a JWKS with a usable key (TDD-05 §2). These apply in every environment;
+- a client with the id `invitation`, the word `registered_via` and `account.registered` use for an
+  invited account. This applies in every environment;
+- a `locales.default` that is not in `locales.allowed`;
+- a `bootstrap.emails_file` with a line that is not an address the email policy accepts, naming the
+  line and never its value; or, when it has an address, no `email` identifier type, an empty
+  `bootstrap.roles` or a role outside the catalog, or no client that has a `link_base_url` and allows
+  every bootstrap role (TDD-02 §8.1). These apply in every environment;
 - an SMS method configured with `sms_budget_per_hour: 0`;
 - with `delivery.adapter: direct`:
   - no `templates_dir`, or a directory whose templates do not load (TDD-06 §8.2);
@@ -420,6 +427,7 @@ Each is a short procedure kept in `docs/runbooks/`. To be written with the imple
 **Leader election.**
 - Each leader-elected job holds a session-level `pg_try_advisory_lock(<class>, <job id>)` on a dedicated connection, one per instance for all its jobs. The class is "jobs" in ASCII, so the two-key lock never meets the migrator's.
 - A lost connection loses the lock, and another replica takes over at its next tick. The leader checks it still holds the lock before each run, and during a run every 5 s, cancelling the run when it does not; a write a run had in flight re-checks under its row locks, so a short overlap with the next leader changes nothing twice.
+- A job that runs once, at start-up, is tried again when it fails: after 5 s, then twice as long each time, up to 5 minutes, until it succeeds.
 - A run never overlaps the job's previous run: ticks missed while a run is going are dropped.
 - Every job records `auth1_job_last_success_timestamp`.
 

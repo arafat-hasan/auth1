@@ -331,11 +331,6 @@ func TestCompleteRegistrationMisses(t *testing.T) {
 			}
 			return r
 		}},
-		{"invitation", func(t *testing.T) registration {
-			r := e.verified(t, "web", "e@example.org")
-			e.exec(t, `UPDATE flows SET kind = 'invitation', state = '{"roles":["member"],"accepted":true,"pending_types":[]}' WHERE id = ?`, r.flowID)
-			return r
-		}},
 		{"sign_in handle", func(t *testing.T) registration {
 			step := e.password(t, "web", "")
 			var id uuid.UUID

@@ -83,6 +83,7 @@ func (a *API) ConfirmVerificationLink(ctx context.Context, req gen.ConfirmVerifi
 	pending := c.PendingTypes
 	out := gen.ConfirmVerificationLink200JSONResponse{
 		Purpose: gen.LinkConfirmedPurpose(c.Purpose), FlowId: c.FlowID, Complete: c.Complete, PendingTypes: &pending,
+		Accepted: c.Accepted,
 	}
 	if c.Handle != nil {
 		h := string(c.Handle)

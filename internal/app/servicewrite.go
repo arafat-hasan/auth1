@@ -54,8 +54,10 @@ type serviceWrites struct {
 // run runs op once for w's key (Idempotency.Run) and returns the response to send. op is the whole
 // operation: it locks the account first, writes its change with its events, notice and success
 // entry, and last reads its answer, if it has one. A refusal, op's or a reused key's, is audited
-// here, after the transaction, with accountID (uuid.Nil: none) and its code only. A replay and a
-// failure are not audited: the first changed nothing, the second may be retried.
+// here, after the transaction, with accountID (uuid.Nil: none) and its code only. So is one by the
+// send limits (RESEND_TOO_SOON, RATE_LIMITED), though it is stored nowhere and leaves the key free:
+// each request it refuses has its entry. A replay and a failure are not audited: the first changed
+// nothing, the second may be retried.
 func (s *serviceWrites) run(ctx context.Context, w ServiceWrite, action string, accountID uuid.UUID,
 	op func(ctx context.Context) error, render func(error) (IdempotentResponse, error),
 ) (IdempotentResponse, error) {
@@ -70,14 +72,14 @@ func (s *serviceWrites) run(ctx context.Context, w ServiceWrite, action string, 
 	switch {
 	case err == nil && refusal != nil: // stored and answered as a 4xx
 		s.refused(ctx, w, action, accountID, refusal)
-	case hasCode(err, domain.CodeIdempotencyKeyReused):
+	case hasCode(err, domain.CodeIdempotencyKeyReused, domain.CodeResendTooSoon, domain.CodeRateLimited):
 		s.refused(ctx, w, action, accountID, err)
 	}
 	return resp, err
 }
 
-// refused audits a refusal, even if the caller has hung up: op's is stored already, so a retry
-// replays it and would not audit it. An entry that cannot be written is logged, and the refusal
+// refused audits a refusal, even if the caller has hung up: a stored one is only replayed by a
+// retry, which would not audit it. An entry that cannot be written is logged, and the refusal
 // stands.
 func (s *serviceWrites) refused(ctx context.Context, w ServiceWrite, action string, accountID uuid.UUID, refusal error) {
 	var de *domain.Error

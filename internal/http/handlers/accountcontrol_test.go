@@ -76,6 +76,16 @@ func (f *fakeControl) RevokeSessions(_ context.Context, w app.ServiceWrite, id u
 // holds directory:read:identifiers.
 func controlRig(t *testing.T, c handlers.AccountControl) http.Handler {
 	t.Helper()
+	return serviceRig(t, func(api *handlers.API, pw *problem.Writer) {
+		if c != nil {
+			api.WithAccountControl(c, pw)
+		}
+	})
+}
+
+// serviceRig is controlRig with the API set up by with.
+func serviceRig(t *testing.T, with func(*handlers.API, *problem.Writer)) http.Handler {
+	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	meter := noop.NewMeterProvider().Meter("test")
 	hist, err := meter.Float64Histogram("d")
@@ -91,13 +101,11 @@ func controlRig(t *testing.T, c handlers.AccountControl) http.Handler {
 		t.Fatal(err)
 	}
 	pw := problem.New(logger)
-	if c != nil {
-		api.WithAccountControl(c, pw)
-	}
+	with(api, pw)
 	callers, err := caller.New(caller.Options{
 		Mode: caller.ModeMesh, Source: caller.SourceHeader, Header: "X-Forwarded-Client-Cert",
 		Format: caller.FormatXFCC, TrustedSidecars: []string{"127.0.0.1/32"},
-		Callers: map[string][]string{ctlCaller: {"accounts:status:write", "accounts:roles:write",
+		Callers: map[string][]string{ctlCaller: {"accounts:status:write", "accounts:roles:write", "accounts:invite",
 			"directory:read", "directory:read:identifiers"}},
 		Problems: pw, Audit: okAudit{}, Denied: denied, Logger: logger,
 	})

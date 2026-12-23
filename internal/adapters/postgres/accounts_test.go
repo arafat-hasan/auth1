@@ -152,7 +152,7 @@ func (e *accountsEnv) do(t *testing.T, fn func(ctx context.Context) error) {
 func (e *accountsEnv) newAccount(phone, email string) account.NewAccount {
 	a := account.NewAccount{
 		ID: e.ids.New(), DisplayName: "Ada Lovelace", Locale: "en-GB", RegisteredVia: "web",
-		Password: account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
+		Password: &account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
 		Roles:    []string{"member"}, GrantedBy: "system",
 	}
 	if phone != "" {
@@ -381,4 +381,25 @@ func TestI17Check(t *testing.T) {
 	}
 	// Leave the database valid for the check at cleanup.
 	e.exec(t, "UPDATE accounts SET status = 'pending' WHERE id = ?", na.ID)
+}
+
+// TestCreateWithoutPassword checks an invited account: it has no password until the invitation is
+// accepted, so it cannot be activated (I-17). An empty hash is a caller's fault, not "none".
+func TestCreateWithoutPassword(t *testing.T) {
+	t.Parallel()
+	e := accountsDB(t)
+	na := e.newAccount("", "ada@example.org")
+	na.Password = nil
+	e.create(t, na)
+	_, err := e.repo.PasswordCredential(t.Context(), na.ID)
+	checkCode(t, err, domain.CodeNotFound)
+	if err := e.repo.Activate(t.Context(), na.ID); err == nil {
+		t.Error("activation without a password succeeded")
+	}
+
+	empty := e.newAccount("", "grace@example.org")
+	empty.Password = &account.PasswordCredential{}
+	if err := e.uow.Do(t.Context(), func(ctx context.Context) error { return e.repo.Create(ctx, empty) }); err == nil {
+		t.Error("an account with an empty hash was created")
+	}
 }

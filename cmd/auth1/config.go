@@ -61,6 +61,8 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 		if registry != nil {
 			on, recoveryProblems := loadRecovery(cfg, registry)
 			problems = append(problems, recoveryProblems...)
+			_, bootstrapProblems := loadBootstrap(cfg, registry)
+			problems = append(problems, bootstrapProblems...)
 			if !on && len(recoveryProblems) == 0 {
 				warnings(cmd.ErrOrStderr()).Warn(recoveryOffWarning)
 			}

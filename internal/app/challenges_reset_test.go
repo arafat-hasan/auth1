@@ -15,7 +15,8 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
-// TestOpenResetChallenges checks the two challenges of a password reset (TDD-02 §2.3, §6): the
+// TestOpenResetChallenges checks the challenges of a password reset (TDD-02 §2.3, §6) and of an
+// invitation (§8), which is a link like the reset's. The reset: the
 // link by email, stored as its SHA-256 and living LinkTTL, and the SMS step-up code, stored as
 // its MAC and living OTPTTL.
 func TestOpenResetChallenges(t *testing.T) {
@@ -38,6 +39,12 @@ func TestOpenResetChallenges(t *testing.T) {
 		{"step-up code", func(c *app.Challenges) (flow.ChallengeRecord, error) {
 			return c.OpenResetStepUp(context.Background(), flowID, phoneID)
 		}, phoneID, flow.PurposeResetStepUp, flow.MethodSMSOTP, challengeRules.OTPTTL, testMAC{}.OTP},
+		{"invitation", func(c *app.Challenges) (flow.ChallengeRecord, error) {
+			return c.OpenInvitation(context.Background(), flowID, emailID)
+		}, emailID, flow.PurposeInvitation, flow.MethodEmailLink, challengeRules.LinkTTL, func(_ uuid.UUID, s []byte) []byte {
+			h := sha256.Sum256(s)
+			return h[:]
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -116,5 +123,28 @@ func TestSendResetMessages(t *testing.T) {
 				t.Errorf("request (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestSendInvitation checks that an invitation challenge goes as auth.invitation_link with the
+// display name's reference (TDD-06 §7), not as an email-verification link.
+func TestSendInvitation(t *testing.T) {
+	t.Parallel()
+	e := newChallengesEnv(t)
+	ch, err := e.c.OpenInvitation(context.Background(), flowID, emailID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.Send(context.Background(), acct, ch, emailID, message.Email); err != nil {
+		t.Fatal(err)
+	}
+	deadline := ch.ExpiresAt
+	want := []app.DeliveryRequest{{
+		RequestID: ch.ID.String() + ":1", Type: "auth.invitation_link", Channel: "email", Locale: acct.Locale,
+		Recipient: app.IdentifierRef(emailID.ID), Deadline: &deadline,
+		Variables: map[string]any{"link": app.LinkRef(ch.ID), "display_name": app.DisplayNameRef(acct.ID)},
+	}}
+	if diff := cmp.Diff(want, e.outbox.requests); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
 	}
 }

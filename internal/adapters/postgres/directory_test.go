@@ -52,7 +52,7 @@ func (e *directoryEnv) fixture(t *testing.T, status account.Status, roles []stri
 	t.Helper()
 	a := account.NewAccount{
 		ID: e.ids.New(), DisplayName: "Name of " + string(status), Locale: "en-GB", RegisteredVia: "web",
-		Password: account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
+		Password: &account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
 		Roles:    roles,
 	}
 	for _, typ := range []string{"email", "phone"} {

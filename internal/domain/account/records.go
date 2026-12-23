@@ -100,14 +100,15 @@ type NewIdentifier struct {
 	Verified bool
 }
 
-// NewAccount is a pending account to create, with its identifiers, password and roles.
+// NewAccount is a pending account to create, with its identifiers, password and roles. An invited
+// account has no password until its invitation is accepted (TDD-02 §8).
 type NewAccount struct {
 	ID            uuid.UUID
 	DisplayName   string
 	Locale        string
 	RegisteredVia string
 	Identifiers   []NewIdentifier
-	Password      PasswordCredential // ChangedAt is ignored: the repository stores now
+	Password      *PasswordCredential // nil for none; ChangedAt is ignored: the repository stores now
 	Roles         []string
 	GrantedBy     string // the actor granting Roles; empty when not recorded
 }

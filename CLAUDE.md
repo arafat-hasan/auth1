@@ -239,8 +239,7 @@ variables; `message.NewTypes` applies `delivery.types`, checked by `loadMessageT
 `cmd/auth1` after `Validate` (`internal/config` cannot import domain). Identifier types say their
 `Channel()`. In `internal/app`, `MessageDelivery.Send(ctx, DeliveryRow) DeliveryOutcome` (sent,
 dropped, retry, parked; the relay owns retries) and `DeliveryResolver` (TDD-06 §6) are the ports;
-`Messages` builds the requests (`ChallengeCode`, `ChallengeLink`, `Notice`; not yet the
-invitation's `display_name` reference) with references only (`IdentifierRef`, `ChallengeTargetRef`,
+`Messages` builds the requests (`ChallengeCode`, `ChallengeLink`, `InvitationLink`, `Notice`) with references only (`IdentifierRef`, `ChallengeTargetRef`,
 `SecretRef`, `LinkRef`) and exactly the purpose's variables, plain strings or integers, refusing
 anything else with `ErrMessageInvalid`; a link goes only by email; never build a
 `DeliveryRequest` by hand. `MessageDelivery` adapters always set a `DeliveryOutcome` result: the
@@ -277,7 +276,7 @@ errgroup. The serve tests use `serveEnv` (development with `capture`, since they
 
 Jobs (TDD-08 §7, TDD-02 §2.5): `internal/worker/jobs.Scheduler` (`jobs.New(Options)`, `Run`) runs
 each `jobs.Job{Name, Lock, Every, Run}` (`Lock` above 0) only on the instance that leads its lock:
-at start, then every `Every` (0: once, when first leading, retried at each check until a run
+at start, then every `Every` (0: once, when first leading, retried with a growing wait until a run
 succeeds, for bootstrap); a run is never overlapped by its own next one (missed ticks drop), is
 cancelled when `Lead`, re-checked every `CheckEvery` (5 s) and bounded by it, says false or errs,
 and records `auth1_job_last_success_timestamp{job=<Name>}` when it returns nil with the lead held.
@@ -286,7 +285,7 @@ The elector is `postgres.Leader`: session-level `pg_try_advisory_lock(postgres.J
 query (lost connection, ended ctx) or a held lock gone drops the connection and every lock, `Lead`
 returns false with the error and reconnects at its next call; after `Close` it leads nothing. Adding a job: a
 `Run func(ctx) error` that stays correct if two leaders briefly overlap (re-check under row locks,
-`SKIP LOCKED`), a new lock id in `cmd/auth1/jobs.go` (ids are never reused; 2–6 are reserved there),
+`SKIP LOCKED`), a new lock id in `cmd/auth1/jobs.go` (ids are never reused; 3–5 are reserved there),
 and its entry in `newJobs`. `serveDeps.jobEvery` replaces every periodic job's interval in serve
 tests (`fastJobs`, `startRegServerWith`); by default flow expiry runs at start and then every minute. The first job is `app.FlowExpiry` (`app.FlowExpiryJob = "flow-expiry"`, its metric
 label and its system actor id): per pending account whose `registration` or `invitation` flow
@@ -407,8 +406,7 @@ decision: it first `decide`s (a refusal is its `answer` return, apart from `err`
 flow at `second_factor` or `enrolment`, or `Complete`; `Password` uses it. In these use cases a
 refusal under the locks sets `answer` and returns `errRefused` (rolled back, no version move);
 nothing recovers an answer from `Do`'s error, whose `UNAVAILABLE` is a failure and never audited.
-`Registration.Complete` (`POST /v1/registrations/{flowId}/complete`; only `registration` flows
-until WP-75) locks account, flow and challenges, refuses a non-pending account (`CHALLENGE_CLOSED`)
+`Registration.Complete` (`POST /v1/registrations/{flowId}/complete`) locks account, flow and challenges, refuses a non-pending account (`CHALLENGE_CLOSED`)
 or pending types (`VERIFICATION_INCOMPLETE`) by rolling back, activates, grants the client's
 `DefaultRoles`, completes the flow, emits `account.registered` (`app.Registered`), audits
 `registration.complete` and calls `AfterFirstFactor` through `RegistrationDeps.SignIn`
@@ -864,3 +862,33 @@ the factor and every recovery code and cancels the open `sign_in` and `totp_repl
 `account.sessions_revoked`. The service's MFA reset must use `eraseMFA` with its own close reason,
 before it locks a session (G-5). Tests: `internal/app/mytotp_enable_pg_test.go`,
 `mytotp_remove_pg_test.go` and `TestT37SelfServiceMFA` in `cmd/auth1/credentials_test.go`.
+
+Invitations and bootstrap (TDD-02 §8, §8.1, SDD D-11): `app.Invitations` (`NewInvitations`;
+`newInvitations` in `cmd/auth1/invitations.go`, mounted with `(*handlers.API).WithInvitations(i, pw)`)
+is built over the `*Registration` an accepted invitation continues as, whose ports, policy and
+`Challenges` it uses, plus `Challenges` of its own with `LinkTTL` = `links.invitation_ttl` (the
+flow's lifetime too). `Create` goes through `serviceWrites.run`; `create` is the same operation for a
+service and for bootstrap (`inviter`: actor and `granted_by` `<kind>:<id>`). It stores a `pending`
+account with an unverified email, its roles and **no password** (`account.NewAccount.Password` nil),
+opens the flow and sends the link (`OpenInvitation`, `Messages.InvitationLink`, the only builder of
+the `display_name` reference). At least one role must be in the client's `allowed_roles`. It emits
+no event. A send refused by L-7 or L-9 is a 429 that rolls everything back and leaves the key free,
+since nothing can send an unaccepted invitation again. `Accept` takes the link's token, or the
+`FlowID` and `Handle` a resume gave; the policy and the hash come before its transaction (G-4), and
+every refusal rolls back, so the link stays usable. It verifies the email unless a resume has, sets
+the password, replaces the handle and opens registration's verification for each other type; the
+flow's expiry does not move. Until then `unaccepted(f)` makes `findFlow` (verify, resend, complete)
+and verification links answer `CHALLENGE_CLOSED`: never decide from `PendingTypes`, which a resume
+can empty while the account has no password. `Registration.Complete` serves both kinds: an
+invitation keeps its invited roles with their grants, and its `account.registered` has `client_id`
+`invitation`, a client id `config.Validate` refuses. `app.Bootstrap` is the job `bootstrap` (lock 6,
+`Every: 0`), built only when `loadBootstrap` (for `config check` and `serve`) finds an address in
+`bootstrap.emails_file`; it then needs a client with a `link_base_url` that allows every bootstrap
+role. An account past `pending` with a bootstrap role ends it; otherwise it judges each email alone
+(`BootstrapStore.Invited`, which is
+`ErrInvitationExpired` until flow expiry has released an expired one, so the run is retried), under the key `bootstrap:<bidx>` of the caller `system`; a refused send, a
+failure or a key still held with no open invitation (`ErrInvitationKeyHeld`) fails the run, so the
+scheduler retries it with a growing wait, and logs name an email by its line in the file alone.
+`challengeRules(cfg, linkTTL)` in `cmd/auth1` builds every flow's rules. Tests:
+`internal/app/invitations_*_pg_test.go` (`newInviteEnv`), `bootstrap_pg_test.go` (`newBootEnv`) and
+`cmd/auth1/invitations_test.go` (T-21, `inviteServer`, `TestBootstrapThroughServe`).

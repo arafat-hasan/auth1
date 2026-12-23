@@ -21,7 +21,8 @@ import (
 // transaction commits, UnitOfWork moves the version past the events written about the account,
 // by one when there were none (TDD-06 §2).
 type Accounts interface {
-	// Create stores a pending account at version 1 with its identifiers, password and roles. It
+	// Create stores a pending account at version 1 with its identifiers, password (none when nil,
+	// an error when its hash is empty) and roles. It
 	// runs inside UnitOfWork.Do. A verified identifier whose value another account holds verified
 	// is IDENTIFIER_TAKEN.
 	Create(ctx context.Context, a account.NewAccount) error
