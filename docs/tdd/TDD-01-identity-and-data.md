@@ -385,7 +385,7 @@ What a failure was, and other non-secret facts, go in `details`.
 | Data | Kept *(cfg: `retention.<key>`)* | Then |
 |---|---|---|
 | An account deleted while `pending` (expired, or closed by a service) | Identifiers retired at once; rows 7 days (`expired_registrations`) | Deleted, with every row that references it |
-| Closed challenges | 30 days (`closed_challenges`) | Deleted, after their `challenge_sends` rows |
+| Closed challenges | 30 days (`closed_challenges`), and until their flow has closed | Deleted, after their `challenge_sends` rows |
 | Closed flows | 30 days after `completed_at` or `cancelled_at` (`closed_challenges`) | Deleted, after their challenges |
 | Revoked or expired sessions and their refresh tokens | 90 days after `revoked_at`, else after the earlier of the two expiries (`revoked_sessions`) | Deleted |
 | Refresh successor | Grace window | `successor_enc` set to null within a minute |
@@ -409,6 +409,11 @@ the rows that reference them. Only an account deleted while `pending` is purged 
 Both are the `now()` of the transaction that deleted it (TDD-02 §2.5, §9), and that flow was open
 only because nobody had completed it: an account that was ever `active` completed its flow instead.
 The purge of closed flows leaves such a flow to the purge of its account, so the mark is never lost.
+
+**Challenges of an open flow.** A flow still reads its closed challenges: a resend finds the
+identifier to verify by the newest one, expired or not (TDD-02 §2.4), and a password reset finds the
+step-up already passed (TDD-02 §6). So no challenge is purged while its flow is open, however short
+`closed_challenges` is.
 
 **Batches.** Each purge deletes at most 500 rows (100 accounts or sessions, whose children
 multiply) in one short transaction, and repeats until a batch comes back short. It takes rows `FOR
