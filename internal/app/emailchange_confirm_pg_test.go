@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"sync"
 	"testing"
@@ -244,6 +245,29 @@ func TestEmailChangeBothLinksAtOnce(t *testing.T) {
 	e.applied(t, e.plainID, "email", newEmail, oldID)
 	if n := e.changedNotices(t); len(n) != 1 {
 		t.Errorf("%d notices; want 1", len(n))
+	}
+}
+
+// TestEmailChangeLinkOnce: a link found open but used before the locks were taken is
+// CHALLENGE_CLOSED and writes nothing.
+func TestEmailChangeLinkOnce(t *testing.T) {
+	t.Parallel()
+	e := newIdentifierEnv(t)
+	s := e.mustStartEmail(t, newEmail)
+	token := e.secret(t, s.FlowID, flow.PurposeEmailChangeNew)
+	hash := sha256.Sum256(token)
+	f, link, err := e.flows.FindLink(t.Context(), hash[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.link(t, token); err != nil {
+		t.Fatal(err)
+	}
+	before := tables(t, e.su)
+	_, err = e.change.ConfirmEmailLink(t.Context(), f, link, app.ConfirmLink{Token: token, IP: mfaIP})
+	wantCode(t, err, domain.CodeChallengeClosed)
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+		t.Errorf("a used link changed the tables:\n%s", diff)
 	}
 }
 

@@ -332,6 +332,10 @@ func TestResendPhone(t *testing.T) {
 	first := e.challenge(t, f.FlowID, flow.PurposePhoneChange)
 	wantCode(t, e.resendPhone(t, f), domain.CodeResendTooSoon)
 
+	// The code's own wait holds even where the number's limits would allow a send.
+	e.exec(t, "UPDATE challenge_sends SET sent_at = sent_at - interval '2 minutes'")
+	wantCode(t, e.resendPhone(t, f), domain.CodeResendTooSoon)
+
 	past := func() {
 		e.exec(t, "UPDATE challenge_sends SET sent_at = sent_at - interval '2 minutes'")
 		e.exec(t, "UPDATE challenges SET last_sent_at = last_sent_at - interval '2 minutes'")
@@ -429,6 +433,9 @@ func TestPhoneChangeOriginAndLimits(t *testing.T) {
 		_, err := e.change.StartPhone(t.Context(), f.cur, app.StartChange{Proof: proof(mfaPassword), NewValue: newPhone, Meta: bad})
 		return err
 	})
+	if n := e.limiter.Hits(app.RuleSendIP, app.IPKey(mfaIP)); n != 1 { // the start that succeeded
+		t.Errorf("L-8 counted %d; want 1: a foreign Origin counts nothing", n)
+	}
 	refusedOrigin(t, e.su, phoneVerify, func() error {
 		return e.change.VerifyPhone(t.Context(), f.cur, app.PhoneCode{FlowID: f.FlowID, Handle: f.Handle, Code: code, Meta: bad})
 	})
