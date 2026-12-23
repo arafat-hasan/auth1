@@ -139,8 +139,7 @@ func (a *API) CompleteRegistration(ctx context.Context, req gen.CompleteRegistra
 		return nil, err
 	}
 	if s := res.Step; s != nil {
-		return signInStep{gen.MfaStep{Code: gen.MfaStepCode(s.Code), FlowId: s.FlowID, Handle: string(s.Handle),
-			ExpiresAt: s.ExpiresAt}}, nil
+		return stepAnswer(s), nil
 	}
 	return a.tokens(res.Tokens), nil
 }
