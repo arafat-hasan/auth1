@@ -265,10 +265,10 @@ send's outcome.
 
 Type names are configuration (`delivery.types`, keyed by purpose: the default type without
 `auth.`, for example `password_reset_link`). Notices go to the account's current verified email.
-The two notices of a support-started email change (TDD-02 §7.2) are the exception: they go to every
-other address too, so a deployment with a phone type needs their SMS templates.
 When the deployment has no email identifier type, they go to the account's first verified
-identifier by type name, by that type's channel. A notice to an identifier retired less than
+identifier by type name, by that type's channel. The two notices of a support-started email change
+(TDD-02 §7.2) are the exception: they go to every verified identifier, so a deployment with a phone
+type needs their SMS templates. A notice to an identifier retired less than
 `delivery.retired_address_window` ago (the old address after a change) is still sent.
 
 ## 8. Adapters

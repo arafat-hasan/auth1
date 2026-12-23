@@ -340,9 +340,10 @@ func TestSupportChangeStatusAtConfirm(t *testing.T) {
 
 func TestNewSupportChangeRefuses(t *testing.T) {
 	t.Parallel()
-	for _, c := range []*app.IdentifierChange{nil, {}} {
+	built := newIdentifierEnv(t).change // refused for its missing Idempotency alone
+	for _, c := range []*app.IdentifierChange{nil, {}, built} {
 		if s, err := app.NewSupportChange(c, nil); err == nil || s != nil {
-			t.Errorf("NewSupportChange(%v, nil) = %v, %v; want an error", c, s, err)
+			t.Errorf("NewSupportChange(built %t, nil) = %v, %v; want an error", c == built, s, err)
 		}
 	}
 	cmd := app.StartSupportChange{Value: newEmail}

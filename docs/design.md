@@ -734,8 +734,8 @@ A **`MessageDelivery` port** with three adapters, chosen by `delivery.adapter`:
 - the sessions were revoked
 - optionally, a new sign-in *(cfg)*
 
-Notices go to the account's email; only those about a change started by support go to its phone too
-(D-11). A notice about an address that was just replaced goes to the **old** address: the resolver resolves a
+Notices go to the account's email or, in a deployment with no email type, to its first verified
+identifier; only those about a change started by support go to every verified identifier (D-11). A notice about an address that was just replaced goes to the **old** address: the resolver resolves a
 retired identifier for notices only, for 7 days *(cfg)*.
 
 **Locale.** Each account has a locale from `locales.allowed`, set at registration and changeable
