@@ -845,3 +845,38 @@ Roles on a `pending` or `deleted` account are `STATUS_TRANSITION_INVALID`; `gran
 `internal/http/handlers/accountcontrol_test.go` (`controlRig`) and
 `cmd/auth1/accountcontrol_test.go` (`TestAccountControlAPI`: T-13 and T-25, but its `deleted`
 column, on one server; `controlServer.write`).
+
+Email and phone changes (TDD-02 §7, SDD D-11): `app.IdentifierChange` (`NewIdentifierChange` refuses
+a missing dependency; `newIdentifierChange` in `cmd/auth1/identifierchange.go`, mounted with
+`(*handlers.API).WithIdentifierChange`, nil: `501`) has `StartEmail`, `StartPhone`, `VerifyPhone`,
+`ResendPhone` and `ConfirmEmailLink`. Both starts go through `Reauthentication`; what they check
+before the password (`newValue`: Origin, the policy, L-8 once per message) must not tell whether it
+was right, so `available` (`IDENTIFIER_TAKEN`; the account's own value is `VALIDATION_FAILED` on
+`new_email` / `new_phone`) runs only in `op`. A session of a client without a `link_base_url` cannot
+start an email change (`422`). `finish` is the one way to apply a change, for WP-76 too: under the
+account and flow locks it calls `apply` and completes the flow. `apply` takes the event's actor, asks
+nothing about who confirmed, retires the old identifier and adds the new one under a savepoint,
+emits `account.identifier_changed` (`app.IdentifierChanged`, ids only; `previous_identifier_id`
+absent when one was added) and sends `notice_identifier_changed`: an email change's to the old
+address, already retired (`Notice.To`), a phone change's to the account's email, or the old phone in
+a deployment with no email type. `IDENTIFIER_TAKEN` rolls back the savepoint alone, and the caller
+commits: the proof is used, the flow is cancelled `identifier_taken`, the old identifier stays.
+Email: `POST /v1/verification-links/confirm` stays `Registration.ConfirmLink`, which counts L-12,
+finds the link, checks the Origin and hands an `email_change` flow to
+`RegistrationDeps.EmailChange` (`EmailChangeConfirmer`; tests that confirm none pass
+`noEmailChange{}`). `EmailChangeState.Met()` says whether every address that must confirm has. A link
+has no session, so only an `active` account's applies, and under `required` the address asked must
+still be the account's; otherwise `CHALLENGE_CLOSED`, nothing written. The flow lives
+`links.verification_ttl`, its handle is given to nobody. Phone: the flow lives
+`flows.phone_change_ttl`; verify and resend take any live full session of the flow's account (another
+account's flow is `CHALLENGE_CLOSED` and counts nothing) through `Reauthentication.lockCaller`. An
+OTP whose wrong tries count in L-11 is tried with `tryOTP` in the transaction, which commits a wrong
+try, then `SecondFactor.wrongOTP` after it (`internal/app/otptry.go`, shared with the reset's
+step-up). `Challenges.OpenEmailChangeOld` / `OpenEmailChangeNew` / `OpenPhoneChange` open the
+challenges and `SendAll` sends to several addresses all or none, taking the address locks by type,
+then value (two crossed changes must not deadlock). `cancelPasswordFlows` is what a password change
+or reset cancels: open `sign_in`, `email_change` and `phone_change` flows. Tests:
+`internal/app/identifierchange_env_pg_test.go` (`newIdentifierEnv` over `newReauthEnv`, `withNotify`,
+`withTypes`, `secret`, `link`, `applied`, `changedNotices`, `leaksNothing`), `emailchange_*_pg_test.go`,
+`phonechange_pg_test.go`, `internal/http/handlers/identifierchange_test.go` and
+`cmd/auth1/identifierchange_test.go` (T-6; start an email change on `web`: `native` has no links).
