@@ -237,7 +237,8 @@ func (c *IdentifierChange) finish(ctx context.Context, a account.Account, f flow
 }
 
 // apply makes value the verified, current identifier of type idType of the locked account a: it
-// retires the old one, if any, emits account.identifier_changed and sends the notice. The unique
+// retires the old one, if any, cancels the open sign-ins (one may have passed a code sent to the
+// old address, SDD D-11), emits account.identifier_changed and sends the notice. The unique
 // index decides whether another account holds the value (I-1); IDENTIFIER_TAKEN undoes the
 // retirement alone, under a savepoint, so the transaction goes on with the old one current.
 func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType, value string, actor EventActor, details map[string]any) (answer, err error) {
@@ -269,6 +270,9 @@ func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType,
 	if old != nil {
 		data.PreviousIdentifierID = &old.ID
 		details["previous_identifier_id"] = old.ID.String()
+	}
+	if _, err := c.d.Flows.CancelOpen(ctx, a.ID, flow.KindSignIn, flow.CloseIdentifierChanged); err != nil {
+		return nil, err
 	}
 	if err := c.d.Outbox.Event(ctx, EventIdentifierChanged, a.ID, data); err != nil {
 		return nil, err

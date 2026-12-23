@@ -27,9 +27,9 @@ const (
 
 type otpEnv struct{ *identifierEnv }
 
-func newOTPEnv(t *testing.T) *otpEnv {
+func newOTPEnv(t *testing.T, opts ...identifierOption) *otpEnv {
 	t.Helper()
-	e := &otpEnv{newIdentifierEnv(t)}
+	e := &otpEnv{newIdentifierEnv(t, opts...)}
 	e.givePhone(t, e.accountID, mfaPhone)
 	e.givePhone(t, e.plainID, plainPhone)
 	registry, err := identifier.NewRegistry(identifier.Builtin(), map[string]identifier.Policy{
