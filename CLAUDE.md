@@ -285,7 +285,7 @@ The elector is `postgres.Leader`: session-level `pg_try_advisory_lock(postgres.J
 query (lost connection, ended ctx) or a held lock gone drops the connection and every lock, `Lead`
 returns false with the error and reconnects at its next call; after `Close` it leads nothing. Adding a job: a
 `Run func(ctx) error` that stays correct if two leaders briefly overlap (re-check under row locks,
-`SKIP LOCKED`), a new lock id in `cmd/auth1/jobs.go` (ids are never reused; 3–5 are reserved there),
+`SKIP LOCKED`), a new lock id in `cmd/auth1/jobs.go` (ids are never reused),
 and its entry in `newJobs`. `serveDeps.jobEvery` replaces every periodic job's interval in serve
 tests (`fastJobs`, `startRegServerWith`); by default flow expiry runs at start and then every minute. The first job is `app.FlowExpiry` (`app.FlowExpiryJob = "flow-expiry"`, its metric
 label and its system actor id): per pending account whose `registration` or `invitation` flow
@@ -927,3 +927,26 @@ scheduler retries it with a growing wait, and logs name an email by its line in 
 `challengeRules(cfg, linkTTL)` in `cmd/auth1` builds every flow's rules. Tests:
 `internal/app/invitations_*_pg_test.go` (`newInviteEnv`), `bootstrap_pg_test.go` (`newBootEnv`) and
 `cmd/auth1/invitations_test.go` (T-21, `inviteServer`, `TestBootstrapThroughServe`).
+
+Retention (TDD-01 §5, TDD-08 §7): three jobs over `postgres.Retention`, wired in
+`cmd/auth1/jobs.go`: `app.Purge` (`purge`, lock 3, hourly), `app.DetailClearing`
+(`audit-detail-clearing`, lock 4, hourly) and `app.AuditPartitions` (`audit-partitions`, lock 5,
+daily: this month and the next 2). Each store method takes one batch, `(ctx, olderThan, limit)`, by
+the database's `now()`, `FOR UPDATE SKIP LOCKED`; `runRetention` repeats it, a transaction each,
+until a batch is short, logs `kind` and `count`, and lets the other kinds run when one fails. The
+rules for a new statement: `= ANY(ARRAY(SELECT … LIMIT ? FOR UPDATE SKIP LOCKED))` (a join to a CTE
+scans the table), an index on the cut-off column, parents locked before children are deleted
+(G-5), and an entry in `retentionStatements` (`TestRetentionPlans`). A new table that references
+`accounts`, `flows`, `challenges` or `sessions` must be deleted in `retention.go` (`accountTables`,
+`deleteFlows`, `deleteAccounts`), or the purge fails on its foreign key; `TestPurgeExpiredAccounts`
+finds the tables from the catalogue and fails until `fill` has a row in it. Only an account deleted while `pending` is ever deleted:
+`pendingMark` finds it by a `registration` or `invitation` flow whose `cancelled_at` equals the
+account's `status_changed_at`, so whatever closes a pending account must cancel its flow and call
+`Accounts.ApplyStatus` in one transaction, or its rows stay for ever; the flow purge leaves such a
+flow alone. The purge takes account locks without `GetForUpdate`, so it moves no version, and
+writes no event or audit row. `config.Validate` refuses a retention shorter than what reads the rows
+(`internal/config/retention.go`); a new reader of old rows adds its minimum there. Unpublished
+outbox rows are never purged, and audit rows never deleted: `auth1_app` may update only their `ip`
+and `user_agent` (I-11). Tests: `internal/adapters/postgres/retention_*_test.go` (`retentionDB`),
+`internal/app/purge_pg_test.go` (overlapping leaders, purges beside requests) and
+`cmd/auth1/retention_test.go`.
