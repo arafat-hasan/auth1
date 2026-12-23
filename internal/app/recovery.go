@@ -673,8 +673,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 		if err := r.d.Accounts.SetPassword(ctx, l.account.ID, phc, kid); err != nil {
 			return err
 		}
-		// A sign-in past its first factor passed the old password: it must not end in a session.
-		if _, err := r.d.Flows.CancelOpen(ctx, l.account.ID, flow.KindSignIn, flow.ClosePasswordChanged); err != nil {
+		if err := cancelPasswordFlows(ctx, r.d.Flows, l.account.ID); err != nil {
 			return err
 		}
 		revoked, err := r.d.Sessions.RevokeAll(ctx, l.account.ID, session.RevokePasswordReset)
