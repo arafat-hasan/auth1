@@ -37,6 +37,7 @@ func newMyTOTPEnv(t *testing.T) *myTOTPEnv {
 	t.Helper()
 	e := &myTOTPEnv{reauthEnv: newReauthEnv(t)}
 	e.mdeps = app.MyTOTPDeps{Reauth: e.reauth, UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Factors: e.factors,
+		Sessions: e.sessions, Outbox: e.enrolDep.Outbox,
 		Notices: e.deps.Notices, MAC: e.mac, Audit: e.audit, Limits: e.deps.Limits, IDs: system.UUIDv7{}, Clock: e.clock,
 		Rand: rand.Reader, Logger: e.deps.Logger}
 	e.mopts = app.MyTOTPOptions{TOTP: e.enrolOpt, FlowTTL: replacementTTL}

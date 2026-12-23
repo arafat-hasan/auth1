@@ -71,7 +71,7 @@ func newPasswordChange(p registrationParts, c *credentialPorts, reauth *app.Reau
 func newMyTOTP(p registrationParts, c *credentialPorts, reauth *app.Reauthentication) (*app.MyTOTP, error) {
 	return app.NewMyTOTP(app.MyTOTPDeps{
 		Reauth: reauth, UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Factors: c.factors,
-		Notices: c.notices, MAC: c.mac, Audit: c.audit, Limits: p.limits, IDs: system.UUIDv7{},
+		Sessions: c.sessions, Outbox: c.outbox, Notices: c.notices, MAC: c.mac, Audit: c.audit, Limits: p.limits, IDs: system.UUIDv7{},
 		Clock: system.Clock{}, Rand: rand.Reader, Logger: p.logger,
 	}, app.MyTOTPOptions{TOTP: totpOptions(p.cfg), FlowTTL: p.cfg.MFA.ReplacementFlowTTL})
 }

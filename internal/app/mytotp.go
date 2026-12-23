@@ -26,6 +26,8 @@ type MyTOTPDeps struct {
 	Accounts   Accounts
 	Flows      Flows
 	Factors    *SecondFactor
+	Sessions   Sessions
+	Outbox     OutboxWriter
 	Notices    *Notices
 	MAC        MAC
 	Audit      AuditWriter
@@ -44,7 +46,7 @@ func (d MyTOTPDeps) missing() []string {
 		nil  bool
 	}{
 		{"Reauth", d.Reauth == nil}, {"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil},
-		{"Flows", d.Flows == nil}, {"Factors", d.Factors == nil}, {"Notices", d.Notices == nil},
+		{"Flows", d.Flows == nil}, {"Sessions", d.Sessions == nil}, {"Outbox", d.Outbox == nil}, {"Factors", d.Factors == nil}, {"Notices", d.Notices == nil},
 		{"MAC", d.MAC == nil}, {"Audit", d.Audit == nil}, {"Limits", d.Limits == nil}, {"IDs", d.IDs == nil},
 		{"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	} {
@@ -79,7 +81,8 @@ func NewMyTOTP(d MyTOTPDeps, o MyTOTPOptions) (*MyTOTP, error) {
 	if o.FlowTTL <= 0 {
 		return nil, errors.New("my TOTP: the replacement's lifetime must be above 0")
 	}
-	kit, err := newTOTPKit(d.Accounts, d.MAC, d.IDs, d.Rand, o.TOTP)
+	kit, err := newTOTPKit(totpKit{accounts: d.Accounts, mac: d.MAC, ids: d.IDs, rand: d.Rand, notices: d.Notices,
+		outbox: d.Outbox, clock: d.Clock, skew: d.Factors.o.SkewSteps}, o.TOTP)
 	if err != nil {
 		return nil, fmt.Errorf("my TOTP: %w", err)
 	}
