@@ -16,11 +16,13 @@ import (
 	"github.com/arafat-hasan/auth1/internal/worker/jobs"
 )
 
-// The advisory lock ids of the leader-elected jobs (TDD-08 §7). An id is never reused. Reserved:
-// 3 purge, 4 audit detail clearing, 5 audit partitions.
+// The advisory lock ids of the leader-elected jobs (TDD-08 §7). An id is never reused.
 const (
 	lockFlowExpiry       int32 = 1
 	lockSuccessorErasure int32 = 2
+	lockPurge            int32 = 3
+	lockDetailClearing   int32 = 4
+	lockAuditPartitions  int32 = 5
 	lockBootstrap        int32 = 6
 )
 
@@ -28,6 +30,9 @@ const (
 const (
 	flowExpiryEvery       = time.Minute
 	successorErasureEvery = 30 * time.Second
+	purgeEvery            = time.Hour
+	detailClearingEvery   = time.Hour
+	auditPartitionsEvery  = 24 * time.Hour
 )
 
 // jobParts are what the jobs are built from.
@@ -58,8 +63,9 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 	}
 	fc := crypto.NewFieldCrypto(p.keys.fields)
 	flows := postgres.NewFlows(p.db, fc, bidx)
+	uow := postgres.NewUnitOfWork(p.db, p.cfg.Database.AcquireTimeout, p.tracing)
 	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{
-		UnitOfWork: postgres.NewUnitOfWork(p.db, p.cfg.Database.AcquireTimeout, p.tracing),
+		UnitOfWork: uow,
 		Accounts:   postgres.NewAccounts(p.db, fc, bidx), Flows: flows, Expiring: flows,
 		Outbox: postgres.NewOutbox(p.db, system.UUIDv7{}), Audit: postgres.NewAudit(p.db), Logger: p.logger,
 	}, app.DefaultExpiryBatch)
@@ -67,6 +73,22 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 		return nil, nil, err
 	}
 	erasure, err := app.NewSuccessorErasure(postgres.NewSessions(p.db, fc), p.cfg.Tokens.RefreshReuseGrace, p.logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	retention, kept := postgres.NewRetention(p.db), p.cfg.Retention
+	purge, err := app.NewPurge(uow, retention, app.PurgeWindows{
+		ExpiredRegistrations: kept.ExpiredRegistrations, ClosedChallenges: kept.ClosedChallenges,
+		EndedSessions: kept.RevokedSessions, IdempotencyKeys: kept.IdempotencyKeys, PublishedOutbox: kept.PublishedOutbox,
+	}, p.logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	clearing, err := app.NewDetailClearing(uow, retention, kept.AuditClientDetails, p.logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	partitions, err := app.NewAuditPartitions(uow, retention, p.logger)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -83,6 +105,9 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 	list := []jobs.Job{
 		{Name: app.FlowExpiryJob, Lock: lockFlowExpiry, Every: every(flowExpiryEvery), Run: expiry.Run},
 		{Name: app.SuccessorErasureJob, Lock: lockSuccessorErasure, Every: every(successorErasureEvery), Run: erasure.Run},
+		{Name: app.PurgeJob, Lock: lockPurge, Every: every(purgeEvery), Run: purge.Run},
+		{Name: app.DetailClearingJob, Lock: lockDetailClearing, Every: every(detailClearingEvery), Run: clearing.Run},
+		{Name: app.AuditPartitionsJob, Lock: lockAuditPartitions, Every: every(auditPartitionsEvery), Run: partitions.Run},
 	}
 	if p.bootstrap != nil {
 		// Once per leader, tried again until it succeeds (TDD-02 §8.1).
