@@ -23,6 +23,10 @@ development key generated for this repository; never use it anywhere else.
 `templates/` holds the direct adapter's message templates (WP-45, TDD-06 §8.2): every default
 message type in `en`, by each channel it can go by. They are plain examples to copy and restyle.
 
+`secrets/bootstrap/emails.txt` names no address, so bootstrap is off. `config check` and `serve` read
+it: with an address, they need a client that allows every role of `bootstrap.roles`, which the
+example has not (TDD-02 §8.1).
+
 The other files are empty placeholders: `config check` only checks that each exists and is
 readable.
 

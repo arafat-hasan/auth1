@@ -149,7 +149,7 @@ CREATE TABLE password_credentials (
 CREATE TABLE totp_factors (
     account_id    uuid PRIMARY KEY REFERENCES accounts (id),
     secret        bytea NOT NULL,                               -- enc
-    confirmed_at  timestamptz,                                  -- null while enrolling or replacing
+    confirmed_at  timestamptz,                                  -- null while enrolling
     last_step     bigint,                                       -- I-19
     created_at    timestamptz NOT NULL
 );
@@ -187,7 +187,7 @@ CREATE TABLE flows (
     expires_at    timestamptz NOT NULL,
     completed_at  timestamptz,
     cancelled_at  timestamptz,
-    close_reason  text,                                         -- replaced, expired, account_closed, attempts, password_changed, identifier_taken
+    close_reason  text,                                         -- replaced, expired, account_closed, attempts, password_changed, identifier_taken, mfa_removed
     created_at    timestamptz NOT NULL,
     CHECK ((completed_at IS NULL AND cancelled_at IS NULL) OR pending_secret IS NULL)
 );

@@ -26,6 +26,16 @@ const (
 	sendWindowLong      = time.Hour
 )
 
+// challengeRules are the code and send rules of every flow's challenges, with the lifetime of the
+// flow's links.
+func challengeRules(cfg *config.Config, linkTTL time.Duration) app.ChallengeRules {
+	return app.ChallengeRules{
+		OTPLength: cfg.OTP.Length, MaxAttempts: cfg.OTP.MaxAttempts, OTPTTL: cfg.OTP.TTL, LinkTTL: linkTTL,
+		Windows:  app.SendWindows{Short: cfg.OTP.ResendAfter, Long: sendWindowLong},
+		MaxShort: sendsPerShortWindow, MaxLong: cfg.OTP.MaxSendsPerHour, Cooldown: cfg.OTP.Cooldown,
+	}
+}
+
 // registrationParts are what the registration flow is built from: the configuration, the pool
 // and keys, and the components start-up has already built.
 type registrationParts struct {
@@ -57,7 +67,7 @@ func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.I
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	flows := postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
-	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, rand.Reader, verificationRules(cfg))
+	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}

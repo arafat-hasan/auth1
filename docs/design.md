@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.16 (design of auth1 1.0) |
+| Version | 0.18 (design of auth1 1.0) |
 | Date | 2026-12-23 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.16 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.18 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -357,7 +357,7 @@ encrypted, so that it can be resolved at delivery time (D-16). When it closes, t
 - **OTP:** 6 digits *(cfg, at least 6)* from a CSPRNG, verified by HMAC-SHA256 under a server key, in constant time. **Link token:** 256 bits, stored as SHA-256.
 - **Resending** reuses the open challenge and its secret. A new secret is drawn only when a new challenge opens. Sends are counted when the delivery is requested, never when it is resolved.
 - **Send limits are per target value** (the blind index), not per row: ten pending accounts with the same address share one budget (D-17).
-- **Resuming a flow by possession.** A browser that loses its handle calls `POST /v1/registrations/resume` with an identifier. The answer is always 202. For each open registration or invitation that holds that value, auth1 sends a resume message to that address, by the identifier type's verification method. Following it proves possession, so it also verifies the identifier, and it gives a new handle in place of the old one. A resume code is entered with the identifier alone: the browser has no flow id, and the code picks the flow. Sign-in never resumes a flow. A pending account whose sign-in identifier is verified, with the correct password, gets `403 REGISTRATION_INCOMPLETE` and the client offers resume.
+- **Resuming a flow by possession.** A browser that loses its handle calls `POST /v1/registrations/resume` with an identifier. The answer is always 202. For each open registration or invitation that holds that value, auth1 sends a resume message to that address, by the identifier type's verification method. Following it proves possession, so it also verifies the identifier, and it gives a new handle in place of the old one. A resume code is entered with the identifier alone: the browser has no flow id, and the code picks the flow. An invitation resumed before it was accepted continues with acceptance, under the new handle (D-11). Sign-in never resumes a flow. A pending account whose sign-in identifier is verified, with the correct password, gets `403 REGISTRATION_INCOMPLETE` and the client offers resume.
 
 | Option | Verdict |
 |---|---|
@@ -468,10 +468,10 @@ factor is always asked for it (I-16).
   - **Forced:** inside sign-in on a `required` client.
 
   Either way the person confirms a first code, the recovery codes are returned once, and `account.mfa_enrolled` is emitted. Registration and invitation completion lead to forced enrolment only on a `required` client; otherwise they sign in at once.
-- **Removing MFA.** A person may turn TOTP off with reauthentication (D-9). That erases the factor and the recovery codes, sends a notice, and emits `account.mfa_removed`. The account's next sign-in on a `required` client enrols again.
+- **Removing MFA.** A person may turn TOTP off with reauthentication (D-9). That erases the factor and the recovery codes, ends the sign-ins still waiting for their second step, revokes every other session, sends a notice, and emits `account.mfa_removed`. The account's next sign-in on a `required` client enrols again.
 - **Replacing the factor** (a new phone) needs reauthentication, then a new secret confirmed by a code. The old factor stays in use until the new one is confirmed.
 - **Recovery codes** can be regenerated with reauthentication; that replaces all of them. `GET /v1/me` shows how many remain. Using one sends a notice.
-- **Losing both the device and the recovery codes.** A product service with `accounts:mfa:reset`, after its own identity proofing, calls `POST /v1/accounts/{id}/mfa/reset`. This erases the factor and the codes, revokes every session, sends a notice, and emits `account.mfa_reset`.
+- **Losing both the device and the recovery codes.** A product service with `accounts:mfa:reset`, after its own identity proofing, calls `POST /v1/accounts/{id}/mfa/reset`. This erases the factor and the codes, ends the sign-ins still waiting for their second step, revokes every session, sends a notice, and emits `account.mfa_reset`.
 - **`amr`.** The first factor (`pwd`, `sms` for an SMS code, `email` for an email code), plus, when a second factor was given, `otp` for TOTP or `rcode` for a recovery code, and `mfa`. `email` and `rcode` are auth1 values outside the RFC 8176 registry. A relying service that wants MFA for an operation checks that `amr` contains `mfa`.
 - **Restricted sessions** follow the same rules. The status is applied after the factors.
 
@@ -537,10 +537,11 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - **Adding an identifier.** An account with no current email, or no current phone (an optional type left out at registration), adds one through the same operations, with the same reauthentication. Only the new address confirms, whatever the policy, and `account.identifier_changed` then names no previous identifier.
 - **A change applies once, under the unique index.** When another account has verified the value meanwhile, the change ends with `IDENTIFIER_TAKEN` and the old identifier stays current.
 - **A link needs no session**, so the account's status is checked when it is confirmed: only an `active` account's email changes (§8.1).
-- **Invitation.** A service with `accounts:invite` invites an email with a display name, a client and roles. An email that is another account's verified email gets `409 IDENTIFIER_TAKEN`. Otherwise auth1 creates a `pending` account, opens an `invitation` flow and sends `invitation_link`.
-- **Accepting an invitation** takes the link token (which verifies the email), a password, and a value for every other identifier the policy requires. The flow then continues exactly like a registration: one challenge per remaining identifier, then `complete`, then, on a client that requires MFA, enrolment (D-8). An invited account is held to the same identifier policy as a registered one.
-- Invitations expire after 72 h *(cfg)*; an expired invitation retires its identifiers (D-3).
-- **Bootstrap.** If no account holds a role in `bootstrap.roles`, auth1 invites each email in `bootstrap.emails_file` with that role at start-up. It does nothing once one exists.
+- **Invitation.** A service with `accounts:invite` invites an email with a display name, a client and roles. At least one of the roles must be allowed on the client, or the person could never sign in there. An email that is another account's verified email gets `409 IDENTIFIER_TAKEN`. Otherwise auth1 creates a `pending` account, opens an `invitation` flow and sends `invitation_link`. When the send limits (D-17) refuse the message, the invitation is refused with `429` and nothing is created: an unaccepted invitation cannot be sent again.
+- **Accepting an invitation** takes the link token (which verifies the email) or, after a resume (D-4), the flow and its new handle; a password, and a value for every other identifier the policy requires. The flow then continues exactly like a registration: one challenge per remaining identifier, then `complete`, then, on a client that requires MFA, enrolment (D-8). An invited account is held to the same identifier policy as a registered one.
+- Until it is accepted, an invitation can only be accepted or resumed: verifying, resending and completing are refused.
+- Invitations expire after 72 h *(cfg)*, accepted or not; an expired invitation retires its identifiers (D-3).
+- **Bootstrap.** If no account past `pending` holds a role in `bootstrap.roles`, auth1 invites each email in `bootstrap.emails_file` with those roles at start-up. It does nothing once one exists. An email whose invitation is still open is not invited again, so an interrupted bootstrap continues with the rest; one whose invitation expired is.
 
 *Detail: TDD-02 §7–§9.*
 
@@ -871,7 +872,7 @@ restricted at each refresh, from the account's status at that moment.
 |---|---|---|---|---|
 | Registration | Browser, on a client with `self_registration` | Each required identifier verified by its method; a password | A session (after enrolment, on a `required` client) | TDD-02 §3 |
 | Resume | Browser | Possession of an identifier of the pending account | A new handle | TDD-02 §4 |
-| Invitation | Service (`accounts:invite`), then browser | The link (email); the other required identifiers; a password | A session (after enrolment, on a `required` client) | TDD-02 §8 |
+| Invitation | Service (`accounts:invite`), then browser | The link, or a resume (email); the other required identifiers; a password | A session (after enrolment, on a `required` client) | TDD-02 §8 |
 | Sign-in | Browser | First factor (password, or OTP where allowed); then TOTP or a recovery code if the account has TOTP | A session (full or restricted) | TDD-02 §5, TDD-03 |
 | Enrolment, forced | Inside sign-in on a `required` client | First factor already passed; a first TOTP code | Recovery codes, a session | TDD-03 §4 |
 | Enrolment, self-service | Signed-in person | Reauthentication; a first TOTP code | Recovery codes | TDD-03 §4 |
@@ -1002,7 +1003,7 @@ The other flows are in TDD-02 and TDD-03.
 | `IDENTIFIER_TAKEN` | 409 | The value is another account's verified identifier | No |
 | `VERIFICATION_INCOMPLETE` | 409 | A registration was completed before every required identifier was verified | No |
 | `CODE_INVALID` | 400 | Wrong OTP, TOTP or recovery code; `attempts_left` | No |
-| `CHALLENGE_CLOSED` | 410 | The code, link or flow is used, expired or out of attempts | No. Start again |
+| `CHALLENGE_CLOSED` | 410 | The code, link or flow is used, expired or out of attempts, or there is nothing to confirm | No. Start again |
 | `RESEND_TOO_SOON` | 429 | A new code was asked for before `retry_after` | Yes, after `retry_after` |
 | `INVALID_CREDENTIALS` | 401 | Wrong identifier or password, or a deleted account | No |
 | `SIGN_IN_DELAYED` | 429 | Too many failures; `retry_after` | Yes, after `retry_after` |
@@ -1059,7 +1060,7 @@ enforced is in the TDD named.
 | I-13 | A refresh successor's raw value exists only inside the grace window | TDD-04 |
 | I-14 | A key signs only after it has been published for `min_publish_before_use` | TDD-04 |
 | I-15 | Resolving a delivery changes no counter | TDD-06 |
-| I-16 | A session of an account with a confirmed TOTP factor, or on a client with `mfa: required`, has `amr` containing `mfa` | TDD-03 |
+| I-16 | A session created for an account with a confirmed TOTP factor, or on a client with `mfa: required`, has `amr` containing `mfa`. Enabling TOTP does not change the sessions that already exist | TDD-03 |
 | I-17 | Every account that is not `pending` or `deleted` has a password | TDD-01 |
 | I-18 | A recovery code is accepted at most once | TDD-03 |
 | I-19 | A TOTP time step is accepted at most once per account | TDD-03 |
@@ -1254,4 +1255,6 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.13 | 2026-10-30 | D-16: a display-name reference, `auth1:display-name:<account id>`, so the invitation can carry the display name without a plain personal value in the outbox; before, TDD-06 §7 called it a reference but none was defined. `api/openapi.yaml` names the reference forms |
 | 0.14 | 2026-12-21 | §10: `ORIGIN_NOT_ALLOWED` (403) answers a state-changing browser request refused by the `Origin` rules of TDD-04 §4.2; before, no code was named. `api/openapi.yaml` lists `403` on every state-changing browser operation, and the refresh and sign-out `401` (`SessionInvalid`) declares the cookie it clears (TDD-04 §4.1) |
 | 0.15 | 2026-12-22 | §10: `STATUS_TRANSITION_INVALID` also answers a role change on a `pending` or `deleted` account; before, no code was named for it |
-| 0.16 | 2026-12-23 | D-7: a password change or reset also cancels open email and phone changes. D-11: an account may add an email or phone it has none of; a change that loses the value to another account keeps the old identifier. §8.1: a link confirms an email change only for an `active` account. `api/asyncapi.yaml`: `previous_identifier_id` of `account.identifier_changed` is optional, absent when an identifier was added |
+| 0.16 | 2026-12-23 | I-16 is about the sessions *created* while TOTP is on: enabling it leaves the existing ones as they signed in (TDD-03 §4.2); before, the two contradicted each other. D-8: removing or resetting MFA also ends the sign-ins waiting for their second step (for the reset, TDD-03 §6 said so already), and removing names the session revocation. §10: `CHALLENGE_CLOSED` also answers a confirmation with nothing to confirm. `api/openapi.yaml` lists `410` on `confirmTotpEnrolment` |
+| 0.17 | 2026-12-23 | D-11, D-4: an invitation is refused when none of its roles is allowed on its client, and with `429` when its message may not be sent; one resumed before acceptance is accepted with its flow and new handle, where before it could not continue without the lost link; until acceptance nothing else moves it. Bootstrap ends when an account past `pending` holds a bootstrap role, so one interrupted between two emails continues; before, the first pending invitation ended it. `api/openapi.yaml`: `acceptInvitation` takes `flow_id` and `handle` instead of `token`, `LinkConfirmed` has `accepted`, `createInvitation` lists `429` and `503` |
+| 0.18 | 2026-12-23 | D-7: a password change or reset also cancels open email and phone changes. D-11: an account may add an email or phone it has none of; a change that loses the value to another account keeps the old identifier. §8.1: a link confirms an email change only for an `active` account. `api/asyncapi.yaml`: `previous_identifier_id` of `account.identifier_changed` is optional, absent when an identifier was added |

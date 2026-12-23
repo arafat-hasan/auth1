@@ -36,6 +36,11 @@ func SecretRef(challengeID uuid.UUID) string { return refPrefix + "secret:" + ch
 // LinkRef returns the reference to a challenge's link with its token: auth1:link:<challenge id>.
 func LinkRef(challengeID uuid.UUID) string { return refPrefix + "link:" + challengeID.String() }
 
+// DisplayNameRef returns the reference to an account's display name: auth1:display-name:<account id>.
+func DisplayNameRef(accountID uuid.UUID) string {
+	return refPrefix + "display-name:" + accountID.String()
+}
+
 // References returns the references the request carries, each once: its recipient first, then
 // every string variable that is a reference, sorted. An adapter that resolves in process asks
 // for exactly these (TDD-06 §6, §8).
@@ -103,16 +108,28 @@ func NewMessages(types *message.Types) *Messages { return &Messages{types: types
 // ChallengeCode builds the message that carries challenge c's OTP for purpose p, as the code
 // variable. Its request_id is "<challenge id>:<send number>" and its deadline the expiry.
 func (m *Messages) ChallengeCode(p message.Purpose, c Challenge, locale string, to Recipient) (DeliveryRequest, error) {
-	return m.challenge(p, message.Code, "code", SecretRef(c.ID), c, locale, to)
+	return m.challenge(p, message.Code, map[string]any{"code": SecretRef(c.ID)}, c, locale, to)
 }
 
 // ChallengeLink builds the message that carries challenge c's link for purpose p, as the link
-// variable; a link goes only by email. Its request_id is "<challenge id>:<send number>" and its deadline the expiry.
+// variable; a link goes only by email. Its request_id is "<challenge id>:<send number>" and its deadline the
+// expiry. An invitation also carries a display name: InvitationLink builds it.
 func (m *Messages) ChallengeLink(p message.Purpose, c Challenge, locale string, to Recipient) (DeliveryRequest, error) {
-	return m.challenge(p, message.Link, "link", LinkRef(c.ID), c, locale, to)
+	return m.challenge(p, message.Link, map[string]any{"link": LinkRef(c.ID)}, c, locale, to)
 }
 
-func (m *Messages) challenge(p message.Purpose, secret message.Secret, name, ref string, c Challenge,
+// InvitationLink builds the invitation of account accountID with challenge c's link: a challenge
+// link that also carries the display name, by reference.
+func (m *Messages) InvitationLink(c Challenge, accountID uuid.UUID, locale string, to Recipient) (DeliveryRequest, error) {
+	if accountID == uuid.Nil {
+		return DeliveryRequest{}, invalid(message.InvitationLink, "needs an account id")
+	}
+	vars := map[string]any{"link": LinkRef(c.ID), "display_name": DisplayNameRef(accountID)}
+	return m.challenge(message.InvitationLink, message.Link, vars, c, locale, to)
+}
+
+// challenge builds a challenge message with the variables vars, which must be p's.
+func (m *Messages) challenge(p message.Purpose, secret message.Secret, vars map[string]any, c Challenge,
 	locale string, to Recipient,
 ) (DeliveryRequest, error) {
 	spec, ch, err := m.check(p, locale, to, false)
@@ -120,10 +137,13 @@ func (m *Messages) challenge(p message.Purpose, secret message.Secret, name, ref
 		return DeliveryRequest{}, err
 	}
 	if spec.Secret != secret && spec.Secret != message.CodeOrLink {
-		return DeliveryRequest{}, invalid(p, "does not carry a %s", name)
+		return DeliveryRequest{}, invalid(p, "does not carry a %s", map[message.Secret]string{message.Code: "code", message.Link: "link"}[secret])
 	}
 	if secret == message.Link && ch != message.Email {
 		return DeliveryRequest{}, invalid(p, "sends a link by email, not %s", ch)
+	}
+	if _, ok := vars["display_name"]; !ok && slices.Contains(spec.Variables, "display_name") {
+		return DeliveryRequest{}, invalid(p, "needs variable %q", "display_name")
 	}
 	if c.ID == uuid.Nil || c.Send < 1 || c.ExpiresAt.IsZero() {
 		return DeliveryRequest{}, invalid(p, "needs a challenge id, a send number from 1 and an expiry")
@@ -135,7 +155,7 @@ func (m *Messages) challenge(p message.Purpose, secret message.Secret, name, ref
 		Channel:   string(ch),
 		Locale:    locale,
 		Recipient: to.Ref,
-		Variables: map[string]any{name: ref},
+		Variables: vars,
 		Deadline:  &deadline,
 	}, nil
 }

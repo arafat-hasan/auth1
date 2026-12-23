@@ -177,6 +177,12 @@ const (
 	invalidMeRequest = "The request is not a valid profile change."
 )
 
+// validDisplayName reports whether s has a length the contract allows, in code points.
+func validDisplayName(s string) bool {
+	n := utf8.RuneCountInString(s)
+	return n >= 1 && n <= maxDisplayName
+}
+
 var localePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 
 // UpdateMe serves PATCH /v1/me. The body must name at least one field, each within the contract;
@@ -196,7 +202,7 @@ func (a *API) UpdateMe(ctx context.Context, req gen.UpdateMeRequestObject) (gen.
 	}
 	var fields []domain.FieldError
 	if b.DisplayName != nil {
-		if n := utf8.RuneCountInString(*b.DisplayName); n < 1 || n > maxDisplayName {
+		if !validDisplayName(*b.DisplayName) {
 			fields = append(fields, domain.FieldError{Field: "display_name", Code: domain.FieldNotAllowed})
 		}
 	}

@@ -73,7 +73,7 @@ mfa:
   recovery_codes: 10                      # recovery codes issued at a time
   attempts_per_flow: 5                    # wrong codes before a sign-in, reset, enrolment, TOTP-replacement or phone-change flow closes
   sign_in_flow_ttl: 10m                   # time to give the second factor
-  replacement_flow_ttl: 10m               # time to confirm a new authenticator
+  replacement_flow_ttl: 10m               # time to confirm a replacement or a self-service enrolment
 
 otp:
   length: 6                               # floor: at least 6

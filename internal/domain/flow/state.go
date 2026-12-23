@@ -77,7 +77,7 @@ type RegistrationState struct {
 
 // InvitationState is the state of an invitation flow.
 type InvitationState struct {
-	Roles        []string `json:"roles"`         // the roles granted on completion
+	Roles        []string `json:"roles"`         // the roles granted at the invitation, which completion keeps
 	Accepted     bool     `json:"accepted"`      // the invitation was accepted (TDD-02 §8)
 	PendingTypes []string `json:"pending_types"` // identifier types not yet verified
 }

@@ -269,6 +269,26 @@ func TestSchedulerOnceRetriesFailure(t *testing.T) {
 	}
 }
 
+// TestSchedulerOnceBacksOff checks that a once job that keeps failing waits longer after each
+// failure: 1, 2, 4, 8 and 16 checks of 10 ms before its sixth run.
+func TestSchedulerOnceBacksOff(t *testing.T) {
+	t.Parallel()
+	var runs atomic.Int64
+	begin := time.Now()
+	var sixth atomic.Int64
+	start(t, &elector{lead: true}, jobs.Job{Name: "bootstrap", Lock: 6, Run: func(context.Context) error {
+		if runs.Add(1) == 6 {
+			sixth.Store(int64(time.Since(begin)))
+			return nil
+		}
+		return errors.New("not yet")
+	}})
+	eventually(t, 5*time.Second, "six tries", func() bool { return sixth.Load() != 0 })
+	if d := time.Duration(sixth.Load()); d < 250*time.Millisecond {
+		t.Errorf("the sixth run came after %v; want about 310 ms", d)
+	}
+}
+
 // failingElector answers true with an error: the lead is not established.
 type failingElector struct{}
 

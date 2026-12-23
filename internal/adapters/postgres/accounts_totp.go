@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -24,10 +25,11 @@ func (r *Accounts) TOTPFactor(ctx context.Context, accountID uuid.UUID) (account
 		secret    []byte
 		confirmed sql.NullTime
 		last      sql.NullInt64
+		now       time.Time
 	)
 	err := Conn(ctx, r.db).QueryRowContext(ctx,
-		"SELECT secret, confirmed_at, last_step, created_at FROM totp_factors WHERE account_id = ?", accountID).
-		Scan(&secret, &confirmed, &last, &f.CreatedAt)
+		"SELECT secret, confirmed_at, last_step, created_at, now() FROM totp_factors WHERE account_id = ?", accountID).
+		Scan(&secret, &confirmed, &last, &f.CreatedAt, &now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return account.TOTPFactor{}, notFound("TOTP factor")
 	}
@@ -37,7 +39,7 @@ func (r *Accounts) TOTPFactor(ctx context.Context, accountID uuid.UUID) (account
 	if f.Secret, err = r.fc.Open(totpPlace(accountID), secret); err != nil {
 		return account.TOTPFactor{}, fmt.Errorf("read TOTP factor: secret: %w", err)
 	}
-	f.ConfirmedAt, f.CreatedAt = timePtr(confirmed), f.CreatedAt.UTC()
+	f.ConfirmedAt, f.CreatedAt, f.Age = timePtr(confirmed), f.CreatedAt.UTC(), now.Sub(f.CreatedAt)
 	if last.Valid {
 		f.LastStep = &last.Int64
 	}

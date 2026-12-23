@@ -141,6 +141,12 @@ func (c *Challenges) OpenPhoneChange(ctx context.Context, flowID uuid.UUID, valu
 	return c.openOn(ctx, flow.PurposePhoneChange, flowID, nil, (identifier.Phone{}).Name(), value, flow.MethodSMSOTP)
 }
 
+// OpenInvitation opens the invitation challenge on the invited email (TDD-02 §8): a fresh link
+// token, stored as its SHA-256, living LinkTTL. The flow must be locked.
+func (c *Challenges) OpenInvitation(ctx context.Context, flowID uuid.UUID, email account.Identifier) (flow.ChallengeRecord, error) {
+	return c.open(ctx, flow.PurposeInvitation, flowID, email, flow.MethodEmailLink)
+}
+
 // open opens a challenge of purpose p on the identifier id in the flow, by method m.
 func (c *Challenges) open(ctx context.Context, p flow.Purpose, flowID uuid.UUID, id account.Identifier, m flow.Method) (flow.ChallengeRecord, error) {
 	idID := id.ID
@@ -183,7 +189,7 @@ func (c *Challenges) openOn(ctx context.Context, p flow.Purpose, flowID uuid.UUI
 	}, nil
 }
 
-// Send sends the open verify_identifier, resume, reset_link or reset_step_up challenge ch to the
+// Send sends the open verify_identifier, resume, invitation, reset_link or reset_step_up challenge ch to the
 // identifier id of account a, by channel, the identifier type's (TDD-02 §2.4): it is SendBatch of
 // the one challenge.
 func (c *Challenges) Send(ctx context.Context, a account.Account, ch flow.ChallengeRecord, id account.Identifier, channel message.Channel) error {
@@ -310,6 +316,8 @@ func (c *Challenges) send(ctx context.Context, o Outgoing, channel message.Chann
 		req, err = c.msgs.ChallengeLink(message.EmailChangeConfirmNew, mc, o.Account.Locale, to)
 	case ch.Purpose == flow.PurposePhoneChange && ch.Method == flow.MethodSMSOTP:
 		req, err = c.msgs.ChallengeCode(message.PhoneChangeCode, mc, o.Account.Locale, to)
+	case ch.Purpose == flow.PurposeInvitation && ch.Method == flow.MethodEmailLink:
+		req, err = c.msgs.InvitationLink(mc, o.Account.ID, o.Account.Locale, to)
 	case ch.Purpose != flow.PurposeVerifyIdentifier && ch.Purpose != flow.PurposeResume:
 		err = fmt.Errorf("%w: no message for a %s challenge by %q", ErrMessageInvalid, ch.Purpose, ch.Method)
 	case ch.Purpose == flow.PurposeResume && ch.Method == flow.MethodEmailLink:

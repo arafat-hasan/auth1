@@ -154,7 +154,7 @@ func (e *expiryEnv) seed(t *testing.T, kind flow.Kind, ago int) seeded {
 	s := seeded{account: uuid.New(), flow: uuid.New(), emailID: uuid.New(), phoneID: uuid.New(), challenge: uuid.New()}
 	a := account.NewAccount{
 		ID: s.account, DisplayName: "Ada", Locale: "en-GB", RegisteredVia: "web",
-		Password: account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "1"},
+		Password: &account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "1"},
 		Identifiers: []account.NewIdentifier{
 			{ID: s.emailID, Type: "email", Value: fmt.Sprintf("person%d@example.org", e.n), Verified: true},
 			{ID: s.phoneID, Type: "phone", Value: fmt.Sprintf("+4479460%05d", e.n)},

@@ -424,7 +424,7 @@ func TestStartRegistration(t *testing.T) {
 			{ID: na.Identifiers[0].ID, Type: "email", Value: "someone@example.com"},
 			{ID: na.Identifiers[1].ID, Type: "phone", Value: "+447400123456"},
 		},
-		Password: account.PasswordCredential{Hash: "phc:" + regPassword, PepperKID: "1"},
+		Password: &account.PasswordCredential{Hash: "phc:" + regPassword, PepperKID: "1"},
 	}
 	if diff := cmp.Diff(want, na); diff != "" {
 		t.Errorf("account (-want +got):\n%s", diff)

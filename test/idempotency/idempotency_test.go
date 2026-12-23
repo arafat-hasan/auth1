@@ -114,7 +114,7 @@ func newEnv(t *testing.T) *env {
 	if err := uow.Do(t.Context(), func(ctx context.Context) error {
 		return accounts.Create(ctx, account.NewAccount{
 			ID: id, DisplayName: "Ada Lovelace", Locale: "en-GB", RegisteredVia: "web",
-			Password: account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
+			Password: &account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
 			Roles:    []string{"member"}, GrantedBy: "system",
 		})
 	}); err != nil {

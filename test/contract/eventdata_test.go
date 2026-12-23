@@ -63,6 +63,13 @@ func TestIdentifierChangedData(t *testing.T) {
 	}
 }
 
+// TestMFARemovedData checks app.MFARemoved against account.mfa_removed v1.
+func TestMFARemovedData(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	checkEventData(t, app.EventMFARemoved, id, app.MFARemoved{AccountID: id, Actor: app.AccountActor(id)})
+}
+
 // serviceActors are a calling service with and without an Auth1-Actor.
 var serviceActors = []app.EventActor{
 	app.ServiceActor(app.ServiceCaller{ID: "spiffe://cluster.local/ns/test/sa/backoffice"}),

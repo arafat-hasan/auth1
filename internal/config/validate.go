@@ -70,6 +70,9 @@ func (v *validator) required() {
 		}
 	}
 
+	if !slices.Contains(c.Locales.Allowed, c.Locales.Default) {
+		v.add("locales.default", "%q is not in locales.allowed", c.Locales.Default)
+	}
 	if len(c.Clients) == 0 {
 		v.add("clients", "at least one client is required")
 	}
@@ -81,6 +84,8 @@ func (v *validator) required() {
 			v.add(p+".id", "required")
 		case ids[cl.ID]:
 			v.add(p+".id", "duplicate client id %q", cl.ID)
+		case cl.ID == "invitation":
+			v.add(p+".id", "%q is reserved: account.registered names invited accounts by it", cl.ID)
 		}
 		ids[cl.ID] = true
 		self := c.Tokens.SelfAudience
@@ -260,6 +265,7 @@ func (v *validator) ranges() {
 		"otp.ttl":                                   c.OTP.TTL,
 		"otp.resend_after":                          c.OTP.ResendAfter,
 		"links.verification_ttl":                    c.Links.VerificationTTL,
+		"links.invitation_ttl":                      c.Links.InvitationTTL,
 		"flows.pending_registration_ttl":            c.Flows.PendingRegistrationTTL,
 		"flows.phone_change_ttl":                    c.Flows.PhoneChangeTTL,
 		"outbox.poll_interval":                      c.Outbox.PollInterval,

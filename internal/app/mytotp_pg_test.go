@@ -37,6 +37,7 @@ func newMyTOTPEnv(t *testing.T) *myTOTPEnv {
 	t.Helper()
 	e := &myTOTPEnv{reauthEnv: newReauthEnv(t)}
 	e.mdeps = app.MyTOTPDeps{Reauth: e.reauth, UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Factors: e.factors,
+		Sessions: e.sessions, Outbox: e.enrolDep.Outbox,
 		Notices: e.deps.Notices, MAC: e.mac, Audit: e.audit, Limits: e.deps.Limits, IDs: system.UUIDv7{}, Clock: e.clock,
 		Rand: rand.Reader, Logger: e.deps.Logger}
 	e.mopts = app.MyTOTPOptions{TOTP: e.enrolOpt, FlowTTL: replacementTTL}
@@ -525,7 +526,13 @@ func TestMyTOTPNoticeSkipped(t *testing.T) {
 	if _, err := e.my.RegenerateRecoveryCodes(t.Context(), cur, proof(mfaPassword, recoveryValue(mfaCodes[0])), app.RequestMeta{IP: mfaIP}); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{replaceAction, regenerateAction} {
+	plain, _ := e.browser(t, e.plainID)
+	e.exec(t, "UPDATE identifiers SET verified_at = NULL WHERE account_id = ?", e.plainID)
+	_, raw := e.enable(t, plain)
+	if _, err := e.confirmEnable(t, plain, e.code(raw, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{replaceAction, regenerateAction, enrolAction} {
 		if a := e.last(t, action); a["outcome"] != "success" || a["notice_skipped"] != string(app.NoticeNoRecipient) {
 			t.Errorf("%s audit %v, want notice_skipped", action, a)
 		}

@@ -222,7 +222,7 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (SignInResult
 	}
 	cred, err := s.d.Accounts.PasswordCredential(ctx, a.ID)
 	if hasCode(err, domain.CodeNotFound) {
-		return SignInResult{}, s.unknown(ctx, entry, op, cmd.Password) // a deleted account's was erased
+		return SignInResult{}, s.unknown(ctx, entry, op, cmd.Password) // a deleted account's was erased; an invitation resumed but not accepted has none yet
 	} else if err != nil {
 		return SignInResult{}, fmt.Errorf("%s: %w", op, err)
 	}

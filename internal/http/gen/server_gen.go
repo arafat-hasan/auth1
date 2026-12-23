@@ -734,7 +734,7 @@ type FlowHandle struct {
 
 // FlowResumed defines model for FlowResumed.
 type FlowResumed struct {
-	// Accepted For an invitation: whether it was already accepted. If not, continue with `/v1/invitations/accept`
+	// Accepted For an invitation: whether it was already accepted. If not, continue with `/v1/invitations/accept`, giving `flow_id` and `handle`
 	Accepted  *bool              `json:"accepted,omitempty"`
 	ExpiresAt time.Time          `json:"expires_at"`
 	FlowId    openapi_types.UUID `json:"flow_id"`
@@ -838,9 +838,15 @@ type IntrospectionRequest struct {
 // IntrospectionRequestTokenTypeHint defines model for IntrospectionRequest.TokenTypeHint.
 type IntrospectionRequestTokenTypeHint string
 
-// InvitationAccept defines model for InvitationAccept.
+// InvitationAccept Exactly one of `token`, and `flow_id` with `handle`.
 type InvitationAccept struct {
-	// Identifiers A value for every identifier type the policy requires other than the invited email
+	// FlowId The flow of a resumed invitation
+	FlowId *openapi_types.UUID `json:"flow_id,omitempty"`
+
+	// Handle Opaque, 256 bits. Proves the browser holds this flow
+	Handle *Handle `json:"handle,omitempty"`
+
+	// Identifiers A value for every identifier type the policy requires other than the invited email, and for any optional type to add. Each must be verified before completing
 	Identifiers *map[string]string `json:"identifiers,omitempty"`
 
 	// Locale A BCP 47 tag from `locales.allowed`
@@ -850,7 +856,9 @@ type InvitationAccept struct {
 
 	// Password Checked against the policy on the server
 	Password Password `json:"password"`
-	Token    string   `json:"token"`
+
+	// Token The token of the invitation link
+	Token *string `json:"token,omitempty"`
 }
 
 // InvitationRequest defines model for InvitationRequest.
@@ -925,7 +933,10 @@ type Jwks struct {
 
 // LinkConfirmed defines model for LinkConfirmed.
 type LinkConfirmed struct {
-	// Complete Whether the flow needs nothing more from links
+	// Accepted For a resume link of an invitation: whether it was already accepted. If not, continue with `/v1/invitations/accept`, giving `flow_id` and `handle`
+	Accepted *bool `json:"accepted,omitempty"`
+
+	// Complete Whether the flow needs nothing more from links. False for an invitation not yet accepted
 	Complete bool               `json:"complete"`
 	FlowId   openapi_types.UUID `json:"flow_id"`
 
@@ -5486,6 +5497,44 @@ func (response CreateInvitation422ApplicationProblemPlusJSONResponse) VisitCreat
 	return err
 }
 
+type CreateInvitation429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response CreateInvitation429ApplicationProblemPlusJSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInvitation503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateInvitation503ApplicationProblemPlusJSONResponse) VisitCreateInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AcceptInvitationRequestObject struct {
 	Body *AcceptInvitationJSONRequestBody
 }
@@ -7222,6 +7271,22 @@ func (response ConfirmTotpEnrolment409ApplicationProblemPlusJSONResponse) VisitC
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmTotpEnrolment410ApplicationProblemPlusJSONResponse struct {
+	GoneApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmTotpEnrolment410ApplicationProblemPlusJSONResponse) VisitConfirmTotpEnrolmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(410)
 	_, err := buf.WriteTo(w)
 	return err
 }

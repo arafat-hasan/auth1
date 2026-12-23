@@ -68,7 +68,7 @@ func Addr(t testing.TB) string {
 		t.Fatal("redistest: the test package's TestMain must call redistest.Main")
 	}
 	dockertest.Check(t)
-	sharedOnce.Do(func() { sharedCtr, sharedAddr, sharedErr = start() })
+	sharedOnce.Do(func() { sharedCtr, sharedAddr, sharedErr = start(waitPing) })
 	if sharedErr != nil {
 		t.Fatalf("redistest: %v", sharedErr)
 	}
@@ -82,12 +82,14 @@ func Prefix(t testing.TB) string {
 	return "t" + strconv.FormatInt(prefixCounter.Add(1), 10) + ":"
 }
 
-// start runs a container and returns it with its host:port once it answers PING. On an error it
-// removes the container itself, since the caller gets none.
-func start() (ctr *tcredis.RedisContainer, addr string, err error) {
+// start runs a container and returns it with its host:port once ready, which waits until it
+// answers PING, returns nil. On an error it removes the container itself, since the caller gets
+// none. The container is not a named result: a return would set it to nil before the deferred
+// clean-up uses it.
+func start(ready func(ctx context.Context, addr string) error) (_ *tcredis.RedisContainer, _ string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	ctr, err = tcredis.Run(ctx, Image)
+	ctr, err := tcredis.Run(ctx, Image)
 	if ctr != nil {
 		defer func() {
 			if err != nil {
@@ -98,11 +100,11 @@ func start() (ctr *tcredis.RedisContainer, addr string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("start %s: %w", Image, err)
 	}
-	addr, err = ctr.Endpoint(ctx, "")
+	addr, err := ctr.Endpoint(ctx, "")
 	if err != nil {
 		return nil, "", fmt.Errorf("endpoint: %w", err)
 	}
-	if err := waitPing(ctx, addr); err != nil {
+	if err := ready(ctx, addr); err != nil {
 		return nil, "", err
 	}
 	return ctr, addr, nil
@@ -137,7 +139,7 @@ type Server struct {
 func NewServer(t testing.TB) *Server {
 	t.Helper()
 	dockertest.Check(t)
-	ctr, addr, err := start()
+	ctr, addr, err := start(waitPing)
 	if err != nil {
 		t.Fatalf("redistest: %v", err)
 	}

@@ -18,6 +18,9 @@ import (
 // DefaultCheckEvery is how often a running job re-checks that this instance still leads it.
 const DefaultCheckEvery = 5 * time.Second
 
+// maxRetryChecks bounds how many checks a failing once job waits between runs: 5 minutes by default.
+const maxRetryChecks = 60
+
 // Elector decides which instance leads a job (postgres.Leader).
 type Elector interface {
 	// Lead reports whether this instance holds the job lock lock, taking it when it is free. On
@@ -34,7 +37,8 @@ type Job struct {
 	// Lock is the job's advisory lock id: above 0, and unique among the jobs.
 	Lock int32
 	// Every is the interval between runs. 0 runs the job once, when this instance first leads
-	// it; a run that fails or is cancelled is tried again at the next check, until one succeeds.
+	// it; a run that fails is tried again at the next check, and then after twice as many checks each
+	// time, up to maxRetryChecks, until one succeeds.
 	Every time.Duration
 	// Run does one run. It returns when ctx ends, which happens when the instance stops or
 	// loses the lead. A nil error records a success.
@@ -119,10 +123,19 @@ func (s *Scheduler) loop(ctx context.Context, j Job) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var leading atomic.Bool
+	retry, wait := 1, 0 // a once job's: the checks from its next failure to the run after, and those left
 	for {
-		if s.lead(ctx, j, &leading) {
-			if s.run(ctx, j, &leading) && j.Every == 0 {
-				return
+		switch {
+		case !s.lead(ctx, j, &leading):
+			retry, wait = 1, 0
+		case wait > 1:
+			wait--
+		default:
+			if ok := s.run(ctx, j, &leading); j.Every == 0 {
+				if ok {
+					return
+				}
+				wait, retry = retry, min(2*retry, maxRetryChecks)
 			}
 			select { // drop a tick that came during the run
 			case <-tick.C:

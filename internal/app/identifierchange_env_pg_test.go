@@ -141,8 +141,8 @@ func fieldsOf(err error) []domain.FieldError {
 	return de.Fields
 }
 
-// challengeRow is a stored challenge of a flow.
-type challengeRow struct {
+// changeChallenge is a stored challenge of a flow.
+type changeChallenge struct {
 	ID       uuid.UUID
 	Secret   []byte // sealed
 	Consumed bool
@@ -151,9 +151,9 @@ type challengeRow struct {
 }
 
 // challenge reads the flow's newest challenge of purpose.
-func (e *identifierEnv) challenge(t *testing.T, flowID uuid.UUID, p flow.Purpose) challengeRow {
+func (e *identifierEnv) challenge(t *testing.T, flowID uuid.UUID, p flow.Purpose) changeChallenge {
 	t.Helper()
-	var r challengeRow
+	var r changeChallenge
 	if err := e.su.QueryRowContext(t.Context(), `SELECT id, secret, consumed_at IS NOT NULL, closed_at IS NOT NULL, sends
 		FROM challenges WHERE flow_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1`, flowID, string(p)).
 		Scan(&r.ID, &r.Secret, &r.Consumed, &r.Closed, &r.Sends); err != nil {

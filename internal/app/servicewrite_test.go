@@ -38,7 +38,7 @@ func (a *txAudit) Write(ctx context.Context, e app.AuditEntry) error {
 	return nil
 }
 
-// TestServiceWriteAudits: a refusal, a reused key included, is audited once, after the
+// TestServiceWriteAudits: a refusal, a reused key's and a send limit's included, is audited once, after the
 // transaction, with its code only; a success, a replay and a failure are not audited here.
 func TestServiceWriteAudits(t *testing.T) {
 	t.Parallel()
@@ -62,6 +62,8 @@ func TestServiceWriteAudits(t *testing.T) {
 		{name: "refusal", hash: "a", opErr: refusal, status: 409, want: want(domain.CodeStatusTransitionInvalid)},
 		{name: "replay", before: true, hash: "a", opErr: refusal, status: 409},
 		{name: "reused key", before: true, hash: "b", want: want(domain.CodeIdempotencyKeyReused), wantErr: true},
+		{name: "send refused", hash: "a", opErr: &domain.Error{Code: domain.CodeResendTooSoon}, status: 429, want: want(domain.CodeResendTooSoon), wantErr: true},
+		{name: "send limit", hash: "a", opErr: &domain.Error{Code: domain.CodeRateLimited}, status: 429, want: want(domain.CodeRateLimited), wantErr: true},
 		{name: "store failure", hash: "a", opErr: errors.New("database gone"), status: 503, wantErr: true},
 		{name: "unavailable", hash: "a", opErr: &domain.Error{Code: domain.CodeUnavailable}, status: 503, wantErr: true},
 		{name: "refusal not rolled back", hash: "a", opErr: refusal, rollErr: app.ErrSavepointRollback, status: 409, wantErr: true},

@@ -5,24 +5,13 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
 	"github.com/arafat-hasan/auth1/internal/app"
-	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
-
-// verificationRules are the rules of the challenges that verify an address: those of registration,
-// resume and the identifier changes, whose links live links.verification_ttl.
-func verificationRules(cfg *config.Config) app.ChallengeRules {
-	return app.ChallengeRules{
-		OTPLength: cfg.OTP.Length, MaxAttempts: cfg.OTP.MaxAttempts, OTPTTL: cfg.OTP.TTL, LinkTTL: cfg.Links.VerificationTTL,
-		Windows:  app.SendWindows{Short: cfg.OTP.ResendAfter, Long: sendWindowLong},
-		MaxShort: sendsPerShortWindow, MaxLong: cfg.OTP.MaxSendsPerHour, Cooldown: cfg.OTP.Cooldown,
-	}
-}
 
 // newIdentifierChange builds the email and phone changes (TDD-02 §7).
 func newIdentifierChange(p registrationParts, c *credentialPorts, reauth *app.Reauthentication) (*app.IdentifierChange, error) {
 	ids, clock := system.UUIDv7{}, system.Clock{}
-	challenges, err := app.NewChallenges(c.flows, c.outbox, app.NewMessages(p.types), c.mac, ids, clock, rand.Reader, verificationRules(p.cfg))
+	challenges, err := app.NewChallenges(c.flows, c.outbox, app.NewMessages(p.types), c.mac, ids, clock, rand.Reader, challengeRules(p.cfg, p.cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}

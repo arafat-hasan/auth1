@@ -113,7 +113,7 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 �
 
 ### 3.3 Failures
 
-- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
+- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, forced enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
 - Every wrong code also counts in `accounts.factor_failures` (TDD-07 §3). While that is at its limit, verification is refused with `RATE_LIMITED` before any code is checked.
 - A correct code never resets `factor_failures`. The counter's window does that.
 
@@ -157,17 +157,22 @@ Enrolment has two entry points, which share the secret handling and the confirma
 ### 4.2 Self-service
 
 1. **Start.** `POST /v1/me/totp` (`current_password`), with a full session:
+   - refuse with `409 MFA_STATE_INVALID` if the account already has a confirmed TOTP (replacement is §5.2). This comes before the password, as in §5.2: reauthenticating such an account needs a second factor, which this request does not carry. `GET /v1/me` already tells the caller that TOTP is on;
    - reauthenticate with the password (§5.1);
-   - refuse with `409 MFA_STATE_INVALID` if the account already has a confirmed TOTP (replacement is §5.2);
    - draw a secret and `[tx]` upsert the unconfirmed `totp_factors` row, as in §4.1;
    - answer `200` with `secret` and `otpauth_uri`.
-2. **Confirm.** `POST /v1/me/totp/confirm` (`code`):
-   - verify the code against the unconfirmed secret;
+2. **Confirm.** `POST /v1/me/totp/confirm` (`code`), from any full session of the account; it does not reauthenticate again:
+   - with a confirmed TOTP, refuse with `409 MFA_STATE_INVALID`; with no unconfirmed secret, or one started more than `mfa.replacement_flow_ttl` ago (`totp_factors.created_at`, by the database's clock), with `CHALLENGE_CLOSED`. Neither is counted. The lifetime keeps a forgotten secret from being confirmed later without the password;
+   - verify the code against the unconfirmed secret. A failure counts in `factor_failures` (§3.3); there is no flow, so the answer has no `attempts_left`;
    - `[tx]`: set `confirmed_at` and `last_step`, create a batch of recovery codes, send the `notice_mfa_changed` notice (`change: enrolled`), and emit `account.mfa_enrolled`;
    - answer `200` with `recovery_codes` and `Cache-Control: no-store`.
 
 The current session is unchanged: its `amr` still records how it signed in. From the next sign-in
 on, every client asks for the second factor.
+
+Forced and self-service enrolment share the account's one unconfirmed secret: a later start replaces
+an earlier one's, whose codes are then wrong, and whichever confirms first leaves the other nothing
+to confirm.
 
 **I-16 holds by construction.** Every path that issues a session passes the decision of §3.4. It
 issues one without a second factor only for an account with no confirmed TOTP on an `optional`
@@ -220,12 +225,12 @@ increments (TDD-06 §2).
 ### 5.4 Removing MFA
 
 `DELETE /v1/me/totp` (`current_password`, `second_factor`):
-1. If the account has no confirmed TOTP, answer `204`: removal is idempotent.
+1. If the account has no confirmed TOTP, answer `204`: removal is idempotent. The same when a request of the same session removes it meanwhile, before the lock; a removal from another session revokes this one, which then gets `401 TOKEN_INVALID`.
 2. Reauthenticate.
 3. `[tx]`:
    - delete the `totp_factors` row and every recovery code;
-   - cancel open `totp_replacement` flows;
-   - revoke every session except the current one;
+   - cancel open `sign_in` and `totp_replacement` flows (`mfa_removed`): a sign-in waiting for the second factor could no longer pass, and the next one is decided afresh (§3.4);
+   - revoke every session except the current one (`mfa_removed`);
    - send the `notice_mfa_changed` notice (`change: removed`);
    - emit `account.mfa_removed`.
 4. Answer `204`.

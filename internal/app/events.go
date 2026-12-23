@@ -187,6 +187,13 @@ type MFAEnrolled struct {
 	Actor     EventActor     `json:"actor"`
 }
 
+// MFARemoved is the data of account.mfa_removed: the account holder turned TOTP off, the factor and
+// the recovery codes were erased and every other session revoked (TDD-03 §5.4).
+type MFARemoved struct {
+	AccountID uuid.UUID  `json:"account_id"`
+	Actor     EventActor `json:"actor"`
+}
+
 // StatusChanged is the data of account.status_changed: a service changed the account's status, its
 // reason or its until (TDD-05 §6).
 type StatusChanged struct {

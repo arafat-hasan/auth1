@@ -210,10 +210,9 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 	types := slices.Sorted(maps.Keys(values))
 	var variants []string
 	for _, t := range types {
-		if _, err := r.d.Accounts.FindVerified(ctx, t, values[t]); err == nil {
-			return RegistrationStarted{}, r.fail(ctx, entry, op,
-				&domain.Error{Code: domain.CodeIdentifierTaken, Detail: "an identifier is taken"})
-		} else if !hasCode(err, domain.CodeNotFound) {
+		if err := r.notTaken(ctx, t, values[t], uuid.Nil); hasCode(err, domain.CodeIdentifierTaken) {
+			return RegistrationStarted{}, r.fail(ctx, entry, op, err)
+		} else if err != nil {
 			return RegistrationStarted{}, fmt.Errorf("%s: %w", op, err)
 		}
 		variants = append(variants, r.d.Registry.Variants(t, values[t])...)
@@ -239,7 +238,7 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 	expires := now.Add(r.o.FlowTTL)
 	na := account.NewAccount{
 		ID: r.d.IDs.New(), DisplayName: cmd.DisplayName, Locale: cmd.Locale, RegisteredVia: cmd.ClientID,
-		Password: account.PasswordCredential{Hash: hash, PepperKID: kid},
+		Password: &account.PasswordCredential{Hash: hash, PepperKID: kid},
 	}
 	for _, t := range types {
 		na.Identifiers = append(na.Identifiers, account.NewIdentifier{ID: r.d.IDs.New(), Type: t, Value: values[t]})
@@ -392,6 +391,8 @@ type LinkConfirmed struct {
 	Complete     bool
 	PendingTypes []string
 	Handle       flow.Secret // resume only
+	// Accepted is set for a resumed invitation only: whether it was accepted already.
+	Accepted *bool
 }
 
 // locked is a flow with its account, flow and challenges locked, in that order (G-5).
@@ -470,15 +471,16 @@ func (l locked) identifier(id uuid.UUID) (account.Identifier, bool) {
 	return account.Identifier{}, false
 }
 
-// findFlow finds the open registration or invitation flow id under handle. Any other kind is the
-// same miss as no flow (I-20).
+// findFlow finds the open registration or accepted invitation flow id under handle, which the
+// steps after the start serve. Any other kind, or an invitation not accepted yet, is the same miss as
+// no flow (I-20).
 func (r *Registration) findFlow(ctx context.Context, id uuid.UUID, handle []byte) (flow.Flow, error) {
 	h := sha256.Sum256(handle)
 	f, err := r.d.Flows.Find(ctx, id, h[:])
 	if err != nil {
 		return flow.Flow{}, err
 	}
-	if f.Kind != flow.KindRegistration && f.Kind != flow.KindInvitation {
+	if (f.Kind != flow.KindRegistration && f.Kind != flow.KindInvitation) || unaccepted(f) {
 		return flow.Flow{}, challengeClosed()
 	}
 	return f, nil
@@ -664,7 +666,8 @@ var errRefused = errors.New("refused")
 // link purposes, it serves verify_identifier and resume itself, and gives the two of an email change
 // to EmailChangeConfirmer once the Origin is checked; a token of another purpose or flow kind, or one
 // that matches no open challenge, is CHALLENGE_CLOSED. A link has no attempt counter: a wrong
-// token matches nothing (TDD-02 §2.2). Complete says whether the flow has nothing left to verify.
+// token matches nothing (TDD-02 §2.2). Complete says whether the flow has nothing left
+// to verify, and is false for an invitation not accepted yet.
 // A resume link resumes the flow as a resume code does (VerifyResume), giving its new handle.
 func (r *Registration) ConfirmLink(ctx context.Context, cmd ConfirmLink) (LinkConfirmed, error) {
 	const op = "confirm verification link"
@@ -677,7 +680,8 @@ func (r *Registration) ConfirmLink(ctx context.Context, cmd ConfirmLink) (LinkCo
 	emailChange := err == nil && f.Kind == flow.KindEmailChange &&
 		(found.Purpose == flow.PurposeEmailChangeOld || found.Purpose == flow.PurposeEmailChangeNew)
 	if err == nil && !emailChange && ((found.Purpose != flow.PurposeVerifyIdentifier && found.Purpose != flow.PurposeResume) ||
-		(f.Kind != flow.KindRegistration && f.Kind != flow.KindInvitation)) {
+		(f.Kind != flow.KindRegistration && f.Kind != flow.KindInvitation) ||
+		(found.Purpose == flow.PurposeVerifyIdentifier && unaccepted(f))) {
 		err = challengeClosed()
 	}
 	if err != nil {
@@ -719,14 +723,14 @@ func (r *Registration) ConfirmLink(ctx context.Context, cmd ConfirmLink) (LinkCo
 		if ch.Purpose == flow.PurposeResume {
 			var res FlowResumed
 			res, answer, err = r.resumeFlow(ctx, l, id, ch)
-			out.PendingTypes, out.Handle = res.PendingTypes, res.Handle
+			out.PendingTypes, out.Handle, out.Accepted = res.PendingTypes, res.Handle, res.Accepted
 		} else {
 			out.PendingTypes, answer, err = r.verified(ctx, l, id, ch)
 		}
 		if err != nil || answer != nil {
 			return err
 		}
-		out.Complete = len(out.PendingTypes) == 0
+		out.Complete = len(out.PendingTypes) == 0 && (out.Accepted == nil || *out.Accepted)
 		return r.auditSuccess(ctx, entry, l.account.ID)
 	})
 	if err := r.settle(ctx, entry, op, err, answer); err != nil {
@@ -785,7 +789,7 @@ func challengeClosed() error {
 	return &domain.Error{Code: domain.CodeChallengeClosed, Detail: "the challenge is closed"}
 }
 
-// CompleteRegistration completes a registration (POST /v1/registrations/{flowId}/complete). It
+// CompleteRegistration completes a registration or an accepted invitation (POST /v1/registrations/{flowId}/complete). It
 // formats and logs without its handle.
 // The contract's completeRegistration declares no User-Agent, so the session it creates has none.
 type CompleteRegistration struct {
@@ -809,14 +813,14 @@ func (c CompleteRegistration) Format(s fmt.State, _ rune) { _, _ = io.WriteStrin
 // LogValue implements slog.LogValuer with String.
 func (c CompleteRegistration) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
-// Complete completes a registration whose identifiers are all verified (TDD-02 §3). One
-// transaction locks the account, the flow and its challenges (G-5); the account must still be
-// pending, else CHALLENGE_CLOSED, and the flow must have no pending type, else
-// VERIFICATION_INCOMPLETE. It activates the account, grants the client's default roles, completes
-// the flow, emits account.registered and audits, then decides the sign-in's second step in the
-// same transaction, the registration counting as a password first factor: MFA_ENROLMENT_REQUIRED
-// on a client with mfa: required (no session, I-16), else the tokens. Only registration flows
-// complete here; an invitation flow is CHALLENGE_CLOSED until invitations are accepted (WP-75).
+// Complete completes a registration, or an accepted invitation, whose identifiers are all verified
+// (TDD-02 §3, §8). One transaction locks the account, the flow and its challenges (G-5); the account
+// must still be pending, else CHALLENGE_CLOSED, and the flow must have no
+// pending type, else VERIFICATION_INCOMPLETE. It activates the account, grants the client's default
+// roles, or keeps the invited ones with their grants, completes the flow, emits account.registered
+// (an invitation's client_id is "invitation") and audits, then decides the sign-in's second step
+// on the flow's client in the same transaction, the completion counting as a password first factor:
+// MFA_ENROLMENT_REQUIRED on a client with mfa: required (no session, I-16), else the tokens.
 func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (SignInResult, error) {
 	const op = "complete registration"
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditRegistrationComplete, IP: cmd.IP}
@@ -827,9 +831,6 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 		return SignInResult{}, fmt.Errorf("%s: %w", op, err) // a store failure: not audited
 	}
 	entry.withFlow(f)
-	if f.Kind != flow.KindRegistration {
-		return SignInResult{}, r.fail(ctx, entry, op, challengeClosed())
-	}
 	if err := r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
 		return SignInResult{}, r.fail(ctx, entry, op, err)
 	}
@@ -862,17 +863,22 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 		if err := r.d.Accounts.Activate(ctx, id); err != nil {
 			return err
 		}
-		if err := r.d.Accounts.SetRoles(ctx, id, c.DefaultRoles, ""); err != nil {
+		via, granted := c.ID, c.DefaultRoles
+		if st, ok := l.flow.State.(flow.InvitationState); ok {
+			// Granted at the invitation: SetRoles keeps each grant, and so who made it.
+			via, granted = invitationVia, st.Roles
+		}
+		if err := r.d.Accounts.SetRoles(ctx, id, granted, ""); err != nil {
 			return err
 		}
 		if err := r.d.Flows.Complete(ctx, l.flow.ID); err != nil {
 			return err
 		}
-		roles := slices.Sorted(slices.Values(c.DefaultRoles))
+		roles := slices.Sorted(slices.Values(granted))
 		if roles == nil {
 			roles = []string{}
 		}
-		if err := r.d.Outbox.Event(ctx, EventRegistered, id, Registered{AccountID: id, ClientID: c.ID, Roles: roles,
+		if err := r.d.Outbox.Event(ctx, EventRegistered, id, Registered{AccountID: id, ClientID: via, Roles: roles,
 			Locale: l.account.Locale, Actor: AccountActor(id)}); err != nil {
 			return err
 		}

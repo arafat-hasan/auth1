@@ -17,10 +17,11 @@ import (
 )
 
 // The advisory lock ids of the leader-elected jobs (TDD-08 §7). An id is never reused. Reserved:
-// 3 purge, 4 audit detail clearing, 5 audit partitions, 6 bootstrap.
+// 3 purge, 4 audit detail clearing, 5 audit partitions.
 const (
 	lockFlowExpiry       int32 = 1
 	lockSuccessorErasure int32 = 2
+	lockBootstrap        int32 = 6
 )
 
 // The jobs' intervals (TDD-08 §7).
@@ -37,6 +38,8 @@ type jobParts struct {
 	metrics *telemetry.Metrics
 	tracing trace.TracerProvider
 	logger  *slog.Logger
+	// bootstrap is nil when bootstrap.emails_file names no address.
+	bootstrap *app.Bootstrap
 	// every, when above 0, replaces the interval of every periodic job (tests); a once job stays
 	// once.
 	every time.Duration
@@ -77,13 +80,15 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 		}
 		return d
 	}
-	sched, err := jobs.New(jobs.Options{
-		Elector: leader, Logger: p.logger, LastSuccess: lastSuccess,
-		Jobs: []jobs.Job{
-			{Name: app.FlowExpiryJob, Lock: lockFlowExpiry, Every: every(flowExpiryEvery), Run: expiry.Run},
-			{Name: app.SuccessorErasureJob, Lock: lockSuccessorErasure, Every: every(successorErasureEvery), Run: erasure.Run},
-		},
-	})
+	list := []jobs.Job{
+		{Name: app.FlowExpiryJob, Lock: lockFlowExpiry, Every: every(flowExpiryEvery), Run: expiry.Run},
+		{Name: app.SuccessorErasureJob, Lock: lockSuccessorErasure, Every: every(successorErasureEvery), Run: erasure.Run},
+	}
+	if p.bootstrap != nil {
+		// Once per leader, tried again until it succeeds (TDD-02 §8.1).
+		list = append(list, jobs.Job{Name: app.BootstrapJob, Lock: lockBootstrap, Run: p.bootstrap.Run})
+	}
+	sched, err := jobs.New(jobs.Options{Elector: leader, Logger: p.logger, LastSuccess: lastSuccess, Jobs: list})
 	if err != nil {
 		return nil, nil, err
 	}

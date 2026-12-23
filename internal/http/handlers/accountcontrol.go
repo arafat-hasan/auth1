@@ -70,8 +70,8 @@ func (a *API) renderRecord(ctx context.Context, ok func(gen.DirectoryAccount) fu
 	}
 }
 
-// badField is VALIDATION_FAILED on one field of an account control request. It is answered before
-// the use case, so the request uses no key.
+// badField is VALIDATION_FAILED on one field of a request. It is answered before the use case, so
+// a service write uses no key.
 func badField(field, code string) error {
 	return &domain.Error{Code: domain.CodeValidationFailed, Detail: "The request is not valid.",
 		Fields: []domain.FieldError{{Field: field, Code: code}}}
@@ -103,6 +103,16 @@ func (a *API) SetAccountStatus(ctx context.Context, req gen.SetAccountStatusRequ
 	return setStatusResponse{idempotency.Response{IdempotentResponse: resp}}, nil
 }
 
+// validRoles reports whether each of roles is a role name, named once.
+func validRoles(roles []string) bool {
+	for i, r := range roles {
+		if !rolePattern.MatchString(r) || slices.Contains(roles[:i], r) {
+			return false
+		}
+	}
+	return true
+}
+
 // SetAccountRoles serves PUT /v1/accounts/{accountId}/roles. A missing roles is refused, never
 // read as the empty set, which removes every role.
 func (a *API) SetAccountRoles(ctx context.Context, req gen.SetAccountRolesRequestObject) (gen.SetAccountRolesResponseObject, error) {
@@ -113,10 +123,8 @@ func (a *API) SetAccountRoles(ctx context.Context, req gen.SetAccountRolesReques
 	if roles == nil {
 		return nil, badField("roles", domain.FieldRequired)
 	}
-	for i, r := range roles {
-		if !rolePattern.MatchString(r) || slices.Contains(roles[:i], r) {
-			return nil, badField("roles", domain.FieldNotAllowed)
-		}
+	if !validRoles(roles) {
+		return nil, badField("roles", domain.FieldNotAllowed)
 	}
 	w, err := serviceWrite(ctx)
 	if err != nil {
