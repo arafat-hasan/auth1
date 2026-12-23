@@ -93,7 +93,7 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	}
 	withTypes(t, "email", "phone")(e)
 	e.iopts = app.IdentifierChangeOptions{ConfirmOld: flow.ConfirmOldRequired, PhoneFlowTTL: phoneTTL,
-		LinkClients: map[string]bool{"web": true}}
+		LinkClients: map[string]bool{"web": true, "native": false}}
 	for _, o := range opts {
 		o(e)
 	}
@@ -308,12 +308,17 @@ func (e *identifierEnv) changedEvents(t *testing.T, id uuid.UUID) []map[string]a
 // of the identifier_changed notices, oldest first.
 func (e *identifierEnv) changedNotices(t *testing.T) []string {
 	t.Helper()
+	return e.noticeValues(t, "auth.notice_identifier_changed")
+}
+
+// noticeValues is changedNotices for the notices of type typ.
+func (e *identifierEnv) noticeValues(t *testing.T, typ string) []string {
+	t.Helper()
 	r, err := app.NewResolver(app.ResolverOptions{Store: postgres.NewDeliveryReferences(e.db, e.fc, e.ideps.Logger),
 		Audit: e.audit, Links: map[string]string{"web": "https://web.example.com"}, RetiredWindow: window, Logger: e.ideps.Logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const typ = "auth.notice_identifier_changed"
 	var rows []struct{ RequestID, Recipient string }
 	if err := e.su.NewRaw(`SELECT body->>'request_id' AS request_id, body->>'recipient' AS recipient FROM outbox
 		WHERE body->>'type' = ? ORDER BY id`, typ).Scan(t.Context(), &rows); err != nil {

@@ -49,14 +49,10 @@ func (c *IdentifierChange) StartEmail(ctx context.Context, cur CurrentSession, c
 	if err != nil {
 		return ChangeStarted{}, err
 	}
-	// Nobody receives this handle: the links confirm the change. LockFlow needs every flow to have one.
-	handle, err := flow.NewHandle(c.d.Rand)
+	out, handle, err := c.newEmailChange()
 	if err != nil {
 		return ChangeStarted{}, fmt.Errorf("%s: %w", op, err)
 	}
-	h := sha256.Sum256(handle)
-	now := c.d.Clock.Now()
-	out := ChangeStarted{FlowID: c.d.IDs.New(), ExpiresAt: now.Add(c.d.Challenges.rules.LinkTTL)}
 	err = c.d.Reauth.Do(ctx, passed, func(ctx context.Context, in Reauthenticated) (answer, err error) {
 		current, err := c.current(ctx, in.Account.ID, email.Name())
 		if err != nil {
@@ -69,20 +65,16 @@ func (c *IdentifierChange) StartEmail(ctx context.Context, cur CurrentSession, c
 		if current == nil {
 			state.ConfirmOld = flow.ConfirmOldNotify // no old address to confirm it
 		}
-		if err := c.d.Flows.Open(ctx, flow.NewFlow{ID: out.FlowID, Kind: flow.KindEmailChange, AccountID: in.Account.ID,
-			ClientID: in.Current.ClientID, HandleHash: h[:], State: state, ExpiresAt: out.ExpiresAt}); err != nil {
-			return nil, err
-		}
 		in.Details["flow_id"], in.Details["kind"] = out.FlowID.String(), string(flow.KindEmailChange)
 		in.Details["confirm_old"] = string(state.ConfirmOld)
-		if err := c.sendEmailLinks(ctx, in.Account, out, state, current, value); err != nil {
+		if err := c.openEmailChange(ctx, out, handle, in.Account, in.Current.ClientID, state, current, value); err != nil {
 			return sendRefusal(err)
 		}
 		if state.ConfirmOld != flow.ConfirmOldNotify || current == nil {
 			return nil, nil
 		}
 		skip, err := c.d.Notices.Send(ctx, in.Account, Notice{Purpose: message.NoticeEmailChangeRequested, To: current,
-			Variables: map[string]any{"occurred_at": now.Format(time.RFC3339)}})
+			Variables: map[string]any{"occurred_at": c.d.Clock.Now().Format(time.RFC3339)}})
 		if skip != "" {
 			in.Details["notice_skipped"] = string(skip)
 		}
@@ -94,9 +86,27 @@ func (c *IdentifierChange) StartEmail(ctx context.Context, cur CurrentSession, c
 	return out, nil
 }
 
-// sendEmailLinks opens the links of the email change s of account a and sends them all or none:
-// one to value, the new address, and with confirm_old required one to current, the old one.
-func (c *IdentifierChange) sendEmailLinks(ctx context.Context, a account.Account, s ChangeStarted, state flow.EmailChangeState, current *account.Identifier, value string) error {
+// newEmailChange returns an email change to open now, with its handle's hash. Nobody receives the
+// handle: the links confirm the change. LockFlow needs every flow to have one.
+func (c *IdentifierChange) newEmailChange() (s ChangeStarted, handleHash []byte, err error) {
+	handle, err := flow.NewHandle(c.d.Rand)
+	if err != nil {
+		return ChangeStarted{}, nil, err
+	}
+	h := sha256.Sum256(handle)
+	return ChangeStarted{FlowID: c.d.IDs.New(), ExpiresAt: c.d.Clock.Now().Add(c.d.Challenges.rules.LinkTTL)}, h[:], nil
+}
+
+// openEmailChange opens the flow of the email change s of the locked account a, on the client
+// clientID, in place of an open one. It opens the links and sends them all or none: one to value,
+// the new address, and with confirm_old required one to current, the old one.
+func (c *IdentifierChange) openEmailChange(ctx context.Context, s ChangeStarted, handleHash []byte, a account.Account,
+	clientID string, state flow.EmailChangeState, current *account.Identifier, value string,
+) error {
+	if err := c.d.Flows.Open(ctx, flow.NewFlow{ID: s.FlowID, Kind: flow.KindEmailChange, AccountID: a.ID,
+		ClientID: clientID, HandleHash: handleHash, State: state, ExpiresAt: s.ExpiresAt}); err != nil {
+		return err
+	}
 	email := identifier.Email{}
 	ch, err := c.d.Challenges.OpenEmailChangeNew(ctx, s.FlowID, value)
 	if err != nil {
@@ -121,7 +131,7 @@ func (c *IdentifierChange) sendEmailLinks(ctx context.Context, a account.Account
 // required the address asked to confirm must still be its email. Otherwise, as for a link used
 // meanwhile, the answer is CHALLENGE_CLOSED and nothing is written: the link works again if the
 // account is reinstated before it expires. IDENTIFIER_TAKEN keeps the old email, uses the link and
-// ends the flow.
+// ends the flow. The event of a change that support started names the service that did (TDD-02 §7.2).
 func (c *IdentifierChange) ConfirmEmailLink(ctx context.Context, f flow.Flow, found flow.ChallengeRecord, cmd ConfirmLink) (LinkConfirmed, error) {
 	const op = auditEmailChangeConfirm
 	entry := AuditEntry{AccountID: f.AccountID, ActorKind: ActorAnonymous, Action: op, IP: cmd.IP,
@@ -158,8 +168,13 @@ func (c *IdentifierChange) ConfirmEmailLink(ctx context.Context, f flow.Flow, fo
 			if err != nil {
 				return err
 			}
+			actor := AccountActor(a.ID)
+			if by := state.StartedBy; by != nil {
+				actor = ServiceActor(ServiceCaller{ID: by.ID, Actor: by.OnBehalfOf})
+				details["confirm_old"] = string(state.ConfirmOld)
+			}
 			// A taken value commits: the link is used and the flow ended.
-			if answer, err = c.finish(ctx, a, lf, (identifier.Email{}).Name(), value, AccountActor(a.ID), details); err != nil || answer != nil {
+			if answer, err = c.finish(ctx, a, lf, (identifier.Email{}).Name(), value, actor, details); err != nil || answer != nil {
 				return err
 			}
 			out.Complete = true

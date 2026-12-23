@@ -101,6 +101,15 @@ type EmailChangeState struct {
 	ConfirmOld   ConfirmOld `json:"confirm_old"`
 	OldConfirmed bool       `json:"old_confirmed"`
 	NewConfirmed bool       `json:"new_confirmed"`
+	StartedBy    *StartedBy `json:"started_by,omitempty"` // set exactly when ConfirmOld is support
+}
+
+// StartedBy is the service that started an email change for support, and the person it said it acted
+// for (its Auth1-Actor), if any. The change applies in a request of its own, by whoever holds the
+// link, so its event takes its actor from here (TDD-02 §7.2).
+type StartedBy struct {
+	ID         string `json:"id"`
+	OnBehalfOf string `json:"on_behalf_of,omitempty"`
 }
 
 // Met reports whether every address that must confirm the change has: the new one, and the old one
@@ -181,6 +190,12 @@ func (s EmailChangeState) validate() error {
 	}
 	if s.OldConfirmed && s.ConfirmOld != ConfirmOldRequired {
 		return errors.New("old_confirmed is set, but the old address confirms only when confirm_old is required")
+	}
+	if (s.StartedBy != nil) != (s.ConfirmOld == ConfirmOldSupport) {
+		return errors.New("started_by is set exactly when confirm_old is support")
+	}
+	if s.StartedBy != nil && s.StartedBy.ID == "" {
+		return errors.New("started_by names no service")
 	}
 	return nil
 }
