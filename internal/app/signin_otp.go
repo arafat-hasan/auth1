@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/arafat-hasan/auth1/internal/domain"
@@ -15,7 +16,11 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
-const auditSignInOTPRequest = "sign_in.otp_request" // a request for a sign-in code
+// The audit actions of the sign-in by code. A completed sign-in is audited as sign_in too.
+const (
+	auditSignInOTPRequest = "sign_in.otp_request" // a request for a code
+	auditSignInOTP        = "sign_in.otp"         // the first factor, a code
+)
 
 // RequestSignInOTP is a request for a sign-in code (POST /v1/sessions/otp). It formats and logs as
 // its client and identifier type only: never the value.
@@ -208,4 +213,127 @@ func (s *SignIn) sendOTP(ctx context.Context, c SignInClient, idType, value stri
 		err = nil
 	}
 	return skipped, err
+}
+
+// VerifySignInOTP is a sign-in code to verify (POST /v1/sessions/otp/verify). It formats and logs
+// without its handle, code or device cookie.
+type VerifySignInOTP struct {
+	Handle       flow.Secret
+	Code         flow.Secret
+	DeviceCookie string // the __Host-auth1_dev cookie's value, if any
+	UserAgent    string
+	Origin       string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP           netip.Addr
+}
+
+// String names the request alone.
+func (c VerifySignInOTP) String() string { return "VerifySignInOTP{…}" }
+
+// GoString is String.
+func (c VerifySignInOTP) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c VerifySignInOTP) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c VerifySignInOTP) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// VerifyOTP serves POST /v1/sessions/otp/verify (TDD-02 §5.2 step 2). After L-12, everything that
+// does not sign in answers the same CODE_INVALID, without attempts_left, so that no answer tells a
+// real handle from a made-up one (I-20): a wrong, exhausted, expired or used code, a handle unknown
+// or of another step or kind, an Origin the flow's client does not admit, a client that no longer
+// signs in by code, an identifier or account no longer there. The code is tried under the account,
+// flow and challenge locks, and a wrong try commits (I-4). It counts in neither L-10 nor L-11:
+// anyone can ask for a code, so a stranger could lock the owner's second factor (SDD D-17).
+//
+// On the right code AfterFirstFactor decides, in the same transaction, on the account as it is now.
+// Its refusal, ACCOUNT_RESTRICTED or ROLE_NOT_PERMITTED, rolls back, so the code stays usable, and
+// answers only somebody who has the code.
+func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResult, error) {
+	const op = "verify sign-in code"
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditSignInOTP, IP: cmd.IP, UserAgent: userAgent(cmd.UserAgent)}
+	if err := s.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
+		return SignInResult{}, err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	h := sha256.Sum256(cmd.Handle)
+	f, err := s.d.Flows.FindByHandle(ctx, h[:])
+	if err != nil && !hasCode(err, domain.CodeChallengeClosed) {
+		return SignInResult{}, fmt.Errorf("%s: %w", op, err)
+	}
+	st, ok := f.State.(flow.SignInState)
+	c := s.o.Clients[f.ClientID]
+	if err != nil || !ok || st.Step != flow.StepFirstFactor || c.OTP == "" || s.o.Origins.Check(f.ClientID, cmd.Origin) != nil {
+		if err == nil { // for the operator: the answer does not say that the handle is real
+			entry.AccountID = f.AccountID
+			entry.withFlow(f)
+		}
+		s.d.MAC.OTP(s.d.IDs.New(), cmd.Code) // as a real handle's code costs
+		return SignInResult{}, s.fail(ctx, entry, op, codeInvalid())
+	}
+	entry.AccountID = f.AccountID
+	entry.withFlow(f)
+
+	var (
+		res    SignInResult
+		answer error
+	)
+	err = s.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		a, err := s.d.Accounts.GetForUpdate(ctx, f.AccountID)
+		if hasCode(err, domain.CodeNotFound) {
+			answer = codeInvalid()
+			return nil
+		} else if err != nil {
+			return err
+		}
+		lf, err := s.d.Flows.LockFlow(ctx, f)
+		if hasCode(err, domain.CodeChallengeClosed) {
+			answer = codeInvalid() // closed, expired or moved on since it was found
+			return nil
+		} else if err != nil {
+			return err
+		}
+		chs, err := s.d.Flows.LockChallenges(ctx, f.ID)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(chs, func(ch flow.ChallengeRecord) bool { return ch.Purpose == flow.PurposeSignIn })
+		if i < 0 || chs[i].IdentifierID == nil {
+			return errors.New("a sign_in flow at first_factor has no sign_in challenge")
+		}
+		try, err := tryOTP(ctx, s.d.Flows, s.d.MAC, chs[i], cmd.Code, s.d.Clock.Now())
+		if err != nil {
+			return err
+		}
+		if try.closed || try.wrong {
+			answer = codeInvalid()
+			return nil // commits the try (I-4)
+		}
+		if _, ok, err := currentVerified(ctx, s.d.Accounts, a.ID, *chs[i].IdentifierID); err != nil {
+			return err
+		} else if !ok {
+			answer = codeInvalid()
+			return nil // commits the use: the code proves an address the account no longer has
+		}
+		if res, answer, err = s.AfterFirstFactor(ctx, FirstFactorPassed{Account: a, ClientID: f.ClientID, Flow: &lf,
+			First: st.FirstFactor, DeviceID: s.device(c, cmd.DeviceCookie), UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
+			return err
+		} else if answer != nil {
+			if !hasCode(answer, domain.CodeAccountRestricted, domain.CodeRoleNotPermitted) {
+				answer = codeInvalid() // the account closed since the code was sent
+			}
+			return errRefused
+		}
+		if res.Step == nil {
+			return nil // Complete audited the sign-in
+		}
+		entry.Outcome, entry.Details["step"] = OutcomeSuccess, string(res.Step.Code)
+		return s.d.Audit.Write(ctx, entry)
+	})
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
+	}
+	if err := s.settle(ctx, entry, op, err, answer); err != nil {
+		return SignInResult{}, err
+	}
+	return res, nil
 }

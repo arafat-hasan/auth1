@@ -327,21 +327,30 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (SignInResult
 // the device's when the account knows it, else untrusted (TDD-07 §4). A native client's cookie
 // is ignored.
 func (s *SignIn) bucket(ctx context.Context, c SignInClient, accountID uuid.UUID, cookie string) (*uuid.UUID, account.Bucket, error) {
-	if c.BodyTransport || cookie == "" {
+	id := s.device(c, cookie)
+	if id == nil {
 		return nil, account.UntrustedBucket, nil
 	}
-	id, ok := s.d.Devices.Parse(cookie)
-	if !ok {
-		return nil, account.UntrustedBucket, nil
-	}
-	known, err := s.d.Throttles.KnownDevice(ctx, accountID, id, s.o.KnownDeviceWindow)
+	known, err := s.d.Throttles.KnownDevice(ctx, accountID, *id, s.o.KnownDeviceWindow)
 	if err != nil {
 		return nil, "", err
 	}
 	if known {
-		return &id, account.DeviceBucket(id), nil
+		return id, account.DeviceBucket(*id), nil
 	}
-	return &id, account.UntrustedBucket, nil
+	return id, account.UntrustedBucket, nil
+}
+
+// device returns the device of a valid device cookie, nil without one or for a native client,
+// whose cookie is ignored.
+func (s *SignIn) device(c SignInClient, cookie string) *uuid.UUID {
+	if c.BodyTransport || cookie == "" {
+		return nil
+	}
+	if id, ok := s.d.Devices.Parse(cookie); ok {
+		return &id
+	}
+	return nil
 }
 
 // bucketKind is the bucket for the audit, without the device id.
