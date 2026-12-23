@@ -1,11 +1,14 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +16,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/domain/identifier"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
@@ -118,6 +122,25 @@ func (c *Challenges) OpenResetStepUp(ctx context.Context, flowID uuid.UUID, phon
 	return c.open(ctx, flow.PurposeResetStepUp, flowID, phone, flow.MethodSMSOTP)
 }
 
+// OpenEmailChangeOld opens the email_change_old challenge of an email change on the account's
+// current email (TDD-02 §7.1): a fresh link token, living LinkTTL. The flow must be locked.
+func (c *Challenges) OpenEmailChangeOld(ctx context.Context, flowID uuid.UUID, current account.Identifier) (flow.ChallengeRecord, error) {
+	return c.open(ctx, flow.PurposeEmailChangeOld, flowID, current, flow.MethodEmailLink)
+}
+
+// OpenEmailChangeNew is OpenEmailChangeOld for the email_change_new challenge on value, the
+// normalised new email. It belongs to no identifier yet: the challenge holds the value itself.
+func (c *Challenges) OpenEmailChangeNew(ctx context.Context, flowID uuid.UUID, value string) (flow.ChallengeRecord, error) {
+	return c.openOn(ctx, flow.PurposeEmailChangeNew, flowID, nil, (identifier.Email{}).Name(), value, flow.MethodEmailLink)
+}
+
+// OpenPhoneChange opens the phone_change challenge of a phone change on value, the normalised new
+// number (TDD-02 §7.3): a fresh OTP by SMS, stored as its MAC. The challenge holds the value
+// itself. The flow must be locked.
+func (c *Challenges) OpenPhoneChange(ctx context.Context, flowID uuid.UUID, value string) (flow.ChallengeRecord, error) {
+	return c.openOn(ctx, flow.PurposePhoneChange, flowID, nil, (identifier.Phone{}).Name(), value, flow.MethodSMSOTP)
+}
+
 // OpenInvitation opens the invitation challenge on the invited email (TDD-02 §8): a fresh link
 // token, stored as its SHA-256, living LinkTTL. The flow must be locked.
 func (c *Challenges) OpenInvitation(ctx context.Context, flowID uuid.UUID, email account.Identifier) (flow.ChallengeRecord, error) {
@@ -126,6 +149,13 @@ func (c *Challenges) OpenInvitation(ctx context.Context, flowID uuid.UUID, email
 
 // open opens a challenge of purpose p on the identifier id in the flow, by method m.
 func (c *Challenges) open(ctx context.Context, p flow.Purpose, flowID uuid.UUID, id account.Identifier, m flow.Method) (flow.ChallengeRecord, error) {
+	idID := id.ID
+	return c.openOn(ctx, p, flowID, &idID, id.Type, id.Value, m)
+}
+
+// openOn opens a challenge of purpose p to the address value of type idType, by method m, on the
+// identifier identifierID; nil for a value under change, which no identifier holds yet.
+func (c *Challenges) openOn(ctx context.Context, p flow.Purpose, flowID uuid.UUID, identifierID *uuid.UUID, idType, value string, m flow.Method) (flow.ChallengeRecord, error) {
 	chID := c.ids.New()
 	var (
 		secret flow.Secret
@@ -145,17 +175,16 @@ func (c *Challenges) open(ctx context.Context, p flow.Purpose, flowID uuid.UUID,
 		}
 		mac, ttl = c.mac.OTP(chID, secret), c.rules.OTPTTL
 	}
-	idID := id.ID
 	nc := flow.NewChallengeRecord{
-		ID: chID, FlowID: flowID, Purpose: p, Method: m, IdentifierID: &idID,
-		TargetType: id.Type, TargetValue: id.Value, SecretMAC: mac, Secret: secret,
+		ID: chID, FlowID: flowID, Purpose: p, Method: m, IdentifierID: identifierID,
+		TargetType: idType, TargetValue: value, SecretMAC: mac, Secret: secret,
 		MaxAttempts: c.rules.MaxAttempts, ExpiresAt: c.clock.Now().Add(ttl),
 	}
 	if err := c.flows.OpenChallenge(ctx, nc); err != nil {
 		return flow.ChallengeRecord{}, fmt.Errorf("open challenge: %w", err)
 	}
 	return flow.ChallengeRecord{
-		ID: chID, FlowID: flowID, Purpose: nc.Purpose, Method: m, IdentifierID: &idID, SecretMAC: mac,
+		ID: chID, FlowID: flowID, Purpose: nc.Purpose, Method: m, IdentifierID: identifierID, SecretMAC: mac,
 		Challenge: flow.Challenge{MaxAttempts: nc.MaxAttempts, ExpiresAt: nc.ExpiresAt},
 	}, nil
 }
@@ -169,7 +198,8 @@ func (c *Challenges) Send(ctx context.Context, a account.Account, ch flow.Challe
 }
 
 // Outgoing is one message of a batch to an address: the open challenge, the account it is for and
-// that account's identifier holding the address, the recipient. The caller guarantees, under the
+// that account's identifier holding the address, the recipient; IdentifierID is not used for a
+// challenge on a value under change, which goes to the challenge's own target. The caller guarantees, under the
 // account lock, that the identifier holds the batch's address: the limits are counted on it.
 type Outgoing struct {
 	Account      account.Account
@@ -178,7 +208,7 @@ type Outgoing struct {
 }
 
 // SendBatch sends the open challenges of out, each to its account's identifier holding the address
-// value of type idType, by channel (TDD-02 §2.4, §4): it checks the per-address limits once for the
+// value of type idType, or for a value under change to the challenge's own target, by channel (TDD-02 §2.4, §4): it checks the per-address limits once for the
 // batch, then counts each send and writes its delivery request, in order, while the long window
 // has room. It returns how many, from the first, it sent. Under the address lock SendCounts takes,
 // it refuses a non-empty batch whole with RESEND_TOO_SOON while a challenge to the address, of any account
@@ -223,6 +253,45 @@ func (c *Challenges) SendBatch(ctx context.Context, idType, value string, channe
 	return n, nil
 }
 
+// Addressed is one message of SendAll: the challenge to send and its address, the normalised value
+// of type Type reached by Channel. It formats and logs without the value.
+type Addressed struct {
+	Type     string
+	Value    string
+	Channel  message.Channel
+	Outgoing Outgoing
+}
+
+// String describes the message by its challenge and type.
+func (a Addressed) String() string {
+	return fmt.Sprintf("Addressed{challenge: %s, type: %s}", a.Outgoing.Challenge.ID, a.Type)
+}
+
+// GoString is String.
+func (a Addressed) GoString() string { return a.String() }
+
+// Format writes String for every verb.
+func (a Addressed) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, a.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (a Addressed) LogValue() slog.Value { return slog.StringValue(a.String()) }
+
+// SendAll sends messages to several addresses, each as SendBatch sends one. It takes the address
+// locks in order of type, then value, so that two transactions sending to the same addresses do
+// not deadlock (TDD-07 §5). The first refusal (RESEND_TOO_SOON, RATE_LIMITED) is returned, and may
+// follow messages already written: the caller rolls back, so that all are sent or none.
+func (c *Challenges) SendAll(ctx context.Context, out []Addressed) error {
+	sorted := slices.SortedFunc(slices.Values(out), func(a, b Addressed) int {
+		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Value, b.Value))
+	})
+	for _, a := range sorted {
+		if _, err := c.SendBatch(ctx, a.Type, a.Value, a.Channel, []Outgoing{a.Outgoing}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // send counts one send of o's challenge and writes its delivery request.
 func (c *Challenges) send(ctx context.Context, o Outgoing, channel message.Channel) error {
 	ch := o.Challenge
@@ -232,15 +301,24 @@ func (c *Challenges) send(ctx context.Context, o Outgoing, channel message.Chann
 	}
 	mc := Challenge{ID: ch.ID, Send: sends, ExpiresAt: ch.ExpiresAt}
 	to := ToIdentifier(o.IdentifierID, channel)
+	if ch.IdentifierID == nil { // a value under change, which only the challenge holds
+		to = ToChallengeTarget(ch.ID, channel)
+	}
 	var req DeliveryRequest
 	switch {
 	case ch.Purpose == flow.PurposeResetLink && ch.Method == flow.MethodEmailLink:
 		req, err = c.msgs.ChallengeLink(message.PasswordResetLink, mc, o.Account.Locale, to)
 	case ch.Purpose == flow.PurposeResetStepUp && ch.Method == flow.MethodSMSOTP:
 		req, err = c.msgs.ChallengeCode(message.PasswordResetCode, mc, o.Account.Locale, to)
+	case ch.Purpose == flow.PurposeEmailChangeOld && ch.Method == flow.MethodEmailLink:
+		req, err = c.msgs.ChallengeLink(message.EmailChangeConfirmOld, mc, o.Account.Locale, to)
+	case ch.Purpose == flow.PurposeEmailChangeNew && ch.Method == flow.MethodEmailLink:
+		req, err = c.msgs.ChallengeLink(message.EmailChangeConfirmNew, mc, o.Account.Locale, to)
+	case ch.Purpose == flow.PurposePhoneChange && ch.Method == flow.MethodSMSOTP:
+		req, err = c.msgs.ChallengeCode(message.PhoneChangeCode, mc, o.Account.Locale, to)
 	case ch.Purpose == flow.PurposeInvitation && ch.Method == flow.MethodEmailLink:
 		req, err = c.msgs.InvitationLink(mc, o.Account.ID, o.Account.Locale, to)
-	case ch.Purpose == flow.PurposeResetLink || ch.Purpose == flow.PurposeResetStepUp || ch.Purpose == flow.PurposeInvitation:
+	case ch.Purpose != flow.PurposeVerifyIdentifier && ch.Purpose != flow.PurposeResume:
 		err = fmt.Errorf("%w: no message for a %s challenge by %q", ErrMessageInvalid, ch.Purpose, ch.Method)
 	case ch.Purpose == flow.PurposeResume && ch.Method == flow.MethodEmailLink:
 		req, err = c.msgs.ChallengeLink(message.RegistrationResume, mc, o.Account.Locale, to)

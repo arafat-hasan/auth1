@@ -103,6 +103,12 @@ type EmailChangeState struct {
 	NewConfirmed bool       `json:"new_confirmed"`
 }
 
+// Met reports whether every address that must confirm the change has: the new one, and the old one
+// too when ConfirmOld is required.
+func (s EmailChangeState) Met() bool {
+	return s.NewConfirmed && (s.OldConfirmed || s.ConfirmOld != ConfirmOldRequired)
+}
+
 // PhoneChangeState is the state of a phone-change flow: it has none.
 type PhoneChangeState struct{}
 

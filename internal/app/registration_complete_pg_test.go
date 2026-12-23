@@ -45,7 +45,7 @@ func newCompleteEnv(t *testing.T) *completeEnv {
 	e.regDeps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: outbox, Audit: e.audit,
 		Hasher: pgHasher{}, Registry: e.deps.Registry, Limits: e.deps.Limits, IDs: ids, Clock: e.clock,
-		Rand: rand.Reader, MAC: e.mac, Logger: e.deps.Logger, SignIn: e.signIn,
+		Rand: rand.Reader, MAC: e.mac, Logger: e.deps.Logger, SignIn: e.signIn, EmailChange: noEmailChange{},
 	}
 	e.regOpts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{

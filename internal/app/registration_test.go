@@ -361,7 +361,7 @@ func newRegEnvEmail(t *testing.T, email identifier.Policy) *regEnv {
 	e.deps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: e.outbox,
 		Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: limits, IDs: ids, Clock: e.clock,
-		Rand: rnd, MAC: testMAC{}, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), SignIn: noSignIn{},
+		Rand: rnd, MAC: testMAC{}, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), SignIn: noSignIn{}, EmailChange: noEmailChange{},
 	}
 	e.opts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{
@@ -1166,6 +1166,13 @@ func TestResendEmailLinkAfterExpiry(t *testing.T) {
 	if e.flows.challenge(first.ID).ClosedAt == nil {
 		t.Error("the expired link stays open")
 	}
+}
+
+// noEmailChange is the email change of the registration tests, which confirm none.
+type noEmailChange struct{}
+
+func (noEmailChange) ConfirmEmailLink(context.Context, flow.Flow, flow.ChallengeRecord, app.ConfirmLink) (app.LinkConfirmed, error) {
+	return app.LinkConfirmed{}, errors.New("no email change here")
 }
 
 // noSignIn is the sign-in of the registration tests that do not complete a registration.

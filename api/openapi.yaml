@@ -633,7 +633,8 @@ paths:
         Sensitive: needs the current password and, when the account has TOTP, a second factor. Sends a confirmation link to
         the new address. By `identifier_changes.confirm_old_email`, the current address either must
         confirm too (`required`) or receives a notice (`notify`). Applies when the policy's
-        confirmations are done.
+        confirmations are done. An account with no email adds one: only the new address confirms.
+        A client without a `link_base_url` gets `422`.
       security:
         - bearer: []
       requestBody:
@@ -660,7 +661,7 @@ paths:
       tags: [Me]
       operationId: startPhoneChange
       summary: Start a phone change
-      description: 'Sensitive: needs the current password and, when the account has TOTP, a second factor. Sends a code to the new number.'
+      description: 'Sensitive: needs the current password and, when the account has TOTP, a second factor. Sends a code to the new number. An account with no phone adds one.'
       security:
         - bearer: []
       requestBody:
@@ -2002,7 +2003,9 @@ components:
         - type: object
           required: [new_email]
           properties:
-            new_email: { type: string, format: email, maxLength: 254 }
+            # A plain string in Go: the generated email type would accept "Name <address>" and
+            # refuse the rest before the identifier rules (IDENTIFIER_NOT_ALLOWED) see the value.
+            new_email: { type: string, format: email, maxLength: 254, x-go-type: string }
 
     PhoneChange:
       allOf:

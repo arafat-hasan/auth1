@@ -156,7 +156,7 @@ on_behalf_of}`.
 |---|---|
 | `account.registered` | `client_id` (or `invitation`), `roles`, `locale` |
 | `account.identifier_verified` | `identifier_id`, `identifier_type` |
-| `account.identifier_changed` | `identifier_type`, `identifier_id`, `previous_identifier_id` |
+| `account.identifier_changed` | `identifier_type`, `identifier_id`, `previous_identifier_id` (absent when the account had none of the type) |
 | `account.profile_updated` | `changed`: list of `display_name`, `locale` |
 | `account.password_changed` | — |
 | `account.password_reset` | `second_factor` (`totp`, `recovery_code`, `sms`, `none`) |
@@ -254,7 +254,7 @@ send's outcome.
 | Invitation | `auth.invitation_link` | Email | `link`, `display_name` (`auth1:display-name:`) | Yes |
 | Notice: password changed / reset | `auth.notice_password_changed` | Email | `occurred_at`, `how` | No |
 | Notice: email change requested | `auth.notice_email_change_requested` | Email (old address) | `occurred_at` | No |
-| Notice: identifier changed | `auth.notice_identifier_changed` | Email (old address, or the account's email) | `type`, `occurred_at` | No |
+| Notice: identifier changed | `auth.notice_identifier_changed` | Email (an email change: the old address, and none when an email was added; a phone change: the account's email, or the old phone by SMS when the deployment has no email type, and none when that adds a phone) | `type`, `occurred_at` | No |
 | Notice: MFA enrolled / replaced / removed / reset | `auth.notice_mfa_changed` | Email | `change`, `occurred_at` | No |
 | Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change` (`used`, `regenerated`), `remaining_codes` | No |
 | Notice: sessions revoked | `auth.notice_sessions_revoked` | Email | `reason`, `occurred_at` | No |

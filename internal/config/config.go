@@ -150,6 +150,8 @@ type Links struct {
 // Flows is the flows section.
 type Flows struct {
 	PendingRegistrationTTL time.Duration `koanf:"pending_registration_ttl"`
+	// PhoneChangeTTL is how long a started phone change may be verified (TDD-02 §7.3).
+	PhoneChangeTTL time.Duration `koanf:"phone_change_ttl"`
 }
 
 // Recovery is the recovery section (SDD D-10).

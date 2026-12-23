@@ -227,3 +227,26 @@ func TestRegistrationStateVerified(t *testing.T) {
 		t.Errorf("Verified changed its receiver: %v", s.PendingTypes)
 	}
 }
+
+// TestEmailChangeStateMet: under required both addresses confirm; otherwise the new one alone.
+func TestEmailChangeStateMet(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		mode     ConfirmOld
+		old, new bool
+		want     bool
+	}{
+		{ConfirmOldRequired, false, false, false},
+		{ConfirmOldRequired, true, false, false},
+		{ConfirmOldRequired, false, true, false},
+		{ConfirmOldRequired, true, true, true},
+		{ConfirmOldNotify, false, false, false},
+		{ConfirmOldNotify, false, true, true},
+		{ConfirmOldSupport, false, false, false},
+		{ConfirmOldSupport, false, true, true},
+	} {
+		if got := (EmailChangeState{ConfirmOld: c.mode, OldConfirmed: c.old, NewConfirmed: c.new}).Met(); got != c.want {
+			t.Errorf("%s, old %t, new %t: Met = %t; want %t", c.mode, c.old, c.new, got, c.want)
+		}
+	}
+}

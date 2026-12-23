@@ -52,6 +52,17 @@ func TestMFAEnrolledData(t *testing.T) {
 	}
 }
 
+// TestIdentifierChangedData checks app.IdentifierChanged against account.identifier_changed v1, for
+// a changed identifier and an added one, which names no previous.
+func TestIdentifierChangedData(t *testing.T) {
+	t.Parallel()
+	id, previous := uuid.New(), uuid.New()
+	for _, prev := range []*uuid.UUID{&previous, nil} {
+		checkEventData(t, app.EventIdentifierChanged, id, app.IdentifierChanged{AccountID: id, IdentifierType: "email",
+			IdentifierID: uuid.New(), PreviousIdentifierID: prev, Actor: app.AccountActor(id)})
+	}
+}
+
 // TestMFARemovedData checks app.MFARemoved against account.mfa_removed v1.
 func TestMFARemovedData(t *testing.T) {
 	t.Parallel()

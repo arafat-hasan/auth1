@@ -61,7 +61,7 @@ func Default() Config {
 			ResetTTL:        30 * time.Minute,
 			InvitationTTL:   72 * time.Hour,
 		},
-		Flows:             Flows{PendingRegistrationTTL: 24 * time.Hour},
+		Flows:             Flows{PendingRegistrationTTL: 24 * time.Hour, PhoneChangeTTL: 15 * time.Minute},
 		Recovery:          Recovery{Via: "email"},
 		IdentifierChanges: IdentifierChanges{ConfirmOldEmail: ConfirmOldRequired},
 		Roles:             Roles{Catalog: []string{"user", "admin"}, RevokeSessionsOnRemoval: true},

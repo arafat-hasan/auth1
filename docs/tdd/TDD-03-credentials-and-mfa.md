@@ -63,7 +63,7 @@ CPU, with `max_concurrent × memory` within the pod's memory limit plus headroom
 3. `[tx]`:
    - verify the second factor (§5.1), then answer a rejected policy, rolling back;
    - store the hash and `changed_at`;
-   - cancel the account's open `sign_in` flows (`password_changed`): each passed the old password;
+   - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
    - revoke every session except the current one;
    - send the `notice_password_changed` notice with `how: changed`;
    - emit `account.password_changed`.
@@ -113,7 +113,7 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 �
 
 ### 3.3 Failures
 
-- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, forced enrolment, TOTP replacement). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
+- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, forced enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
 - Every wrong code also counts in `accounts.factor_failures` (TDD-07 §3). While that is at its limit, verification is refused with `RATE_LIMITED` before any code is checked.
 - A correct code never resets `factor_failures`. The counter's window does that.
 

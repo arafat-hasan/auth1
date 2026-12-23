@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.17 (design of auth1 1.0) |
+| Version | 0.18 (design of auth1 1.0) |
 | Date | 2026-12-23 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.17 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.18 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -439,7 +439,7 @@ role is removed, the account's sessions are revoked *(cfg: `roles.revoke_session
 - **Rehash on sign-in** when the stored parameters or pepper key are older than the configured ones.
 - **Unknown identifiers** still run one hash against a fixed dummy, so timing does not reveal whether an account exists.
 - A **password change** needs reauthentication (D-9), revokes every other session, sends a notice and emits `account.password_changed`.
-- A password change or reset also **cancels the sign-ins still waiting for their second step**: they passed the old password, and must not end in a session, or enrol a second factor, after it.
+- A password change or reset also **cancels the sign-ins still waiting for their second step**: they passed the old password, and must not end in a session, or enrol a second factor, after it. It also **cancels open email and phone changes** (D-11): a change started with the old password must not apply after the owner has replaced it.
 
 | Option | Verdict |
 |---|---|
@@ -534,6 +534,9 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
   - `notify`: it receives a notice, and the change applies on the new address's confirmation.
 - **When the old mailbox is lost** and the policy is `required`, the product's support, after its own identity proofing, starts the change through account control (`POST /v1/accounts/{id}/identifier-changes`, `accounts:identifiers:write`). Only the new address confirms; the account's other addresses get a notice.
 - **Phone change.** Reauthentication. An OTP goes to the new number; on success the unique index settles uniqueness and the swap applies. The account's email receives a notice.
+- **Adding an identifier.** An account with no current email, or no current phone (an optional type left out at registration), adds one through the same operations, with the same reauthentication. Only the new address confirms, whatever the policy, and `account.identifier_changed` then names no previous identifier.
+- **A change applies once, under the unique index.** When another account has verified the value meanwhile, the change ends with `IDENTIFIER_TAKEN` and the old identifier stays current.
+- **A link needs no session**, so the account's status is checked when it is confirmed: only an `active` account's email changes (§8.1).
 - **Invitation.** A service with `accounts:invite` invites an email with a display name, a client and roles. At least one of the roles must be allowed on the client, or the person could never sign in there. An email that is another account's verified email gets `409 IDENTIFIER_TAKEN`. Otherwise auth1 creates a `pending` account, opens an `invitation` flow and sends `invitation_link`. When the send limits (D-17) refuse the message, the invitation is refused with `429` and nothing is created: an unaccepted invitation cannot be sent again.
 - **Accepting an invitation** takes the link token (which verifies the email) or, after a resume (D-4), the flow and its new handle; a password, and a value for every other identifier the policy requires. The flow then continues exactly like a registration: one challenge per remaining identifier, then `complete`, then, on a client that requires MFA, enrolment (D-8). An invited account is held to the same identifier policy as a registered one.
 - Until it is accepted, an invitation can only be accepted or resumed: verifying, resending and completing are refused.
@@ -833,6 +836,7 @@ A refused transition is `409 STATUS_TRANSITION_INVALID`.
 | Refresh | — | Full tokens | Restricted tokens | Refused; sessions revoked |
 | Password reset | Nothing sent; 202 | Allowed, with the proof of D-10 | Allowed; status unchanged | Nothing sent; 202 |
 | Sensitive operations (D-9) | — | Allowed | `ACCOUNT_RESTRICTED` | — |
+| Confirming an email change's link (D-11) | — | Allowed | `CHALLENGE_CLOSED`; nothing changes, and the link works again if the account is reinstated before it expires | `CHALLENGE_CLOSED` |
 | Resume | Allowed | — | — | — |
 | Introspection | — | Active, `status: active` | Active, `status` as stored | Inactive |
 
@@ -843,7 +847,7 @@ stateDiagram-v2
   state Flow {
     [*] --> open
     open --> completed
-    open --> cancelled: replaced, or the account closed
+    open --> cancelled: replaced, out of attempts, the password changed, the value taken, or the account closed
     open --> expired: expires_at passed
   }
   state Challenge {
@@ -1253,3 +1257,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.15 | 2026-12-22 | §10: `STATUS_TRANSITION_INVALID` also answers a role change on a `pending` or `deleted` account; before, no code was named for it |
 | 0.16 | 2026-12-23 | I-16 is about the sessions *created* while TOTP is on: enabling it leaves the existing ones as they signed in (TDD-03 §4.2); before, the two contradicted each other. D-8: removing or resetting MFA also ends the sign-ins waiting for their second step (for the reset, TDD-03 §6 said so already), and removing names the session revocation. §10: `CHALLENGE_CLOSED` also answers a confirmation with nothing to confirm. `api/openapi.yaml` lists `410` on `confirmTotpEnrolment` |
 | 0.17 | 2026-12-23 | D-11, D-4: an invitation is refused when none of its roles is allowed on its client, and with `429` when its message may not be sent; one resumed before acceptance is accepted with its flow and new handle, where before it could not continue without the lost link; until acceptance nothing else moves it. Bootstrap ends when an account past `pending` holds a bootstrap role, so one interrupted between two emails continues; before, the first pending invitation ended it. `api/openapi.yaml`: `acceptInvitation` takes `flow_id` and `handle` instead of `token`, `LinkConfirmed` has `accepted`, `createInvitation` lists `429` and `503` |
+| 0.18 | 2026-12-23 | D-7: a password change or reset also cancels open email and phone changes. D-11: an account may add an email or phone it has none of; a change that loses the value to another account keeps the old identifier. §8.1: a link confirms an email change only for an `active` account. `api/asyncapi.yaml`: `previous_identifier_id` of `account.identifier_changed` is optional, absent when an identifier was added |

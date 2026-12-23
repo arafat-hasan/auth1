@@ -75,6 +75,7 @@ func TestDefault(t *testing.T) {
 		"links.invitation_ttl":   72 * time.Hour,
 
 		"flows.pending_registration_ttl": 24 * time.Hour,
+		"flows.phone_change_ttl":         15 * time.Minute,
 
 		"recovery.via":         "email",
 		"recovery.sms_step_up": false,

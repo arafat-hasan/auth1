@@ -33,7 +33,7 @@ send limits and budgets, and overload behaviour.
 | L-8 | Sends | IP | Redis | 20 / 1 h | as L-7 | Fail open, alert |
 | L-9 | OTP attempts | Challenge | PostgreSQL | 3, then closed; 15-minute cooldown on new sends to that value | `CHALLENGE_CLOSED` | — |
 | L-10 | Second-factor attempts | Flow | PostgreSQL | 5, then closed | `CHALLENGE_CLOSED` | — |
-| L-11 | Second-factor failures | Account | PostgreSQL (`accounts.factor_failures`) | 10 / 1 h, across OTP, TOTP and recovery codes | `RATE_LIMITED` | — |
+| L-11 | Second-factor failures | Account | PostgreSQL (`accounts.factor_failures`) | 10 / 1 h, across TOTP, recovery codes and the OTPs TDD-02 §2.2 step 4 names | `RATE_LIMITED` | — |
 | L-12 | Verification attempts (codes and links), counted before verifying | IP | Redis | 30 / 1 h, across accounts | `RATE_LIMITED` | Fail open, alert |
 | L-13 | SMS budget | Deployment | PostgreSQL (counter row per hour) | `sms_budget_per_hour` (no default: required when an SMS method is configured) | SMS sends refused, `UNAVAILABLE` | — |
 | L-14 | Resume requests | IP | Redis | 10 / 1 h | 202 (silently not sent) | Fail open, alert |
@@ -120,7 +120,8 @@ lives 24 h, so counting all of a challenge's sends whenever one was recent would
 hour hold the value at its limit for every account. The windows are configuration *(cfg)*. The lock makes the check and the send
 exact: two concurrent sends to one value from different accounts cannot both pass. It is taken
 after the account, flow and challenge locks and held until commit; a use case sending to several
-values checks them in one order, by type.
+values checks them in one order, by type, then by value: an email change that the old address
+must confirm sends to two values of one type.
 
 A resume request (TDD-02 §4) sends to one value for up to three flows. It checks the limits once
 for all of them, under the one lock: the short window must have room, and the messages are sent,

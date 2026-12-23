@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
@@ -123,7 +125,7 @@ func (c *PasswordChange) Change(ctx context.Context, cur CurrentSession, cmd Cha
 			return nil, err
 		}
 		// Flows before sessions (G-5).
-		if _, err := c.d.Flows.CancelOpen(ctx, id, flow.KindSignIn, flow.ClosePasswordChanged); err != nil {
+		if err := cancelPasswordFlows(ctx, c.d.Flows, id); err != nil {
 			return nil, err
 		}
 		revoked, err := c.d.Sessions.RevokeAllExcept(ctx, id, in.Current.SessionID, session.RevokePasswordChanged)
@@ -158,4 +160,16 @@ func (c *PasswordChange) check(ctx context.Context, cur CurrentSession, pw flow.
 		variants = append(variants, c.d.Registry.Variants(id.Type, id.Value)...)
 	}
 	return password.Rejected(password.Check(pw, variants, c.policy)), nil
+}
+
+// cancelPasswordFlows cancels the open flows of the locked account that its old password began: a
+// sign-in past its first factor, which must not end in a session, and an email or phone change,
+// which must not apply after a new password took the account back (TDD-03 §1.5, TDD-02 §6).
+func cancelPasswordFlows(ctx context.Context, flows Flows, accountID uuid.UUID) error {
+	for _, kind := range []flow.Kind{flow.KindSignIn, flow.KindEmailChange, flow.KindPhoneChange} {
+		if _, err := flows.CancelOpen(ctx, accountID, kind, flow.ClosePasswordChanged); err != nil {
+			return err
+		}
+	}
+	return nil
 }

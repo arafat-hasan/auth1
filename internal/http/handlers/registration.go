@@ -80,10 +80,11 @@ func (a *API) ConfirmVerificationLink(ctx context.Context, req gen.ConfirmVerifi
 	if err != nil {
 		return nil, err
 	}
-	pending := c.PendingTypes
 	out := gen.ConfirmVerificationLink200JSONResponse{
-		Purpose: gen.LinkConfirmedPurpose(c.Purpose), FlowId: c.FlowID, Complete: c.Complete, PendingTypes: &pending,
-		Accepted: c.Accepted,
+		Purpose: gen.LinkConfirmedPurpose(c.Purpose), FlowId: c.FlowID, Complete: c.Complete, Accepted: c.Accepted,
+	}
+	if c.PendingTypes != nil { // nil for an email change
+		out.PendingTypes = &c.PendingTypes
 	}
 	if c.Handle != nil {
 		h := string(c.Handle)

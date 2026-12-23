@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -674,8 +673,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 		if err := r.d.Accounts.SetPassword(ctx, l.account.ID, phc, kid); err != nil {
 			return err
 		}
-		// A sign-in past its first factor passed the old password: it must not end in a session.
-		if _, err := r.d.Flows.CancelOpen(ctx, l.account.ID, flow.KindSignIn, flow.ClosePasswordChanged); err != nil {
+		if err := cancelPasswordFlows(ctx, r.d.Flows, l.account.ID); err != nil {
 			return err
 		}
 		revoked, err := r.d.Sessions.RevokeAll(ctx, l.account.ID, session.RevokePasswordReset)
@@ -764,17 +762,14 @@ func resetFactor(p flow.Proof, second flow.SecondFactor) ResetFactor {
 // the account, flow and challenge locks it decides the proof again (still sms, to the same phone),
 // checks L-11, counts the try on the open step-up challenge (I-4), and consumes it on a match. A
 // wrong try commits, closing the challenge at max_attempts; its failure is then counted by
-// SecondFactor.Fail (L-11, L-10), and the answer is RATE_LIMITED when that try reached L-11, else
+// SecondFactor.Fail (L-11, L-10), and the answer is RATE_LIMITED when that try went past L-11, else
 // CHALLENGE_CLOSED when the challenge or the flow closed, else CODE_INVALID with the fewer attempts
 // left. A challenge consumed already passes without the code: the code was proven by a request
 // with the same link token, whose change then failed, and the retry still needs the token and a
 // change transaction that finds the link open (TDD-02 §6). answer is the refusal; err a store
 // failure.
 func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.ChallengeRecord, code flow.Secret) (answer, err error) {
-	var (
-		wrongTry, exhausted bool
-		challengeLeft       int
-	)
+	var try otpTry
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		l, miss, err := r.lock(ctx, f, link, nil)
 		if err != nil {
@@ -803,55 +798,20 @@ func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.Challen
 			answer = challengeClosed()
 			return errResetSkip
 		}
-		matched := subtle.ConstantTimeCompare(r.d.MAC.OTP(ch.ID, code), ch.SecretMAC) == 1
-		v := flow.Verify(ch.Challenge, matched, r.d.Clock.Now())
-		if v.Outcome == flow.Closed {
+		if try, err = tryOTP(ctx, r.d.Flows, r.d.MAC, ch, code, r.d.Clock.Now()); err != nil {
+			return err
+		}
+		if try.closed {
 			answer = challengeClosed()
 			return errResetSkip
 		}
-		attempts, ok, err := r.d.Flows.Attempt(ctx, ch.ID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			answer = challengeClosed()
-			return errResetSkip
-		}
-		switch v.Outcome {
-		case flow.Wrong:
-			wrongTry, challengeLeft = true, ch.MaxAttempts-attempts
-			return nil // commit: the try counts (I-4)
-		case flow.Exhausted:
-			wrongTry, exhausted = true, true
-			_, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false)
-			return err
-		}
-		if ok, err := r.d.Flows.CloseChallenge(ctx, ch.ID, true); err != nil {
-			return err
-		} else if !ok {
-			answer = challengeClosed()
-			return errResetSkip
-		}
-		return nil
+		return nil // commit: a wrong try counts (I-4)
 	})
 	if err == errResetSkip { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
 		return answer, nil
 	}
-	if err != nil || !wrongTry {
+	if err != nil || !try.wrong {
 		return nil, err
 	}
-	failure, err := r.d.Factors.Fail(ctx, f.AccountID, &f)
-	if err != nil {
-		return nil, err
-	}
-	answer = r.d.Factors.Answer(failure, true)
-	if exhausted && !hasCode(answer, domain.CodeRateLimited) {
-		return challengeClosed(), nil
-	}
-	var de *domain.Error
-	if errors.As(answer, &de) && de.AttemptsLeft != nil && challengeLeft < *de.AttemptsLeft {
-		left := challengeLeft
-		de.AttemptsLeft = &left
-	}
-	return answer, nil
+	return r.d.Factors.wrongOTP(ctx, f, try.left)
 }
