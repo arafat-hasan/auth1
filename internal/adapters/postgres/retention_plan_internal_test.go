@@ -50,6 +50,10 @@ func retentionStatements() []retentionStatement {
 		{"outbox", purgeOutbox, "outbox_published"},
 		{"throttles", purgeThrottles, "sign_in_throttles_updated"},
 		{"sms budget", purgeSMSBudget, "sms_budget_pkey"},
+		{"challenges", purgeChallenges, "challenges_closed"},
+		{"revoked sessions", purgeRevokedSessions, "sessions_revoked"},
+		{"expired sessions", purgeExpiredSessions, "sessions_expiry"},
+		{"flows", lockDueFlows, "flows_closed"},
 	}
 }
 

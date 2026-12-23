@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
 // Retention deletes and clears the rows past the horizons of TDD-01 §5, for the purge and
@@ -83,4 +84,113 @@ func (r *Retention) batch(ctx context.Context, op, query string, olderThan time.
 		return 0, fmt.Errorf("%s: %w", op, err)
 	}
 	return int(n), nil
+}
+
+// deleteDueWith is deleteDue for a table keyed by id, deleting first the rows of child, which
+// reference it by fk. The parents are locked before a child is touched, so two overlapping purges
+// cannot wait for each other in a circle.
+func deleteDueWith(table, column, cond, child, fk string) string {
+	return "WITH due AS MATERIALIZED (SELECT ARRAY(" + due(table, "id", column, cond) + ") AS ids), " +
+		"children AS (DELETE FROM " + child + " WHERE " + fk + " = ANY((SELECT ids FROM due)::uuid[])) " +
+		"DELETE FROM " + table + " WHERE id = ANY((SELECT ids FROM due)::uuid[])"
+}
+
+// pendingMark is the condition that the flow f marks its account a as one deleted while pending:
+// the registration or invitation that the transaction deleting the account cancelled. Both times
+// are that transaction's now(), and an account that was ever active had completed its flow instead
+// (TDD-01 §5).
+const pendingMark = "(f.kind IN ('registration', 'invitation') AND a.status = 'deleted' AND f.cancelled_at = a.status_changed_at)"
+
+// flowClosedAt is when the flow f closed, and flowIsClosed that it did: the expression and the
+// predicate of the index flows_closed.
+const (
+	flowClosedAt = "coalesce(f.completed_at, f.cancelled_at)"
+	flowIsClosed = "(f.completed_at IS NOT NULL OR f.cancelled_at IS NOT NULL)"
+)
+
+// The statements of the kinds with children.
+var (
+	purgeChallenges      = deleteDueWith("challenges", "closed_at", "", "challenge_sends", "challenge_id")
+	purgeRevokedSessions = deleteDueWith("sessions", "revoked_at", "", "refresh_tokens", "session_id")
+	purgeExpiredSessions = deleteDueWith("sessions", "least(idle_expires_at, absolute_expires_at)", " AND revoked_at IS NULL",
+		"refresh_tokens", "session_id")
+)
+
+// lockDueFlows locks the closed flows to purge. It leaves a pendingMark to the purge of its
+// account, which finds the account by it.
+const lockDueFlows = "SELECT f.id FROM flows f WHERE " + flowIsClosed + " AND " + flowClosedAt + ` < now() - ? * interval '1 microsecond'
+	AND (f.kind NOT IN ('registration', 'invitation')
+		OR (SELECT ` + pendingMark + ` IS NOT TRUE FROM accounts a WHERE a.id = f.account_id))
+	ORDER BY ` + flowClosedAt + " LIMIT ? FOR UPDATE OF f SKIP LOCKED"
+
+// PurgeChallenges deletes the challenges closed before the horizon, with their sends.
+func (r *Retention) PurgeChallenges(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	return r.batch(ctx, "purge challenges", purgeChallenges, olderThan, limit)
+}
+
+// PurgeRevokedSessions deletes the sessions revoked before the horizon, with their tokens.
+func (r *Retention) PurgeRevokedSessions(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	return r.batch(ctx, "purge revoked sessions", purgeRevokedSessions, olderThan, limit)
+}
+
+// PurgeExpiredSessions deletes the unrevoked sessions whose earlier expiry was before the horizon,
+// with their tokens.
+func (r *Retention) PurgeExpiredSessions(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	return r.batch(ctx, "purge expired sessions", purgeExpiredSessions, olderThan, limit)
+}
+
+// PurgeFlows deletes the flows closed before the horizon, with their challenges and the sends of those.
+// It needs the caller's transaction (ErrNoTransaction): it locks the flows, then their challenges
+// (G-5), then deletes.
+func (r *Retention) PurgeFlows(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
+	const op = "purge flows"
+	t := txFrom(ctx)
+	if t == nil {
+		return 0, fmt.Errorf("%s: %w", op, ErrNoTransaction)
+	}
+	flows, err := lockIDs(ctx, t.tx, lockDueFlows, micros(olderThan), limit)
+	if err != nil {
+		return 0, fmt.Errorf("%s: lock: %w", op, err)
+	}
+	if err := deleteFlows(ctx, t.tx, flows); err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return len(flows), nil
+}
+
+// deleteFlows deletes the flows, which the transaction has locked, with what references them. It
+// locks their challenges before it deletes a send, as PurgeChallenges does.
+func deleteFlows(ctx context.Context, tx bun.Tx, flows []string) error {
+	if len(flows) == 0 {
+		return nil
+	}
+	challenges, err := lockIDs(ctx, tx, "SELECT id FROM challenges WHERE flow_id = ANY(?::uuid[]) ORDER BY id FOR UPDATE",
+		pgdialect.Array(flows))
+	if err != nil {
+		return fmt.Errorf("lock challenges: %w", err)
+	}
+	if err := deleteBy(ctx, tx, "challenge_sends", "challenge_id", challenges); err != nil {
+		return err
+	}
+	if err := deleteBy(ctx, tx, "challenges", "id", challenges); err != nil {
+		return err
+	}
+	return deleteBy(ctx, tx, "flows", "id", flows)
+}
+
+// lockIDs runs a locking query of one id column.
+func lockIDs(ctx context.Context, tx bun.Tx, query string, args ...any) ([]string, error) {
+	var ids []string
+	if err := tx.NewRaw(query, args...).Scan(ctx, &ids); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// deleteBy deletes the rows of table whose column is one of ids.
+func deleteBy(ctx context.Context, tx bun.Tx, table, column string, ids []string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+column+" = ANY(?::uuid[])", pgdialect.Array(ids)); err != nil {
+		return fmt.Errorf("delete %s: %w", table, err)
+	}
+	return nil
 }
