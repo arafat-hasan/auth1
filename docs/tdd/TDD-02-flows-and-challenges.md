@@ -117,7 +117,9 @@ In steps 2 and 3, a flow or challenge that a request holds locked is skipped and
 run; step 1 waits for the account's lock. A failure of one account is logged and the others go
 on; a failure of the store ends the run, which then records no success.
 
-The purge job deletes those `pending`-then-`deleted` accounts and their rows 7 days later *(cfg)*.
+The purge job deletes those `pending`-then-`deleted` accounts and their rows 7 days later *(cfg)*,
+and likewise a `pending` account that a service closed (§9; TDD-01 §5). Both cancel the flow and set
+the status in one transaction, which is how the purge knows them.
 
 ## 3. Registration
 

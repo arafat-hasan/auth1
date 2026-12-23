@@ -82,7 +82,7 @@ moves.
 - **Set** on every completed sign-in that does not already present a valid one. The `device_id` is a new UUIDv7, recorded on the session.
 
 **Buckets.** On a sign-in attempt for account A:
-- With a valid device cookie whose `device_id` appears on one of A's sessions (live, or ended within 90 days), the bucket is `device:<device_id>`.
+- With a valid device cookie whose `device_id` appears on one of A's sessions (live, or ended within 90 days, or within `retention.revoked_sessions` when that is shorter, since the purge then removes the session), the bucket is `device:<device_id>`.
 - Otherwise the bucket is `untrusted`.
 
 Failures increment only that bucket's row in `sign_in_throttles`. The delay applies only to that
