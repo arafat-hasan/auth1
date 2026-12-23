@@ -54,11 +54,16 @@ func (a *API) ConfirmEnrolment(ctx context.Context, req gen.ConfirmEnrolmentRequ
 	}, cookies: t.cookies}, nil
 }
 
-// totpSetup is the 200 answer of an enrolment start, sent with Cache-Control: no-store.
+// totpSetup is the 200 answer of an enrolment start, forced or self-service, sent with Cache-Control: no-store.
 type totpSetup struct{ body gen.TotpSetup }
 
 // VisitStartEnrolmentResponse writes the answer.
 func (s totpSetup) VisitStartEnrolmentResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusOK, s.body, nil)
+}
+
+// VisitStartTotpEnrolmentResponse writes the answer.
+func (s totpSetup) VisitStartTotpEnrolmentResponse(w http.ResponseWriter) error {
 	return writeJSON(w, http.StatusOK, s.body, nil)
 }
 

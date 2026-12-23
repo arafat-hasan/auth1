@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.15 (design of auth1 1.0) |
-| Date | 2026-12-22 |
+| Version | 0.16 (design of auth1 1.0) |
+| Date | 2026-12-23 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.15 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.16 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -468,10 +468,10 @@ factor is always asked for it (I-16).
   - **Forced:** inside sign-in on a `required` client.
 
   Either way the person confirms a first code, the recovery codes are returned once, and `account.mfa_enrolled` is emitted. Registration and invitation completion lead to forced enrolment only on a `required` client; otherwise they sign in at once.
-- **Removing MFA.** A person may turn TOTP off with reauthentication (D-9). That erases the factor and the recovery codes, sends a notice, and emits `account.mfa_removed`. The account's next sign-in on a `required` client enrols again.
+- **Removing MFA.** A person may turn TOTP off with reauthentication (D-9). That erases the factor and the recovery codes, ends the sign-ins still waiting for their second step, revokes every other session, sends a notice, and emits `account.mfa_removed`. The account's next sign-in on a `required` client enrols again.
 - **Replacing the factor** (a new phone) needs reauthentication, then a new secret confirmed by a code. The old factor stays in use until the new one is confirmed.
 - **Recovery codes** can be regenerated with reauthentication; that replaces all of them. `GET /v1/me` shows how many remain. Using one sends a notice.
-- **Losing both the device and the recovery codes.** A product service with `accounts:mfa:reset`, after its own identity proofing, calls `POST /v1/accounts/{id}/mfa/reset`. This erases the factor and the codes, revokes every session, sends a notice, and emits `account.mfa_reset`.
+- **Losing both the device and the recovery codes.** A product service with `accounts:mfa:reset`, after its own identity proofing, calls `POST /v1/accounts/{id}/mfa/reset`. This erases the factor and the codes, ends the sign-ins still waiting for their second step, revokes every session, sends a notice, and emits `account.mfa_reset`.
 - **`amr`.** The first factor (`pwd`, `sms` for an SMS code, `email` for an email code), plus, when a second factor was given, `otp` for TOTP or `rcode` for a recovery code, and `mfa`. `email` and `rcode` are auth1 values outside the RFC 8176 registry. A relying service that wants MFA for an operation checks that `amr` contains `mfa`.
 - **Restricted sessions** follow the same rules. The status is applied after the factors.
 
@@ -998,7 +998,7 @@ The other flows are in TDD-02 and TDD-03.
 | `IDENTIFIER_TAKEN` | 409 | The value is another account's verified identifier | No |
 | `VERIFICATION_INCOMPLETE` | 409 | A registration was completed before every required identifier was verified | No |
 | `CODE_INVALID` | 400 | Wrong OTP, TOTP or recovery code; `attempts_left` | No |
-| `CHALLENGE_CLOSED` | 410 | The code, link or flow is used, expired or out of attempts | No. Start again |
+| `CHALLENGE_CLOSED` | 410 | The code, link or flow is used, expired or out of attempts, or there is nothing to confirm | No. Start again |
 | `RESEND_TOO_SOON` | 429 | A new code was asked for before `retry_after` | Yes, after `retry_after` |
 | `INVALID_CREDENTIALS` | 401 | Wrong identifier or password, or a deleted account | No |
 | `SIGN_IN_DELAYED` | 429 | Too many failures; `retry_after` | Yes, after `retry_after` |
@@ -1055,7 +1055,7 @@ enforced is in the TDD named.
 | I-13 | A refresh successor's raw value exists only inside the grace window | TDD-04 |
 | I-14 | A key signs only after it has been published for `min_publish_before_use` | TDD-04 |
 | I-15 | Resolving a delivery changes no counter | TDD-06 |
-| I-16 | A session of an account with a confirmed TOTP factor, or on a client with `mfa: required`, has `amr` containing `mfa` | TDD-03 |
+| I-16 | A session created for an account with a confirmed TOTP factor, or on a client with `mfa: required`, has `amr` containing `mfa`. Enabling TOTP does not change the sessions that already exist | TDD-03 |
 | I-17 | Every account that is not `pending` or `deleted` has a password | TDD-01 |
 | I-18 | A recovery code is accepted at most once | TDD-03 |
 | I-19 | A TOTP time step is accepted at most once per account | TDD-03 |
@@ -1250,3 +1250,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.13 | 2026-10-30 | D-16: a display-name reference, `auth1:display-name:<account id>`, so the invitation can carry the display name without a plain personal value in the outbox; before, TDD-06 §7 called it a reference but none was defined. `api/openapi.yaml` names the reference forms |
 | 0.14 | 2026-12-21 | §10: `ORIGIN_NOT_ALLOWED` (403) answers a state-changing browser request refused by the `Origin` rules of TDD-04 §4.2; before, no code was named. `api/openapi.yaml` lists `403` on every state-changing browser operation, and the refresh and sign-out `401` (`SessionInvalid`) declares the cookie it clears (TDD-04 §4.1) |
 | 0.15 | 2026-12-22 | §10: `STATUS_TRANSITION_INVALID` also answers a role change on a `pending` or `deleted` account; before, no code was named for it |
+| 0.16 | 2026-12-23 | I-16 is about the sessions *created* while TOTP is on: enabling it leaves the existing ones as they signed in (TDD-03 §4.2); before, the two contradicted each other. D-8: removing or resetting MFA also ends the sign-ins waiting for their second step (for the reset, TDD-03 §6 said so already), and removing names the session revocation. §10: `CHALLENGE_CLOSED` also answers a confirmation with nothing to confirm. `api/openapi.yaml` lists `410` on `confirmTotpEnrolment` |

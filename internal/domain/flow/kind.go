@@ -89,9 +89,10 @@ const (
 	CloseAccountClosed   CloseReason = "account_closed"   // the account was deleted
 	CloseAttempts        CloseReason = "attempts"         // too many wrong second-factor codes (TDD-03 §3.3)
 	ClosePasswordChanged CloseReason = "password_changed" // the password it was opened with changed (TDD-03 §1.5)
+	CloseMFARemoved      CloseReason = "mfa_removed"      // the account turned TOTP off (TDD-03 §5.4)
 )
 
-var closeReasons = []CloseReason{CloseReplaced, CloseExpired, CloseAccountClosed, CloseAttempts, ClosePasswordChanged}
+var closeReasons = []CloseReason{CloseReplaced, CloseExpired, CloseAccountClosed, CloseAttempts, ClosePasswordChanged, CloseMFARemoved}
 
 // CloseReasons returns every close reason, in TDD-02 §2.1 order.
 func CloseReasons() []CloseReason { return slices.Clone(closeReasons) }

@@ -8,14 +8,12 @@ import (
 	"log/slog"
 	"net/netip"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
-	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/mfa"
 )
 
@@ -80,7 +78,8 @@ func NewEnrolment(d EnrolmentDeps, o EnrolmentOptions) (*Enrolment, error) {
 	if m := d.missing(); len(m) > 0 {
 		return nil, fmt.Errorf("enrolment: missing %s", strings.Join(m, ", "))
 	}
-	kit, err := newTOTPKit(d.Accounts, d.MAC, d.IDs, d.Rand, o)
+	kit, err := newTOTPKit(totpKit{accounts: d.Accounts, mac: d.MAC, ids: d.IDs, rand: d.Rand, notices: d.Notices,
+		outbox: d.Outbox, clock: d.Clock, skew: d.Factors.o.SkewSteps}, o)
 	if err != nil {
 		return nil, fmt.Errorf("enrolment: %w", err)
 	}
@@ -273,9 +272,6 @@ func (e Enrolled) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.Strin
 // LogValue implements slog.LogValuer with String.
 func (e Enrolled) LogValue() slog.Value { return slog.StringValue(e.String()) }
 
-// mfaChangeEnrolled is the notice_mfa_changed change of an enrolment (TDD-06 §7).
-const mfaChangeEnrolled = "enrolled"
-
 // Confirm confirms forced enrolment (TDD-03 §4.1 step 2). In order: L-12, counted first; the
 // sign_in flow at enrolment under the handle, else CHALLENGE_CLOSED (I-20); L-11 on an unlocked
 // read. The recovery codes are drawn, then one transaction locks the account and the flow (G-5),
@@ -321,7 +317,6 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 	if err != nil {
 		return Enrolled{}, fmt.Errorf("%s: %w", op, err)
 	}
-	batch := e.d.IDs.New()
 
 	var (
 		out    Enrolled
@@ -357,33 +352,13 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 			answer = challengeClosed()
 			return errRefused
 		}
-		step, matched := mfa.Match(secret, cmd.Code, e.d.Clock.Now(), e.d.Factors.o.SkewSteps)
-		clear(secret)
-		if !matched {
-			return errWrongCode
-		}
-		// ConfirmTOTP is conditional on last_step (I-19); StartTOTP cleared it, so under the
-		// locks a refusal here is a step already used, counted as a wrong code.
-		if confirmed, err := e.d.Accounts.ConfirmTOTP(ctx, la.ID, step); err != nil {
-			return err
-		} else if !confirmed {
-			return errWrongCode
-		}
-		if err := e.d.Accounts.ReplaceRecoveryCodes(ctx, la.ID, batch, codes); err != nil {
-			return err
-		}
-		skip, err := e.d.Notices.Send(ctx, la, Notice{Purpose: message.NoticeMFAChanged, Variables: map[string]any{
-			"change": mfaChangeEnrolled, "occurred_at": e.d.Clock.Now().Format(time.RFC3339),
-		}})
+		defer clear(secret)
+		skip, err := e.kit.confirm(ctx, la, secret, cmd.Code, codes, MFAEnrolledViaSignIn)
 		if err != nil {
 			return err
 		}
 		if skip != "" {
 			entry.Details["notice_skipped"] = string(skip)
-		}
-		if err := e.d.Outbox.Event(ctx, EventMFAEnrolled, la.ID, MFAEnrolled{AccountID: la.ID, Via: MFAEnrolledViaSignIn,
-			Actor: AccountActor(la.ID)}); err != nil {
-			return err
 		}
 		if err := e.success(ctx, entry, la.ID); err != nil {
 			return err

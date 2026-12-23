@@ -25,6 +25,8 @@ type fakeCredentials struct {
 	proof   *app.ReauthProof
 	meta    app.RequestMeta
 	confirm *app.ConfirmReplacement
+	enable  *app.ConfirmTOTP
+	removed bool
 	err     error
 }
 
@@ -52,6 +54,21 @@ func (f *fakeCredentials) RegenerateRecoveryCodes(_ context.Context, cur app.Cur
 	return app.RecoveryCodes{"AAAAA-BBBBB", "CCCCC-DDDDD"}, f.err
 }
 
+func (f *fakeCredentials) Enable(_ context.Context, cur app.CurrentSession, p app.ReauthProof, m app.RequestMeta) (app.TOTPSetup, error) {
+	f.cur, f.proof, f.meta = cur, &p, m
+	return app.TOTPSetup{Secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", URI: "otpauth://totp/Example:a?secret=x"}, f.err //nolint:gosec // a made-up secret
+}
+
+func (f *fakeCredentials) ConfirmEnable(_ context.Context, cur app.CurrentSession, cmd app.ConfirmTOTP) (app.RecoveryCodes, error) {
+	f.cur, f.enable = cur, &cmd
+	return app.RecoveryCodes{"AAAAA-BBBBB", "CCCCC-DDDDD"}, f.err
+}
+
+func (f *fakeCredentials) Remove(_ context.Context, cur app.CurrentSession, p app.ReauthProof, m app.RequestMeta) error {
+	f.cur, f.proof, f.meta, f.removed = cur, &p, m, true
+	return f.err
+}
+
 func mountCredentials(f *fakeCredentials) func(*handlers.API) {
 	return func(a *handlers.API) {
 		a.WithPasswordChange(f)
@@ -60,22 +77,65 @@ func mountCredentials(f *fakeCredentials) func(*handlers.API) {
 }
 
 const (
-	changePath     = "/v1/me/password"
-	replacePath    = "/v1/me/totp/replacement"
-	regeneratePath = "/v1/me/recovery-codes"
-	changeBody     = `{"current_password":"the old passphrase","new_password":"the new passphrase","second_factor":{"totp":"123456"}}`
-	proofBody      = `{"current_password":"the old passphrase","second_factor":{"recovery_code":"AAAAA-BBBBB"}}`
+	changePath      = "/v1/me/password"
+	replacePath     = "/v1/me/totp/replacement"
+	regeneratePath  = "/v1/me/recovery-codes"
+	totpPath        = "/v1/me/totp"
+	totpConfirmPath = "/v1/me/totp/confirm"
+	changeBody      = `{"current_password":"the old passphrase","new_password":"the new passphrase","second_factor":{"totp":"123456"}}`
+	proofBody       = `{"current_password":"the old passphrase","second_factor":{"recovery_code":"AAAAA-BBBBB"}}`
 )
 
 var replaceConfirmPath, replaceConfirmBody = replacePath + "/" + replacementFlow.String() + "/confirm",
 	`{"handle":"` + strings.Repeat("h", 43) + `","code":"123456"}`
 
-// credentialOps are the four operations with a valid body each.
+// credentialOps are the operations with a valid body each.
 var credentialOps = map[string][3]string{
 	"changePassword":          {http.MethodPost, changePath, changeBody},
 	"startTotpReplacement":    {http.MethodPost, replacePath, proofBody},
 	"confirmTotpReplacement":  {http.MethodPost, replaceConfirmPath, replaceConfirmBody},
 	"regenerateRecoveryCodes": {http.MethodPost, regeneratePath, proofBody},
+	"startTotpEnrolment":      {http.MethodPost, totpPath, proofBody},
+	"confirmTotpEnrolment":    {http.MethodPost, totpConfirmPath, `{"code":"123456"}`},
+	"removeTotp":              {http.MethodDelete, totpPath, proofBody},
+}
+
+func TestStartTotpEnrolmentHandler(t *testing.T) {
+	t.Parallel()
+	f := &fakeCredentials{}
+	status, header, body := meCall(t, meRig(t, &mePrinc, mountCredentials(f)), http.MethodPost, totpPath, `{"current_password":"the old passphrase"}`)
+	want := map[string]any{"secret": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", "otpauth_uri": "otpauth://totp/Example:a?secret=x"} //nolint:gosec // as above
+	if diff := cmp.Diff(want, body); status != http.StatusOK || diff != "" || header.Get("Cache-Control") != "no-store" {
+		t.Errorf("status %d, Cache-Control %q, body (-want +got):\n%s", status, header.Get("Cache-Control"), diff)
+	}
+	if f.proof.SecondFactor != nil || string(f.proof.CurrentPassword) != "the old passphrase" {
+		t.Error("the proof is not the request's")
+	}
+}
+
+func TestConfirmTotpEnrolmentHandler(t *testing.T) {
+	t.Parallel()
+	f := &fakeCredentials{}
+	status, header, body := meCall(t, meRig(t, &mePrinc, mountCredentials(f)), http.MethodPost, totpConfirmPath, `{"code":"123456"}`)
+	want := map[string]any{"recovery_codes": []any{"AAAAA-BBBBB", "CCCCC-DDDDD"}}
+	if diff := cmp.Diff(want, body); status != http.StatusOK || diff != "" || header.Get("Cache-Control") != "no-store" {
+		t.Errorf("status %d, Cache-Control %q, body (-want +got):\n%s", status, header.Get("Cache-Control"), diff)
+	}
+	if string(f.enable.Code) != "123456" {
+		t.Error("the command does not hold the request's code")
+	}
+}
+
+func TestRemoveTotpHandler(t *testing.T) {
+	t.Parallel()
+	f := &fakeCredentials{}
+	status, _, body := meCall(t, meRig(t, &mePrinc, mountCredentials(f)), http.MethodDelete, totpPath, proofBody)
+	if status != http.StatusNoContent || !f.removed {
+		t.Fatalf("status %d: %v", status, body)
+	}
+	if f.proof.SecondFactor == nil || string(f.proof.SecondFactor.RecoveryCode) != "AAAAA-BBBBB" {
+		t.Error("the proof is not the request's")
+	}
 }
 
 func TestChangePasswordHandler(t *testing.T) {
@@ -164,13 +224,16 @@ func TestCredentialOperations(t *testing.T) {
 			t.Errorf("%s without a principal: %d %v", name, status, body)
 		}
 		refusals := map[int]error{429: &domain.Error{Code: domain.CodeRateLimited, RetryAfter: time.Minute}}
-		if name == "confirmTotpReplacement" {
+		if strings.HasPrefix(name, "confirm") {
 			refusals[410] = &domain.Error{Code: domain.CodeChallengeClosed}
 			refusals[400] = &domain.Error{Code: domain.CodeCodeInvalid}
+			if name == "confirmTotpEnrolment" {
+				refusals[409] = &domain.Error{Code: domain.CodeMFAStateInvalid}
+			}
 		} else {
 			refusals[403] = &domain.Error{Code: domain.CodeReauthenticationRequired}
 			refusals[503] = app.ErrOverloaded
-			if name != "changePassword" {
+			if name != "changePassword" && name != "removeTotp" {
 				refusals[409] = &domain.Error{Code: domain.CodeMFAStateInvalid}
 			}
 		}
@@ -187,7 +250,7 @@ func TestCredentialOperations(t *testing.T) {
 func TestCredentialSecondFactorShape(t *testing.T) {
 	t.Parallel()
 	for name, op := range credentialOps {
-		if name == "confirmTotpReplacement" {
+		if strings.HasPrefix(name, "confirm") {
 			continue
 		}
 		f := &fakeCredentials{}
@@ -218,6 +281,8 @@ func TestCredentialMeta(t *testing.T) {
 			meta = f.change.Meta
 		} else if f.confirm != nil {
 			meta = f.confirm.Meta
+		} else if f.enable != nil {
+			meta = f.enable.Meta
 		}
 		if meta.Origin != origin || !meta.IP.IsValid() || f.cur.SessionID != meSession {
 			t.Errorf("%s: meta %+v, session %s", name, meta, f.cur.SessionID)
