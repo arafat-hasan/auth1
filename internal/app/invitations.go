@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/domain/password"
 )
 
 // invitationVia is an invited account's registered_via, and the client_id of its
@@ -248,13 +250,291 @@ func (i *Invitations) pendingAtInvite() []string {
 	return types
 }
 
-// notTaken refuses, with IDENTIFIER_TAKEN, a value that an account other than own holds verified.
+// notTaken refuses, with IDENTIFIER_TAKEN, a value that an account other than own (uuid.Nil:
+// any) holds verified.
 func (r *Registration) notTaken(ctx context.Context, idType, value string, own uuid.UUID) error {
 	switch id, err := r.d.Accounts.FindVerified(ctx, idType, value); {
-	case hasCode(err, domain.CodeNotFound), err == nil && id.AccountID == own:
+	case hasCode(err, domain.CodeNotFound), err == nil && own != uuid.Nil && id.AccountID == own:
 		return nil
 	case err != nil:
 		return err
 	}
 	return &domain.Error{Code: domain.CodeIdentifierTaken, Detail: "an identifier is taken"}
+}
+
+// auditInvitationAccept is the audit action of accepting an invitation.
+const auditInvitationAccept = "invitation.accept"
+
+// AcceptInvitation accepts an invitation (POST /v1/invitations/accept): by the token of its link
+// or, without one, by the flow and handle a resume gave. Identifiers are the raw values of the
+// other types, by type; an empty Locale keeps the invitation's. It formats and logs without its
+// secrets and values.
+type AcceptInvitation struct {
+	Token       flow.Secret
+	FlowID      uuid.UUID
+	Handle      flow.Secret
+	Password    flow.Secret
+	Identifiers map[string]string
+	Locale      string
+	Origin      string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP          netip.Addr
+}
+
+// String describes the request without its personal or secret fields.
+func (c AcceptInvitation) String() string {
+	return fmt.Sprintf("AcceptInvitation{by link: %t, locale: %s, types: %v}", len(c.Token) > 0, c.Locale,
+		slices.Sorted(maps.Keys(c.Identifiers)))
+}
+
+// GoString is String.
+func (c AcceptInvitation) GoString() string { return c.String() }
+
+// Format writes String for every verb.
+func (c AcceptInvitation) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (c AcceptInvitation) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// Accept accepts an invitation (TDD-02 §8): it verifies the invited email, unless a resume has,
+// stores the password and the other identifiers, and opens and sends a verification for each. L-12
+// counts the attempt first. The checks come before any transaction, the hash last (G-4): the
+// Origin, the locale, the identifiers, values verified elsewhere, the password policy, and L-8 once
+// per identifier to send to. The transaction locks the account, the flow and its challenges (G-5).
+// A flow that is not an open invitation still to accept is CHALLENGE_CLOSED, whatever it is (I-20).
+// Every refusal rolls back, so the invitation stays usable: IDENTIFIER_TAKEN on the email consumes
+// nothing. The person then continues with Registration's steps under the handle returned.
+func (i *Invitations) Accept(ctx context.Context, cmd AcceptInvitation) (RegistrationStarted, error) {
+	const op = "accept invitation"
+	d := i.r.d
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditInvitationAccept, IP: cmd.IP}
+	if err := d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
+		return RegistrationStarted{}, err
+	}
+	f, err := i.find(ctx, cmd)
+	if err != nil {
+		return RegistrationStarted{}, i.r.fail(ctx, entry, op, err)
+	}
+	entry.withFlow(f)
+	if err := i.r.o.Origins.Check(f.ClientID, cmd.Origin); err != nil {
+		return RegistrationStarted{}, i.r.fail(ctx, entry, op, err)
+	}
+	others, err := i.checkAccept(ctx, cmd, f)
+	if err != nil {
+		return RegistrationStarted{}, i.r.fail(ctx, entry, op, err)
+	}
+	types := slices.Sorted(maps.Keys(others))
+	for range types {
+		if err := d.Limits.CheckIP(ctx, RuleSendIP, cmd.IP); err != nil {
+			return RegistrationStarted{}, err
+		}
+	}
+	hash, kid, err := d.Hasher.Hash(ctx, cmd.Password)
+	if err != nil {
+		return RegistrationStarted{}, i.r.fail(ctx, entry, op, err)
+	}
+	handle, err := flow.NewHandle(d.Rand)
+	if err != nil {
+		return RegistrationStarted{}, fmt.Errorf("%s: %w", op, err)
+	}
+
+	out := RegistrationStarted{FlowID: f.ID, Handle: handle, PendingTypes: nonNilTypes(types), ExpiresAt: f.ExpiresAt}
+	var answer error
+	err = d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
+		l, miss, err := i.r.lock(ctx, f)
+		if err != nil {
+			return err
+		}
+		if answer = miss; answer != nil {
+			return errRefused
+		}
+		var unsent []string
+		if unsent, answer, err = i.accept(ctx, l, cmd, hash, kid, handle, others); err != nil {
+			return err
+		} else if answer != nil {
+			return errRefused
+		}
+		if len(unsent) > 0 {
+			entry.Details["unsent_types"] = unsent
+		}
+		return i.r.auditSuccess(ctx, entry, l.account.ID)
+	})
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
+	}
+	if err := i.r.settle(ctx, entry, op, err, answer); err != nil {
+		return RegistrationStarted{}, err
+	}
+	return out, nil
+}
+
+// find finds, without locks, the open invitation flow cmd names: by its invitation link, or by its
+// id and handle. Anything else is CHALLENGE_CLOSED.
+func (i *Invitations) find(ctx context.Context, cmd AcceptInvitation) (flow.Flow, error) {
+	var (
+		f   flow.Flow
+		err error
+	)
+	if len(cmd.Token) > 0 {
+		var ch flow.ChallengeRecord
+		h := sha256.Sum256(cmd.Token)
+		if f, ch, err = i.r.d.Flows.FindLink(ctx, h[:]); err == nil && ch.Purpose != flow.PurposeInvitation {
+			err = challengeClosed()
+		}
+	} else {
+		h := sha256.Sum256(cmd.Handle)
+		f, err = i.r.d.Flows.Find(ctx, cmd.FlowID, h[:])
+	}
+	if err != nil {
+		return flow.Flow{}, err
+	}
+	if !unaccepted(f) {
+		return flow.Flow{}, challengeClosed()
+	}
+	return f, nil
+}
+
+// checkAccept checks what the person gave to accept f and returns the normalised values of the
+// identifiers other than the email. Nothing is locked, so accept decides again what may change.
+func (i *Invitations) checkAccept(ctx context.Context, cmd AcceptInvitation, f flow.Flow) (map[string]string, error) {
+	if cmd.Locale != "" && !slices.Contains(i.r.o.Locales, cmd.Locale) {
+		return nil, invalidField("locale", domain.FieldUnknown)
+	}
+	if _, ok := cmd.Identifiers[emailType]; ok {
+		return nil, invalidField("identifiers."+emailType, domain.FieldNotAllowed)
+	}
+	ids, err := i.r.d.Accounts.Identifiers(ctx, f.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	email, ok := currentOf(ids, emailType)
+	if !ok {
+		return nil, challengeClosed()
+	}
+	all := maps.Clone(cmd.Identifiers)
+	if all == nil {
+		all = map[string]string{}
+	}
+	all[emailType] = email.Value
+	values, err := i.r.d.Registry.NormaliseSet(all)
+	if err != nil {
+		return nil, err
+	}
+	var variants []string
+	for _, t := range slices.Sorted(maps.Keys(values)) {
+		if err := i.r.notTaken(ctx, t, values[t], f.AccountID); err != nil {
+			return nil, err
+		}
+		variants = append(variants, i.r.d.Registry.Variants(t, values[t])...)
+	}
+	if reasons := password.Check(cmd.Password, variants, i.r.o.Password); len(reasons) > 0 {
+		return nil, password.Rejected(reasons)
+	}
+	delete(values, emailType)
+	return values, nil
+}
+
+// accept makes the acceptance's writes on the locked flow l, and returns the types whose
+// verification the send limits refused. answer is the refusal, for the caller to roll back; err a
+// failure of the stores.
+func (i *Invitations) accept(ctx context.Context, l locked, cmd AcceptInvitation, hash, kid string, handle flow.Secret,
+	others map[string]string,
+) (unsent []string, answer, err error) {
+	d, a := i.r.d, l.account
+	st, ok := l.flow.State.(flow.InvitationState)
+	email, found := currentOf(l.ids, emailType)
+	ch, open := l.invitation()
+	switch {
+	case !ok || st.Accepted, a.Status != account.StatusPending, !found, !open, ch.End(d.Clock.Now()) != flow.EndOpen:
+		return nil, challengeClosed(), nil
+	case len(cmd.Token) == 0 && email.VerifiedAt == nil:
+		// Only a resume gives a handle before acceptance, and it verifies the email: without that,
+		// this handle proves nothing about the mailbox.
+		return nil, challengeClosed(), nil
+	}
+	if email.VerifiedAt == nil {
+		switch err := d.Accounts.VerifyIdentifier(ctx, email.ID); {
+		case hasCode(err, domain.CodeIdentifierTaken):
+			return nil, err, nil
+		case err != nil:
+			return nil, nil, err
+		}
+		if err := d.Outbox.Event(ctx, EventIdentifierVerified, a.ID, IdentifierVerified{AccountID: a.ID,
+			IdentifierID: email.ID, IdentifierType: emailType, Actor: AccountActor(a.ID)}); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := d.Accounts.SetPassword(ctx, a.ID, hash, kid); err != nil {
+		return nil, nil, err
+	}
+	if cmd.Locale != "" && cmd.Locale != a.Locale {
+		if err := d.Accounts.SetProfile(ctx, a.ID, account.ProfileChange{Locale: &cmd.Locale}); err != nil {
+			return nil, nil, err
+		}
+		a.Locale = cmd.Locale // the verifications go in it
+	}
+	types := slices.Sorted(maps.Keys(others))
+	st.Accepted, st.PendingTypes = true, nonNilTypes(types)
+	if err := d.Flows.Update(ctx, l.flow.ID, st, l.flow.Attempts); err != nil {
+		return nil, nil, err
+	}
+	h := sha256.Sum256(handle)
+	if err := d.Flows.ReplaceHandle(ctx, l.flow.ID, h[:]); err != nil {
+		return nil, nil, err
+	}
+	if closed, err := d.Flows.CloseChallenge(ctx, ch.ID, true); err != nil {
+		return nil, nil, err
+	} else if !closed {
+		return nil, challengeClosed(), nil
+	}
+	for _, t := range types {
+		id := account.Identifier{ID: d.IDs.New(), AccountID: a.ID, Type: t, Value: others[t]}
+		if err := d.Accounts.AddIdentifier(ctx, a.ID, account.NewIdentifier{ID: id.ID, Type: t, Value: id.Value}); err != nil {
+			return nil, nil, err
+		}
+		sent, err := i.r.openAndSend(ctx, a, l.flow.ID, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !sent {
+			unsent = append(unsent, t)
+		}
+	}
+	return unsent, nil, nil
+}
+
+// invitation returns the flow's invitation challenge, false when it has closed.
+func (l locked) invitation() (flow.ChallengeRecord, bool) {
+	for _, c := range l.challenges {
+		if c.Purpose == flow.PurposeInvitation && c.ClosedAt == nil {
+			return c, true
+		}
+	}
+	return flow.ChallengeRecord{}, false
+}
+
+// unaccepted reports whether f is an invitation not accepted yet. Until it is, it can only be
+// accepted or resumed (TDD-02 §8). The pending types do not say so, as a resume verifies the invited
+// email while the account has no password. A flow found accepted stays so, and accepting replaces
+// the handle, so what a finder returned decides without a lock.
+func unaccepted(f flow.Flow) bool {
+	st, ok := f.State.(flow.InvitationState)
+	return ok && !st.Accepted
+}
+
+// currentOf returns the identifier of type idType among ids, an account's current ones.
+func currentOf(ids []account.Identifier, idType string) (account.Identifier, bool) {
+	for _, id := range ids {
+		if id.Type == idType {
+			return id, true
+		}
+	}
+	return account.Identifier{}, false
+}
+
+// nonNilTypes returns types, empty rather than nil.
+func nonNilTypes(types []string) []string {
+	if types == nil {
+		return []string{}
+	}
+	return types
 }

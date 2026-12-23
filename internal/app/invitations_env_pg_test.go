@@ -30,7 +30,7 @@ const (
 	inviteTTL   = 72 * time.Hour
 	inviteEmail = "grace.hopper@example.org"
 	inviteName  = "Grace Hopper"
-	invitePhone = "+447700900123"
+	invitePhone = "+447400123456"
 )
 
 type inviteEnv struct {
@@ -268,7 +268,7 @@ func (e *inviteEnv) checkNoPersonal(t *testing.T, values ...string) {
 		t.Fatal(err)
 	}
 	all := strings.ToLower(stored + " " + e.logs.String())
-	for _, v := range append(slices.Clone(values), inviteEmail, "grace.hopper", inviteName, invitePhone, "7700900123") {
+	for _, v := range append(slices.Clone(values), inviteEmail, "grace.hopper", inviteName, invitePhone, "7400123456") {
 		if strings.Contains(all, strings.ToLower(v)) {
 			t.Errorf("%q is stored in the outbox, the audit or the log", v)
 		}
