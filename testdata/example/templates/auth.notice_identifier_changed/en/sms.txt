@@ -1,0 +1,1 @@
+Your {{.type}} was changed at {{.occurred_at}}. If this was not you, contact support.

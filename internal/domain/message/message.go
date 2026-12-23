@@ -112,6 +112,13 @@ func (p Purpose) Notice() bool {
 	return ok && s.Secret == NoSecret
 }
 
+// ToAll reports whether p may go to every address of the account, by each one's own channel: the
+// notices of an email change, when support started it (TDD-02 §7.2). Every other notice goes to one
+// address, by email when the deployment has an email type.
+func (p Purpose) ToAll() bool {
+	return p == NoticeEmailChangeRequested || p == NoticeIdentifierChanged
+}
+
 // Types is the message type of each purpose: the default, or the delivery.types override. It is
 // built once at start-up and only read after.
 type Types struct {

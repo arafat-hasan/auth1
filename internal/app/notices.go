@@ -52,7 +52,7 @@ const (
 // ago, and otherwise the notice is skipped: there is no fallback. With none, the notice goes to the
 // account's current verified email or, only when the deployment has no email type, to the
 // account's first verified identifier by type name. Notices go by email whenever the deployment
-// has an email type. A notice is best-effort: with no recipient, or with the new-sign-in notice
+// has an email type, but for the two that SendEach may send to every address. A notice is best-effort: with no recipient, or with the new-sign-in notice
 // off, it writes nothing and says why.
 type Notices struct {
 	accounts Accounts
@@ -85,14 +85,44 @@ func (n *Notices) Send(ctx context.Context, a account.Account, notice Notice) (N
 	if err != nil || skip != "" {
 		return skip, err
 	}
-	req, err := n.messages.Notice(notice.Purpose, a.Locale, to, notice.Variables)
+	return "", n.write(ctx, a, notice, to)
+}
+
+// SendEach writes the notice about account a once to each of to that may receive it, by its own
+// channel, whether or not the deployment has an email type, and returns how many it wrote. It is
+// for the purposes that may go to every address (message.Purpose.ToAll), so that neither a mailbox
+// that support believes lost nor one that is lost alone hears of the change; another purpose, or a
+// notice.To, is ErrMessageInvalid. An identifier that is not a's, unverified, of a type the
+// deployment does not have or retired too long ago is left out. As for Send, to must come from the
+// use case's locked read.
+func (n *Notices) SendEach(ctx context.Context, a account.Account, notice Notice, to []account.Identifier) (int, error) {
+	if !notice.Purpose.ToAll() || notice.To != nil {
+		return 0, fmt.Errorf("%w: %s to every address", ErrMessageInvalid, notice.Purpose)
+	}
+	sent := 0
+	for _, id := range to {
+		r, skip := n.reach(id, a)
+		if skip != "" {
+			continue
+		}
+		if err := n.write(ctx, a, notice, r); err != nil {
+			return sent, err
+		}
+		sent++
+	}
+	return sent, nil
+}
+
+// write writes the notice to r in a's locale.
+func (n *Notices) write(ctx context.Context, a account.Account, notice Notice, r Recipient) error {
+	req, err := n.messages.Notice(notice.Purpose, a.Locale, r, notice.Variables)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := n.outbox.Delivery(ctx, a.ID, req); err != nil {
-		return "", fmt.Errorf("write notice: %w", err)
+		return fmt.Errorf("write notice: %w", err)
 	}
-	return "", nil
+	return nil
 }
 
 // recipient returns the notice's recipient, or why there is none.

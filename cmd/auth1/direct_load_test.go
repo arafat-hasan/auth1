@@ -106,6 +106,12 @@ func TestLoadDirect(t *testing.T) {
 	if !strings.Contains(log, "type=auth.notice_password_changed locale=en channels=email\n") {
 		t.Errorf("no warning for the notice by email alone:\n%s", log)
 	}
+	// The notices of a change by support go to the phone too (TDD-02 §7.2).
+	for _, typ := range []string{"auth.notice_email_change_requested", "auth.notice_identifier_changed"} {
+		if !strings.Contains(log, "type="+typ+" locale=en channels=email,sms\n") {
+			t.Errorf("no warning for %s by email and SMS:\n%s", typ, log)
+		}
+	}
 	if strings.Contains(log, "type=auth.sign_in_code") {
 		t.Errorf("warned for a type with templates:\n%s", log)
 	}
@@ -200,6 +206,9 @@ func TestExampleTemplatesComplete(t *testing.T) {
 		channels := []message.Channel{spec.Channel}
 		if spec.Channel == "" {
 			channels = []message.Channel{message.Email, message.SMS}
+		}
+		if p.ToAll() {
+			channels = append(channels, message.SMS)
 		}
 		// A purpose that carries a code or a link carries one of them.
 		sets := [][]string{spec.Variables}

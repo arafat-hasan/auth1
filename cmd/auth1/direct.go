@@ -147,8 +147,8 @@ func readSecret(f config.SecretFile) (string, error) {
 
 // warnMissingTemplates logs, once per message type, the channels in use that the type has no
 // template for in the default locale. A purpose without a fixed channel can go by any channel in
-// use, a notice only by email when email is in use (else by any), and another purpose only by its
-// own.
+// use, and so can a notice that may go to every address; another notice only by email when email is
+// in use (else by any), and another purpose only by its own.
 func warnMissingTemplates(tm *direct.Templates, types *message.Types, inUse []message.Channel, locale string,
 	logger *slog.Logger,
 ) {
@@ -158,6 +158,7 @@ func warnMissingTemplates(tm *direct.Templates, types *message.Types, inUse []me
 		spec, _ := message.SpecOf(p)
 		channels := inUse
 		switch {
+		case p.ToAll(): // for a change by support, by every channel in use
 		case p.Notice() && slices.Contains(inUse, message.Email):
 			channels = []message.Channel{message.Email}
 		case spec.Channel != "" && !p.Notice():

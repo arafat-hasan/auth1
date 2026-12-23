@@ -100,3 +100,17 @@ func TestNewTypesRefuses(t *testing.T) {
 		t.Errorf("nil Types: Type = %q, want empty", got)
 	}
 }
+
+// TestToAll: only the notices of an email change may go to every address of the account.
+func TestToAll(t *testing.T) {
+	t.Parallel()
+	var got []Purpose
+	for _, p := range Purposes() {
+		if p.ToAll() {
+			got = append(got, p)
+		}
+	}
+	if diff := cmp.Diff([]Purpose{NoticeEmailChangeRequested, NoticeIdentifierChanged}, got); diff != "" {
+		t.Errorf("ToAll (-want +got):\n%s", diff)
+	}
+}
