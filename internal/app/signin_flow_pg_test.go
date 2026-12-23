@@ -129,7 +129,9 @@ func TestAfterFirstFactorRefusesFlow(t *testing.T) {
 			p.Account = a
 		},
 		"another client": func(_ *flow.NewFlow, p *app.FirstFactorPassed) { p.ClientID = "secure" },
-		"another kind":   func(nf *flow.NewFlow, _ *app.FirstFactorPassed) { nf.Kind, nf.State = flow.KindPhoneChange, flow.PhoneChangeState{} },
+		"another kind": func(nf *flow.NewFlow, _ *app.FirstFactorPassed) {
+			nf.Kind, nf.State = flow.KindPhoneChange, flow.PhoneChangeState{}
+		},
 		"another step": func(nf *flow.NewFlow, _ *app.FirstFactorPassed) {
 			nf.State = flow.SignInState{FirstFactor: flow.FirstFactorSMS, Step: flow.StepSecondFactor}
 		},

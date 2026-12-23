@@ -212,7 +212,7 @@ func (r *Recovery) Request(ctx context.Context, cmd RequestReset) error {
 		if !resettable(a.Status) {
 			return skip("status")
 		}
-		cur, ok, err := r.currentVerified(ctx, a.ID, id.ID)
+		cur, ok, err := currentVerified(ctx, r.d.Accounts, a.ID, id.ID)
 		if err != nil {
 			return err
 		}
@@ -269,8 +269,8 @@ func resettable(s account.Status) bool {
 
 // currentVerified returns the account's current identifier idID, decrypted, when it is still
 // verified; false when it is retired or unverified.
-func (r *Recovery) currentVerified(ctx context.Context, accountID, idID uuid.UUID) (account.Identifier, bool, error) {
-	ids, err := r.d.Accounts.Identifiers(ctx, accountID)
+func currentVerified(ctx context.Context, accounts Accounts, accountID, idID uuid.UUID) (account.Identifier, bool, error) {
+	ids, err := accounts.Identifiers(ctx, accountID)
 	if err != nil {
 		return account.Identifier{}, false, err
 	}
@@ -488,7 +488,7 @@ func (r *Recovery) lock(ctx context.Context, f flow.Flow, link flow.ChallengeRec
 	if !open || link.IdentifierID == nil {
 		return lockedReset{}, challengeClosed(), nil
 	}
-	_, ok, err := r.currentVerified(ctx, a.ID, *link.IdentifierID)
+	_, ok, err := currentVerified(ctx, r.d.Accounts, a.ID, *link.IdentifierID)
 	if err != nil {
 		return lockedReset{}, nil, err
 	}

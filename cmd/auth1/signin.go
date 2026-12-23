@@ -40,7 +40,7 @@ func loadSignInCodes(cfg *config.Config, registry *identifier.Registry) []*confi
 	return out
 }
 
-// newSignIn builds the password sign-in and its completion (TDD-02 §5.1, §5.3) on PostgreSQL,
+// newSignIn builds the sign-in by password and by code, and its completion (TDD-02 §5), on PostgreSQL,
 // from the parts registration is built from and the token signer.
 func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error) {
 	cfg := p.cfg
@@ -65,7 +65,8 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		return nil, err
 	}
 	accounts := postgres.NewAccounts(p.db, fc, bidx)
-	notices := app.NewNotices(accounts, postgres.NewOutbox(p.db, ids), app.NewMessages(p.types), p.registry, clock,
+	outbox, messages := postgres.NewOutbox(p.db, ids), app.NewMessages(p.types)
+	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock,
 		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
 	clients := make(map[string]app.SignInClient, len(cfg.Clients))
 	for _, c := range cfg.Clients {
@@ -75,6 +76,11 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 			MFARequired:   c.MFA == config.MFARequired,
 			BodyTransport: c.RefreshTransport == config.RefreshBody,
 		}
+		if slices.Contains(c.FirstFactors, config.FactorOTP) {
+			sc := clients[c.ID]
+			sc.OTP = message.Channel(c.OTPChannel)
+			clients[c.ID] = sc
+		}
 	}
 	uow, flows := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing), postgres.NewFlows(p.db, fc, bidx)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
@@ -83,8 +89,17 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 	if err != nil {
 		return nil, err
 	}
+	mac, err := crypto.NewMAC(p.keys.mac)
+	if err != nil {
+		return nil, err
+	}
+	// Its challenges are codes alone: the link lifetime is not used.
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.VerificationTTL))
+	if err != nil {
+		return nil, err
+	}
 	return app.NewSignIn(app.SignInDeps{
-		UnitOfWork: uow, Accounts: accounts, Flows: flows, Sessions: postgres.NewSessions(p.db, fc),
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Challenges: challenges, MAC: mac, Sessions: postgres.NewSessions(p.db, fc),
 		Throttles: postgres.NewSignInThrottles(p.db), Notices: notices, Audit: postgres.NewAudit(p.db),
 		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Access: issuer, Devices: devices,
 		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,

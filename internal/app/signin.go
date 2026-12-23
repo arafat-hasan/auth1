@@ -19,6 +19,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
 // SignInClient is what sign-in needs of a configured client (SDD D-6).
@@ -26,9 +27,10 @@ type SignInClient struct {
 	ID            string
 	Audience      string
 	AllowedRoles  []string
-	Password      bool // password is in first_factors
-	MFARequired   bool // mfa: required
-	BodyTransport bool // refresh_transport: body (a native client)
+	Password      bool            // password is in first_factors
+	OTP           message.Channel // otp_channel when otp is in first_factors, else empty
+	MFARequired   bool            // mfa: required
+	BodyTransport bool            // refresh_transport: body (a native client)
 }
 
 // SignInOptions are the sign-in settings from configuration.
@@ -55,6 +57,7 @@ type SignInDeps struct {
 	UnitOfWork UnitOfWork
 	Accounts   Accounts
 	Flows      Flows
+	Challenges *Challenges // of the sign-in codes
 	Sessions   Sessions
 	Throttles  SignInThrottles
 	Notices    *Notices
@@ -65,6 +68,7 @@ type SignInDeps struct {
 	Access     AccessIssuer
 	Devices    *DeviceCookies
 	Factors    *SecondFactor
+	MAC        MAC // of the sign-in codes
 	IDs        IDGenerator
 	Clock      Clock
 	Rand       io.Reader // crypto/rand.Reader outside tests
@@ -78,9 +82,10 @@ func (d SignInDeps) missing() []string {
 		nil  bool
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
-		{"Sessions", d.Sessions == nil}, {"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil},
+		{"Challenges", d.Challenges == nil}, {"Sessions", d.Sessions == nil}, {"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil},
 		{"Audit", d.Audit == nil}, {"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil},
 		{"Limits", d.Limits == nil}, {"Access", d.Access == nil}, {"Devices", d.Devices == nil}, {"Factors", d.Factors == nil},
+		{"MAC", d.MAC == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	}
 	var out []string
@@ -92,7 +97,7 @@ func (d SignInDeps) missing() []string {
 	return out
 }
 
-// SignIn is the password sign-in (TDD-02 §5.1) and the completion of every sign-in (§5.3). The
+// SignIn is the password sign-in (TDD-02 §5.1), the sign-in by code (§5.2) and the completion of every sign-in (§5.3). The
 // password is verified, and rehashed, outside any transaction (G-4); then one transaction locks
 // the account, decides again on what it reads under the lock, and opens the sign_in flow of a
 // second step or completes the sign-in. No identifier value, password, handle, token or cookie
@@ -110,6 +115,11 @@ func NewSignIn(d SignInDeps, o SignInOptions) (*SignIn, error) {
 	}
 	if o.FlowTTL <= 0 || o.IdleTTL <= 0 || o.AbsoluteTTL <= 0 || o.KnownDeviceWindow <= 0 {
 		return nil, errors.New("sign-in: the flow, refresh and known-device lifetimes must be above 0")
+	}
+	for _, c := range o.Clients {
+		if c.OTP != "" && d.Challenges.OTPTTL() > o.FlowTTL {
+			return nil, errors.New("sign-in: the flow lifetime must not be below the code's")
+		}
 	}
 	if t := o.Throttle; t.Threshold < 1 || t.FirstDelay <= 0 || t.MaxDelay < t.FirstDelay {
 		return nil, errors.New("sign-in: the failure throttle needs a threshold of at least 1 and 0 < first delay ≤ max delay")

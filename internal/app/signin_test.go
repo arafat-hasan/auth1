@@ -348,7 +348,12 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	challenges, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), fakeMAC{}, ids, clock, bytes.NewReader(nil), challengeRules)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.deps = app.SignInDeps{
+		Challenges: challenges, MAC: fakeMAC{},
 		Factors:    factors,
 		UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Throttles: e.throttles,
 		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30),
