@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -771,10 +770,7 @@ func resetFactor(p flow.Proof, second flow.SecondFactor) ResetFactor {
 // change transaction that finds the link open (TDD-02 §6). answer is the refusal; err a store
 // failure.
 func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.ChallengeRecord, code flow.Secret) (answer, err error) {
-	var (
-		wrongTry, exhausted bool
-		challengeLeft       int
-	)
+	var try otpTry
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		l, miss, err := r.lock(ctx, f, link, nil)
 		if err != nil {
@@ -803,55 +799,20 @@ func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.Challen
 			answer = challengeClosed()
 			return errResetSkip
 		}
-		matched := subtle.ConstantTimeCompare(r.d.MAC.OTP(ch.ID, code), ch.SecretMAC) == 1
-		v := flow.Verify(ch.Challenge, matched, r.d.Clock.Now())
-		if v.Outcome == flow.Closed {
+		if try, err = tryOTP(ctx, r.d.Flows, r.d.MAC, ch, code, r.d.Clock.Now()); err != nil {
+			return err
+		}
+		if try.closed {
 			answer = challengeClosed()
 			return errResetSkip
 		}
-		attempts, ok, err := r.d.Flows.Attempt(ctx, ch.ID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			answer = challengeClosed()
-			return errResetSkip
-		}
-		switch v.Outcome {
-		case flow.Wrong:
-			wrongTry, challengeLeft = true, ch.MaxAttempts-attempts
-			return nil // commit: the try counts (I-4)
-		case flow.Exhausted:
-			wrongTry, exhausted = true, true
-			_, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false)
-			return err
-		}
-		if ok, err := r.d.Flows.CloseChallenge(ctx, ch.ID, true); err != nil {
-			return err
-		} else if !ok {
-			answer = challengeClosed()
-			return errResetSkip
-		}
-		return nil
+		return nil // commit: a wrong try counts (I-4)
 	})
 	if err == errResetSkip { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
 		return answer, nil
 	}
-	if err != nil || !wrongTry {
+	if err != nil || !try.wrong {
 		return nil, err
 	}
-	failure, err := r.d.Factors.Fail(ctx, f.AccountID, &f)
-	if err != nil {
-		return nil, err
-	}
-	answer = r.d.Factors.Answer(failure, true)
-	if exhausted && !hasCode(answer, domain.CodeRateLimited) {
-		return challengeClosed(), nil
-	}
-	var de *domain.Error
-	if errors.As(answer, &de) && de.AttemptsLeft != nil && challengeLeft < *de.AttemptsLeft {
-		left := challengeLeft
-		de.AttemptsLeft = &left
-	}
-	return answer, nil
+	return r.d.Factors.wrongOTP(ctx, f, try.left)
 }
