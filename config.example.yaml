@@ -90,6 +90,7 @@ links:
 
 flows:
   pending_registration_ttl: 24h           # an unfinished registration expires after this
+  phone_change_ttl: 15m                   # time to verify the new number of a phone change
 
 recovery:
   via: email                              # identifier type that password resets are requested with

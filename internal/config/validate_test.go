@@ -402,6 +402,8 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"links.verification_ttl"}},
 		{name: "zero pending registration ttl", change: func(c *Config) { c.Flows.PendingRegistrationTTL = 0 },
 			want: []string{"flows.pending_registration_ttl"}},
+		{name: "zero phone change ttl", change: func(c *Config) { c.Flows.PhoneChangeTTL = 0 },
+			want: []string{"flows.phone_change_ttl"}},
 		{name: "zero database connections", change: func(c *Config) { c.Database.MaxConns = 0 },
 			want: []string{"database.max_conns"}},
 		{name: "zero acquire timeout", change: func(c *Config) { c.Database.AcquireTimeout = 0 },
