@@ -67,7 +67,7 @@ func newPasswordChange(p registrationParts, c *credentialPorts, reauth *app.Reau
 	}, p.policy)
 }
 
-// newMyTOTP builds the TOTP replacement and the recovery-code regeneration (TDD-03 §5.2, §5.3).
+// newMyTOTP builds the account's own TOTP operations (TDD-03 §4.2, §5.2–§5.4).
 func newMyTOTP(p registrationParts, c *credentialPorts, reauth *app.Reauthentication) (*app.MyTOTP, error) {
 	return app.NewMyTOTP(app.MyTOTPDeps{
 		Reauth: reauth, UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Factors: c.factors,
