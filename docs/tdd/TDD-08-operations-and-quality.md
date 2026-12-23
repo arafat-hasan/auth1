@@ -259,6 +259,10 @@ telemetry:
 - zero for the `limit` or `window` of a `rate_limits` window (every key but `sign_in_failures` and
   `sms_budget_per_hour`), where a zero limit would refuse every request and a zero window would
   count none. This applies in every environment;
+- a `flows.phone_change_ttl` below `otp.ttl`: the change would end before its first code; or, with
+  an email type and `identifier_changes.confirm_old_email: required`, a `rate_limits.send_ip.limit`
+  of 1: an email change counts two sends (TDD-02 §7.1), so every one would be refused. These apply
+  in every environment;
 - zero for `outbox.poll_interval`, `batch_size`, `max_attempts` or `publish_timeout`, or a
   `publish_timeout` above 20 s, which with the outcome write would outlast the event relay's 30 s
   lease (TDD-06 §3.1). This applies in every environment;

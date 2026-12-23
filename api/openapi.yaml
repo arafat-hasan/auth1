@@ -1991,7 +1991,9 @@ components:
         - type: object
           required: [new_email]
           properties:
-            new_email: { type: string, format: email, maxLength: 254 }
+            # A plain string in Go: the generated email type would accept "Name <address>" and
+            # refuse the rest before the identifier rules (IDENTIFIER_NOT_ALLOWED) see the value.
+            new_email: { type: string, format: email, maxLength: 254, x-go-type: string }
 
     PhoneChange:
       allOf:

@@ -164,7 +164,7 @@ func (c *PasswordChange) check(ctx context.Context, cur CurrentSession, pw flow.
 
 // cancelPasswordFlows cancels the open flows of the locked account that its old password began: a
 // sign-in past its first factor, which must not end in a session, and an email or phone change,
-// which must not apply after a new password took the account back (TDD-02 §7).
+// which must not apply after a new password took the account back (TDD-03 §1.5, TDD-02 §6).
 func cancelPasswordFlows(ctx context.Context, flows Flows, accountID uuid.UUID) error {
 	for _, kind := range []flow.Kind{flow.KindSignIn, flow.KindEmailChange, flow.KindPhoneChange} {
 		if _, err := flows.CancelOpen(ctx, accountID, kind, flow.ClosePasswordChanged); err != nil {

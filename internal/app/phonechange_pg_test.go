@@ -103,6 +103,7 @@ func TestPhoneChange(t *testing.T) {
 			t.Errorf("%s audit %v", action, a)
 		}
 	}
+	e.appliedAudit(t, phoneVerify, e.plainID, "phone", oldID)
 	if n := e.failures(t, e.plainID); n != 0 {
 		t.Errorf("a right code counted %d failures", n)
 	}
@@ -217,8 +218,13 @@ func TestPhoneChangeWrongCodes(t *testing.T) {
 		if got := attemptsLeft(err); got != left {
 			t.Errorf("attempts left %d; want %d", got, left)
 		}
+		e.refusedAudit(t, phoneVerify, f.FlowID, domain.CodeCodeInvalid)
 	}
 	wantCode(t, e.verifyPhone(t, f, wrong), domain.CodeChallengeClosed)
+	e.refusedAudit(t, phoneVerify, f.FlowID, domain.CodeChallengeClosed)
+	if n := len(e.audits(t, phoneVerify)); n != 3 {
+		t.Errorf("%d audit entries; want one per try", n)
+	}
 	counts := func() [2]int {
 		return [2]int{e.failures(t, e.plainID), e.count(t, "SELECT attempts FROM flows WHERE id = ?", f.FlowID)}
 	}
@@ -247,6 +253,7 @@ func TestPhoneChangeFactorLimit(t *testing.T) {
 	e.exec(t, "UPDATE accounts SET factor_failures = 9, factor_failures_since = now() WHERE id = ?", e.plainID)
 	wantCode(t, e.verifyPhone(t, f, otherCode(code)), domain.CodeCodeInvalid)
 	wantCode(t, e.verifyPhone(t, f, code), domain.CodeRateLimited)
+	e.refusedAudit(t, phoneVerify, f.FlowID, domain.CodeRateLimited)
 	if n := e.count(t, "SELECT attempts FROM challenges WHERE flow_id = ?", f.FlowID); n != 1 {
 		t.Errorf("%d tries counted; want 1", n)
 	}

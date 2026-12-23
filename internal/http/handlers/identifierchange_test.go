@@ -163,6 +163,20 @@ func TestIdentifierChangeSecondFactorShape(t *testing.T) {
 	}
 }
 
+// TestStartEmailChangeAsTyped: the use case, not the decoder, judges the value, so that a malformed
+// one is IDENTIFIER_NOT_ALLOWED and an address with a name is not cut down to a valid one.
+func TestStartEmailChangeAsTyped(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"nobody", "Bob <new@example.net>"} {
+		f := &fakeChanges{err: &domain.Error{Code: domain.CodeIdentifierNotAllowed}}
+		status, body := rawCall(t, meRig(t, &mePrinc, mountChanges(f)), http.MethodPost, emailChangePath,
+			strings.Replace(emailChangeBody, "new@example.net", value, 1))
+		if status != http.StatusUnprocessableEntity || body["code"] != "IDENTIFIER_NOT_ALLOWED" || f.start.NewValue != value {
+			t.Errorf("%q: %d %v, the use case got %q", value, status, body, f.start.NewValue)
+		}
+	}
+}
+
 // TestConfirmEmailChangeLinkHandler: an email change's link answers without pending_types, which
 // is a registration's.
 func TestConfirmEmailChangeLinkHandler(t *testing.T) {

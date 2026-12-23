@@ -26,7 +26,7 @@ func (a *API) StartEmailChange(ctx context.Context, req gen.StartEmailChangeRequ
 	if a.identifierChange == nil {
 		return nil, gen.ErrNotImplemented
 	}
-	cur, cmd, err := startChange(ctx, req.Body.CurrentPassword, req.Body.SecondFactor, string(req.Body.NewEmail))
+	cur, cmd, err := startChange(ctx, req.Body.CurrentPassword, req.Body.SecondFactor, req.Body.NewEmail)
 	if err != nil {
 		return nil, err
 	}

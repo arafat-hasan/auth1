@@ -103,6 +103,7 @@ func TestT6Notify(t *testing.T) {
 	if vars := e.notices(t, "notice_identifier_changed"); len(vars) != 1 || vars[0]["type"] != "email" || vars[0]["occurred_at"] == nil {
 		t.Errorf("notice variables %v", vars)
 	}
+	e.appliedAudit(t, emailConfirm, e.plainID, "email", oldID)
 	a := e.last(t, emailConfirm)
 	if a["outcome"] != "success" || a["complete"] != true || a["flow_id"] != s.FlowID.String() {
 		t.Errorf("audit %v", a)
@@ -288,6 +289,7 @@ func TestEmailChangeStatus(t *testing.T) {
 			if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
 				t.Errorf("the refusal changed the tables:\n%s", diff)
 			}
+			e.refusedAudit(t, emailConfirm, s.FlowID, domain.CodeChallengeClosed)
 			e.exec(t, "UPDATE accounts SET status = 'active', status_reason = NULL WHERE id = ?", e.plainID)
 			if _, err := e.link(t, token); err != nil {
 				t.Errorf("after reinstatement: %v", err)

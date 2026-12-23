@@ -210,7 +210,7 @@ func (e *identifierEnv) identifierID(t *testing.T, id uuid.UUID, typ string) uui
 	return out
 }
 
-// messages returns the type and recipient of every delivery written, oldest first.
+// messages returns the type and recipient of every delivery written, by type, then oldest first.
 func (e *identifierEnv) messages(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -242,6 +242,32 @@ func (e *identifierEnv) leaksNothing(t *testing.T, errs []error, values ...strin
 				t.Errorf("%s holds the address %s", where, v)
 			}
 		}
+	}
+}
+
+// refusedAudit checks that the newest entry of action is a refusal of the flow with code.
+func (e *identifierEnv) refusedAudit(t *testing.T, action string, flowID uuid.UUID, code domain.Code) {
+	t.Helper()
+	if a := e.last(t, action); a["outcome"] != "failure" || a["code"] != string(code) || a["flow_id"] != flowID.String() {
+		t.Errorf("%s audit %v; want a failure with %s on the flow", action, a, code)
+	}
+}
+
+// appliedAudit checks the newest entry of action: the account id made the change of its identifier
+// of type typ, from old to the current one.
+func (e *identifierEnv) appliedAudit(t *testing.T, action string, id uuid.UUID, typ string, old uuid.UUID) {
+	t.Helper()
+	var kind, actor string
+	if err := e.su.QueryRowContext(t.Context(), "SELECT actor_kind, actor_id FROM auth_audit WHERE action = ? ORDER BY id DESC LIMIT 1",
+		action).Scan(&kind, &actor); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "account" || actor != id.String() {
+		t.Errorf("%s audited as %s %s; want the account", action, kind, actor)
+	}
+	a := e.last(t, action)
+	if a["identifier_type"] != typ || a["identifier_id"] != e.identifierID(t, id, typ).String() || a["previous_identifier_id"] != old.String() {
+		t.Errorf("%s audit %v; want the %s's new and previous ids", action, a, typ)
 	}
 }
 

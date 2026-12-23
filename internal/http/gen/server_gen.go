@@ -695,8 +695,8 @@ type DirectoryPage struct {
 // EmailChange defines model for EmailChange.
 type EmailChange struct {
 	// CurrentPassword Checked against the policy on the server
-	CurrentPassword Password            `json:"current_password"`
-	NewEmail        openapi_types.Email `json:"new_email"`
+	CurrentPassword Password `json:"current_password"`
+	NewEmail        string   `json:"new_email"`
 
 	// SecondFactor A TOTP code, or one of the account's recovery codes
 	SecondFactor *SecondFactor `json:"second_factor,omitempty"`

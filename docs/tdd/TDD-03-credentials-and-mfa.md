@@ -113,7 +113,7 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 ย
 
 ### 3.3 Failures
 
-- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, enrolment). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
+- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
 - Every wrong code also counts in `accounts.factor_failures` (TDD-07 ยง3). While that is at its limit, verification is refused with `RATE_LIMITED` before any code is checked.
 - A correct code never resets `factor_failures`. The counter's window does that.
 

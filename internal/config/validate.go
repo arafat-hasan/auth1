@@ -276,6 +276,14 @@ func (v *validator) ranges() {
 			v.add(path, "must be above 0")
 		}
 	}
+	// Else a phone change ends before its first code does (TDD-02 §7.3). Zero is reported above.
+	if ttl := c.Flows.PhoneChangeTTL; ttl > 0 && ttl < c.OTP.TTL {
+		v.add("flows.phone_change_ttl", "%v is below otp.ttl, %v", ttl, c.OTP.TTL)
+	}
+	// Such an email change counts two sends in L-8, so a limit of one refuses them all (TDD-02 §7.1).
+	if _, email := c.Identifiers["email"]; email && c.IdentifierChanges.ConfirmOldEmail == ConfirmOldRequired && c.RateLimits.SendIP.Limit == 1 {
+		v.add("rate_limits.send_ip.limit", "must be at least 2 with identifier_changes.confirm_old_email %q", ConfirmOldRequired)
+	}
 	if c.OTP.MaxAttempts == 0 {
 		v.add("otp.max_attempts", "must be above 0")
 	}

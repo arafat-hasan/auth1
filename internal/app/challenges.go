@@ -183,7 +183,7 @@ func (c *Challenges) openOn(ctx context.Context, p flow.Purpose, flowID uuid.UUI
 	}, nil
 }
 
-// Send sends the open verify_identifier, resume, reset_link, reset_step_up or phone_change challenge ch to the
+// Send sends the open verify_identifier, resume, reset_link or reset_step_up challenge ch to the
 // identifier id of account a, by channel, the identifier type's (TDD-02 §2.4): it is SendBatch of
 // the one challenge.
 func (c *Challenges) Send(ctx context.Context, a account.Account, ch flow.ChallengeRecord, id account.Identifier, channel message.Channel) error {
@@ -202,7 +202,7 @@ type Outgoing struct {
 }
 
 // SendBatch sends the open challenges of out, each to its account's identifier holding the address
-// value of type idType, by channel (TDD-02 §2.4, §4): it checks the per-address limits once for the
+// value of type idType, or for a value under change to the challenge's own target, by channel (TDD-02 §2.4, §4): it checks the per-address limits once for the
 // batch, then counts each send and writes its delivery request, in order, while the long window
 // has room. It returns how many, from the first, it sent. Under the address lock SendCounts takes,
 // it refuses a non-empty batch whole with RESEND_TOO_SOON while a challenge to the address, of any account

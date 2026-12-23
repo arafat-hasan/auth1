@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
+	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
@@ -62,6 +64,36 @@ func TestPasswordChangeCancelsChanges(t *testing.T) {
 	for _, id := range theirs {
 		if _, cancelled, _, _ := e.flowState(t, id); cancelled {
 			t.Error("another account's change was cancelled")
+		}
+	}
+}
+
+// TestPasswordChangeStopsTakeover: whoever knew the old password holds the link and the code of
+// changes they started; after the owner's new password neither applies.
+func TestPasswordChangeStopsTakeover(t *testing.T) {
+	t.Parallel()
+	e := newIdentifierEnv(t, withNotify)
+	s := e.mustStartEmail(t, newEmail)
+	f := e.startPhone(t, e.plainID)
+	token, code := e.secret(t, s.FlowID, flow.PurposeEmailChangeNew), e.phoneCode(t, f)
+	pc, err := app.NewPasswordChange(app.PasswordChangeDeps{Reauth: e.reauth, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions,
+		Notices: e.deps.Notices, Outbox: e.ideps.Outbox, Hasher: e.hasher, Registry: e.ideps.Registry, Clock: e.clock}, changePolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From the session that started the phone change, the one a password change leaves live.
+	if err := pc.Change(t.Context(), f.cur, app.ChangePassword{Proof: proof(mfaPassword), NewPassword: flow.Secret(newPassword), Meta: changeMeta}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.link(t, token)
+	wantCode(t, err, domain.CodeChallengeClosed)
+	wantCode(t, e.verifyPhone(t, f, code), domain.CodeChallengeClosed)
+	if email, phone := e.value(t, e.plainID, "email"), e.value(t, e.plainID, "phone"); email != enrolEmail || phone != "" {
+		t.Errorf("email %q, phone %q; want both as before", email, phone)
+	}
+	for id, p := range map[uuid.UUID]flow.Purpose{s.FlowID: flow.PurposeEmailChangeNew, f.FlowID: flow.PurposePhoneChange} {
+		if ch := e.challenge(t, id, p); !ch.Closed || ch.Secret != nil {
+			t.Errorf("the %s secret is not closed and erased (I-5)", p)
 		}
 	}
 }

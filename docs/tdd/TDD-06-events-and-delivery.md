@@ -254,7 +254,7 @@ send's outcome.
 | Invitation | `auth.invitation_link` | Email | `link`, `display_name` (`auth1:display-name:`) | Yes |
 | Notice: password changed / reset | `auth.notice_password_changed` | Email | `occurred_at`, `how` | No |
 | Notice: email change requested | `auth.notice_email_change_requested` | Email (old address) | `occurred_at` | No |
-| Notice: identifier changed | `auth.notice_identifier_changed` | Email (an email change: the old address, and none when an email was added; a phone change: the account's email) | `type`, `occurred_at` | No |
+| Notice: identifier changed | `auth.notice_identifier_changed` | Email (an email change: the old address, and none when an email was added; a phone change: the account's email, or the old phone by SMS when the deployment has no email type, and none when that adds a phone) | `type`, `occurred_at` | No |
 | Notice: MFA enrolled / replaced / removed / reset | `auth.notice_mfa_changed` | Email | `change`, `occurred_at` | No |
 | Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change` (`used`, `regenerated`), `remaining_codes` | No |
 | Notice: sessions revoked | `auth.notice_sessions_revoked` | Email | `reason`, `occurred_at` | No |
