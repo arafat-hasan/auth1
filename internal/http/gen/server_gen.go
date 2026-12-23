@@ -564,6 +564,21 @@ func (e StatusChangeStatus) Valid() bool {
 	}
 }
 
+// Defines values for SupportIdentifierChangeIdentifierType.
+const (
+	SupportIdentifierChangeIdentifierTypeEmail SupportIdentifierChangeIdentifierType = "email"
+)
+
+// Valid indicates whether the value is a known member of the SupportIdentifierChangeIdentifierType enum.
+func (e SupportIdentifierChangeIdentifierType) Valid() bool {
+	switch e {
+	case SupportIdentifierChangeIdentifierTypeEmail:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TokenResponseTokenType.
 const (
 	TokenResponseTokenTypeBearer TokenResponseTokenType = "Bearer"
@@ -1350,8 +1365,17 @@ type StatusChangeStatus string
 
 // SupportIdentifierChange defines model for SupportIdentifierChange.
 type SupportIdentifierChange struct {
-	Identifier IdentifierInput `json:"identifier"`
+	// ClientId The client whose link base URL the confirmation link uses
+	ClientId   string `json:"client_id"`
+	Identifier struct {
+		// Type Only an email can be changed
+		Type  SupportIdentifierChangeIdentifierType `json:"type"`
+		Value string                                `json:"value"`
+	} `json:"identifier"`
 }
+
+// SupportIdentifierChangeIdentifierType Only an email can be changed
+type SupportIdentifierChangeIdentifierType string
 
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
@@ -4332,6 +4356,25 @@ func (response DeleteAccount422ApplicationProblemPlusJSONResponse) VisitDeleteAc
 	return err
 }
 
+type DeleteAccount503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteAccount503ApplicationProblemPlusJSONResponse) VisitDeleteAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartSupportIdentifierChangeRequestObject struct {
 	AccountId AccountId `json:"accountId"`
 	Params    StartSupportIdentifierChangeParams
@@ -4455,6 +4498,44 @@ func (response StartSupportIdentifierChange422ApplicationProblemPlusJSONResponse
 	return err
 }
 
+type StartSupportIdentifierChange429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response StartSupportIdentifierChange429ApplicationProblemPlusJSONResponse) VisitStartSupportIdentifierChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSupportIdentifierChange503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response StartSupportIdentifierChange503ApplicationProblemPlusJSONResponse) VisitStartSupportIdentifierChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ResetAccountMfaRequestObject struct {
 	AccountId AccountId `json:"accountId"`
 	Params    ResetAccountMfaParams
@@ -4551,6 +4632,25 @@ func (response ResetAccountMfa422ApplicationProblemPlusJSONResponse) VisitResetA
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAccountMfa503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ResetAccountMfa503ApplicationProblemPlusJSONResponse) VisitResetAccountMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

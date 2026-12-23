@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.3 |
-| Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.4: D-13, D-14, I-9 |
+| Version | 0.4 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.20: D-13, D-14, I-9 |
 | Owner | Arafat Hasan |
 
 How backend services authenticate to auth1, how scopes are enforced, how idempotency works, and the
@@ -171,16 +171,16 @@ request hash computed as for `POST /v1/invitations` with the invitation's body.
 | `POST /v1/accounts/{id}/sessions/revoke` | — | Revoke every session (`service_revoked`) | `account.sessions_revoked` | `sessions_revoked` |
 | `PUT /v1/accounts/{id}/roles` | `roles` | Replace the set; record `granted_by`; revoke sessions if a role was removed and `roles.revoke_sessions_on_removal` | `account.roles_changed` (`added`, `removed`) (+ `account.sessions_revoked`) | — |
 | `POST /v1/invitations` | TDD-02 §8 | TDD-02 §8 | — (`account.registered` on completion) | — |
-| `POST /v1/accounts/{id}/identifier-changes` | `identifier` (`type`, `value`) | TDD-02 §7.2 | on completion | requested, applied |
-| `POST /v1/accounts/{id}/mfa/reset` | — | TDD-03 §6 | `account.mfa_reset` | `mfa_reset` |
+| `POST /v1/accounts/{id}/identifier-changes` | `client_id`, `identifier` (`type`, `value`) | TDD-02 §7.2 | `account.identifier_changed`, on completion | `email_change_requested`, then `identifier_changed` |
+| `POST /v1/accounts/{id}/mfa/reset` | — | TDD-03 §6 | `account.mfa_reset` | `notice_mfa_changed` (`change: reset`) |
 | `DELETE /v1/accounts/{id}` | — | TDD-02 §9 | `account.deleted` | — |
 
 - Every operation takes the idempotency key first (§4), then locks the account row (TDD-01 §4.2).
 - It answers with the account's directory record, without values, or `204` for `DELETE`, `sessions/revoke` and `mfa/reset`, or `202` with the started flow for `identifier-changes`. The record is read last in the transaction, and its `version` is the one the commit sets.
 - **No-op** (`active → active`, or the role set the account has): `200` with the record, no `account.status_changed` or `account.roles_changed`, and an audit entry with `changed: false`. The lock still moves the version (TDD-01 §4.2). `revoke_sessions` is honoured on a no-op too, with its event. `suspended → suspended` and `banned → banned` are always changes.
 - **`account.sessions_revoked`** has the reason `status_change`, `roles_removed` or `service_revoked`, and is emitted only when at least one session was revoked. It follows `account.status_changed` or `account.roles_changed` in the same transaction, or comes alone: on a status no-op, and for `sessions/revoke`. Only `sessions/revoke` sends the notice, under the same condition.
-- **`pending` and `deleted` accounts.** A status change follows SDD §8.1. A role change is `409 STATUS_TRANSITION_INVALID`: completing a registration or invitation sets the roles, so a change before it would be lost. `sessions/revoke` answers `204`, with nothing to revoke. An unknown account is `404 NOT_FOUND`.
-- **Invitations** answer `201` with the record of the new account. A send refused by L-7 or L-9 is `429`, never stored (§4), so the same key works later (TDD-02 §8).
+- **`pending` and `deleted` accounts.** A status change follows SDD §8.1. A role change is `409 STATUS_TRANSITION_INVALID`: completing a registration or invitation sets the roles, so a change before it would be lost. `mfa/reset` is refused the same way, and an `identifier-changes` for any account that is not `active`. `sessions/revoke` answers `204`, with nothing to revoke. `DELETE` closes a `pending` account, and answers `204` for a `deleted` one. An unknown account is `404 NOT_FOUND`.
+- **Invitations** answer `201` with the record of the new account. A send refused by L-7 or L-9 is `429`, never stored (§4), so the same key works later (TDD-02 §8). The same holds for `identifier-changes` (TDD-02 §7.2).
 - **`granted_by`** is `service:<caller id>`, the authenticated caller, also for invited roles: completing the invitation keeps it. Bootstrap's is `system:bootstrap`. `Auth1-Actor` is recorded in the audit and the event only.
 - **Audit.** A success is written in the transaction. A refusal, a reused key or a `429` by the send limits included, is written after it, with the code only. A replay writes nothing.
 - **Validation:** `reason_code` must be in `statuses.reason_codes`; `until` must be in the future, no later than the year 9999 in UTC, and only with `suspended`; roles must be in the catalog (`ROLE_UNKNOWN`).

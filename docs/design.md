@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.19 (design of auth1 1.0) |
-| Date | 2026-12-23 |
+| Version | 0.20 (design of auth1 1.0) |
+| Date | 2026-12-24 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.19 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.20 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -376,7 +376,7 @@ behaviour of every flow in every state are in §8.1.
 - **Restricted session.** A suspended or banned account that signs in, with every factor its sign-in requires, gets a restricted session. Its access tokens have **auth1's own audience** (`tokens.self_audience`), never a client's, so every relying service refuses them through its normal audience check: a forgotten status check fails closed. auth1 accepts them only on `GET /v1/me`, the session list and sign-out. The token response carries `account_status` and `status_until`, so the client can explain the state. Whether a sanctioned account may sign in at all is configuration (`statuses.restricted_sign_in`); if not, it gets `ACCOUNT_RESTRICTED`.
 - **A status change leaves sessions alone by default.** Every refresh reads the account's current status and roles (one primary-key read), so the first refresh after a change carries it. The caller may ask for `revoke_sessions: true`, for example on a ban for account takeover.
 - **`until` is information only.** auth1 never changes a status on a timer. A product that wants automatic reinstatement runs it where it decides sanctions.
-- **Deletion** revokes every session, erases the password hash, the TOTP factor and the recovery codes, and releases the identifiers. The account row and identifiers remain, encrypted, for audit (D-19).
+- **Deletion** revokes every session, cancels every open flow, erases the password hash, the TOTP factor and the recovery codes, releases the identifiers, and emits `account.deleted`, also for a `pending` account that never completed: a service that invited the person already holds the account's id. The account row and identifiers remain, encrypted, for audit (D-19).
 - **Version.** Every change to an account's status, roles, identifiers, credentials, factors or profile increments `accounts.version`, under the account row's lock. Events carry it and are ordered by it (D-15).
 
 | Option | Verdict |
@@ -471,7 +471,7 @@ factor is always asked for it (I-16).
 - **Removing MFA.** A person may turn TOTP off with reauthentication (D-9). That erases the factor and the recovery codes, ends the sign-ins still waiting for their second step, revokes every other session, sends a notice, and emits `account.mfa_removed`. The account's next sign-in on a `required` client enrols again.
 - **Replacing the factor** (a new phone) needs reauthentication, then a new secret confirmed by a code. The old factor stays in use until the new one is confirmed.
 - **Recovery codes** can be regenerated with reauthentication; that replaces all of them. `GET /v1/me` shows how many remain. Using one sends a notice.
-- **Losing both the device and the recovery codes.** A product service with `accounts:mfa:reset`, after its own identity proofing, calls `POST /v1/accounts/{id}/mfa/reset`. This erases the factor and the codes, ends the sign-ins still waiting for their second step, revokes every session, sends a notice, and emits `account.mfa_reset`.
+- **Losing both the device and the recovery codes.** A product service with `accounts:mfa:reset`, after its own identity proofing, calls `POST /v1/accounts/{id}/mfa/reset`. This erases the factor and the codes, ends the sign-ins still waiting for their second step, revokes every session, sends a notice, and emits `account.mfa_reset`. Without a confirmed factor there is nothing to reset: it only ends an enrolment not yet confirmed and the waiting sign-ins, so that neither gives the account a factor afterwards.
 - **`amr`.** The first factor (`pwd`, `sms` for an SMS code, `email` for an email code), plus, when a second factor was given, `otp` for TOTP or `rcode` for a recovery code, and `mfa`. `email` and `rcode` are auth1 values outside the RFC 8176 registry. A relying service that wants MFA for an operation checks that `amr` contains `mfa`.
 - **Restricted sessions** follow the same rules. The status is applied after the factors.
 
@@ -532,7 +532,8 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - **Email change.** Reauthentication (D-9). auth1 refuses a value that is another account's verified email, then sends `email_change_confirm_new` to the new address. The old address, by `identifier_changes.confirm_old_email` *(cfg)*:
   - `required` (default): it receives `email_change_confirm_old` and must confirm too. The change applies when both are confirmed.
   - `notify`: it receives a notice, and the change applies on the new address's confirmation.
-- **When the old mailbox is lost** and the policy is `required`, the product's support, after its own identity proofing, starts the change through account control (`POST /v1/accounts/{id}/identifier-changes`, `accounts:identifiers:write`). Only the new address confirms; the account's other addresses get a notice.
+- **When the old mailbox is lost** and the policy is `required`, the product's support, after its own identity proofing, starts the change through account control (`POST /v1/accounts/{id}/identifier-changes`, `accounts:identifiers:write`). The caller names the client whose site the link opens. The account must be `active`, since the link applies for no other. Only the new address confirms. **Every other verified address of the account gets a notice**, by its own channel, when the change is requested and when it applies: the old email, which an attacker may have falsely called lost, and the phone, which reaches the person when it really is. The event names the service that started the change. When the send limits (D-17) refuse the link, the change is refused with `429` and nothing changes.
+- **Support changes only an email** in 1.0. A person who lost a phone still signs in, and changes it themselves.
 - **Phone change.** Reauthentication. An OTP goes to the new number; on success the unique index settles uniqueness and the swap applies. The account's email receives a notice.
 - **Adding an identifier.** An account with no current email, or no current phone (an optional type left out at registration), adds one through the same operations, with the same reauthentication. Only the new address confirms, whatever the policy, and `account.identifier_changed` then names no previous identifier.
 - **A change applies once, under the unique index.** When another account has verified the value meanwhile, the change ends with `IDENTIFIER_TAKEN` and the old identifier stays current.
@@ -733,7 +734,8 @@ A **`MessageDelivery` port** with three adapters, chosen by `delivery.adapter`:
 - the sessions were revoked
 - optionally, a new sign-in *(cfg)*
 
-A notice about an address that was just replaced goes to the **old** address: the resolver resolves a
+Notices go to the account's email; only those about a change started by support go to its phone too
+(D-11). A notice about an address that was just replaced goes to the **old** address: the resolver resolves a
 retired identifier for notices only, for 7 days *(cfg)*.
 
 **Locale.** Each account has a locale from `locales.allowed`, set at registration and changeable
@@ -824,7 +826,7 @@ stateDiagram-v2
 | `active` | No-op, 200 | Allowed | Allowed | Allowed |
 | `suspended` | Allowed | Allowed: changes `until` or the reason | Allowed | Allowed |
 | `banned` | Allowed | Allowed | Allowed: changes the reason | Allowed |
-| `deleted` | Refused | Refused | Refused | No-op, 200 |
+| `deleted` | Refused | Refused | Refused | No-op, 204 |
 
 A refused transition is `409 STATUS_TRANSITION_INVALID`.
 
@@ -881,7 +883,7 @@ restricted at each refresh, from the account's status at that moment.
 | Password change | Signed-in person | Reauthentication (D-9) | Other sessions revoked | TDD-03 §2 |
 | Email change | Signed-in person | Reauthentication (D-9); the new address (and the old, by policy) | Identifier replaced | TDD-02 §7 |
 | Phone change | Signed-in person | Reauthentication (D-9); the new number | Identifier replaced | TDD-02 §7 |
-| Support identifier change | Service (`accounts:identifiers:write`) | The new address | Identifier replaced | TDD-02 §7 |
+| Support identifier change (email) | Service (`accounts:identifiers:write`) | The new address | Identifier replaced | TDD-02 §7 |
 | MFA replace, removal, recovery-code regeneration | Signed-in person | Reauthentication (D-9) | New factor, no factor, or new codes | TDD-03 §5 |
 | MFA reset | Service (`accounts:mfa:reset`) | The product's identity proofing | Factor erased, sessions revoked | TDD-03 §6 |
 | Status change, role change, closing | Service | Scope and idempotency key | §8.1 | TDD-05 §5 |
@@ -1016,7 +1018,7 @@ The other flows are in TDD-02 and TDD-03.
 | `CALLER_NOT_ALLOWED` | 403 | The workload identity or client lacks the scope | No |
 | `ORIGIN_NOT_ALLOWED` | 403 | A state-changing browser request's `Origin` is not allowed, or it carries the refresh cookie without `Origin` | No |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | The key was used for a different request | No |
-| `STATUS_TRANSITION_INVALID` | 409 | For example, suspending a `pending` or `deleted` account, or changing its roles | No |
+| `STATUS_TRANSITION_INVALID` | 409 | For example, suspending a `pending` or `deleted` account, changing its roles or resetting its MFA; or a support identifier change of an account that is not `active` | No |
 | `MFA_STATE_INVALID` | 409 | The operation does not fit the account's MFA state: enabling TOTP when it is on, replacing it or regenerating codes when it is off | No |
 | `ROLE_UNKNOWN` | 422 | A role outside the catalog | No |
 | `NOT_FOUND` | 404 | The account or flow does not exist | No |
@@ -1260,3 +1262,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.17 | 2026-12-23 | D-11, D-4: an invitation is refused when none of its roles is allowed on its client, and with `429` when its message may not be sent; one resumed before acceptance is accepted with its flow and new handle, where before it could not continue without the lost link; until acceptance nothing else moves it. Bootstrap ends when an account past `pending` holds a bootstrap role, so one interrupted between two emails continues; before, the first pending invitation ended it. `api/openapi.yaml`: `acceptInvitation` takes `flow_id` and `handle` instead of `token`, `LinkConfirmed` has `accepted`, `createInvitation` lists `429` and `503` |
 | 0.18 | 2026-12-23 | D-7: a password change or reset also cancels open email and phone changes. D-11: an account may add an email or phone it has none of; a change that loses the value to another account keeps the old identifier. §8.1: a link confirms an email change only for an `active` account. `api/asyncapi.yaml`: `previous_identifier_id` of `account.identifier_changed` is optional, absent when an identifier was added |
 | 0.19 | 2026-12-23 | D-19 retention: a `pending` account that a service closes is purged like an expired registration; before, only expiry was named, and closing one kept its rows for ever. Expired sessions, a session's user agent and the start-up check of short retentions are named |
+| 0.20 | 2026-12-24 | D-11: a support identifier change names its client, needs an `active` account, changes only an email, is refused with `429` when its link may not be sent, tells every other verified address of the account by its own channel, and its event names the service; before, no client was known, a phone change had nobody to give its handle to, and the notices could reach the lost mailbox alone. D-8: a reset without a confirmed factor only ends what could still give the account one. D-5: closing a `pending` account emits `account.deleted`. §8.1: closing a closed account answers `204`, as the contract does. `api/openapi.yaml`: `SupportIdentifierChange` requires `client_id` and admits only `email`; `startSupportIdentifierChange` lists `429`; it, `resetAccountMfa` and `deleteAccount` list `503` |
