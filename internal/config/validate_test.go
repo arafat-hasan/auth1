@@ -527,6 +527,19 @@ func TestValidateRules(t *testing.T) {
 			c.Clients[0].FirstFactors = []Factor{FactorOTP, FactorPassword}
 			c.Clients[0].OTPChannel = OTPChannelEmail
 		}},
+		{name: "sign-in flow shorter than its code", change: func(c *Config) {
+			c.Clients[0].FirstFactors = []Factor{FactorPassword, FactorOTP}
+			c.Clients[0].OTPChannel = OTPChannelEmail
+			c.OTP.TTL, c.MFA.SignInFlowTTL, c.Flows.PhoneChangeTTL = 11*time.Minute, 10*time.Minute, 15*time.Minute
+		}, want: []string{"mfa.sign_in_flow_ttl"}},
+		{name: "sign-in flow as long as its code", change: func(c *Config) {
+			c.Clients[0].FirstFactors = []Factor{FactorPassword, FactorOTP}
+			c.Clients[0].OTPChannel = OTPChannelEmail
+			c.OTP.TTL, c.MFA.SignInFlowTTL = 10*time.Minute, 10*time.Minute
+		}},
+		{name: "sign-in flow shorter than a code no client signs in with", change: func(c *Config) {
+			c.OTP.TTL, c.MFA.SignInFlowTTL, c.Flows.PhoneChangeTTL = 11*time.Minute, 10*time.Minute, 15*time.Minute
+		}},
 		{name: "refresh transport", change: func(c *Config) { c.Clients[0].RefreshTransport = "" },
 			want: []string{"clients[0].refresh_transport"}},
 		{name: "totp label", change: func(c *Config) { c.MFA.TOTP.Label = "phone" },

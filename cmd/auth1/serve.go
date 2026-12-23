@@ -125,6 +125,9 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
+	if problems := loadSignInCodes(cfg, registry); len(problems) > 0 {
+		return printProblems(cmd.ErrOrStderr(), problems)
+	}
 	bootstrapOptions, problems := loadBootstrap(cfg, registry)
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)

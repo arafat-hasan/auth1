@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"fmt"
 	"slices"
 	"time"
 
@@ -12,11 +13,32 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app/tokens"
 	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
+	"github.com/arafat-hasan/auth1/internal/domain/identifier"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
 // knownDeviceWindow is how long after its last session ended a device keeps its own throttle
 // bucket (TDD-07 §4).
 const knownDeviceWindow = 90 * 24 * time.Hour
+
+// loadSignInCodes checks each client that signs in by code against the registry (for config check
+// and serve): its otp_channel must reach an identifier type with sign_in: true, or every request
+// for a code would be refused (TDD-08 §3.1).
+func loadSignInCodes(cfg *config.Config, registry *identifier.Registry) []*config.Problem {
+	var out []*config.Problem
+	for i, c := range cfg.Clients {
+		if !slices.Contains(c.FirstFactors, config.FactorOTP) || slices.ContainsFunc(registry.Types(), func(name string) bool {
+			t, ok := registry.Type(name)
+			p, _ := registry.Policy(name)
+			return ok && p.SignIn && t.Channel() == message.Channel(c.OTPChannel)
+		}) {
+			continue
+		}
+		out = append(out, &config.Problem{Path: fmt.Sprintf("clients[%d].otp_channel", i),
+			Message: fmt.Sprintf("no identifier type with sign_in: true is reached by %q", c.OTPChannel)})
+	}
+	return out
+}
 
 // newSignIn builds the password sign-in and its completion (TDD-02 §5.1, §5.3) on PostgreSQL,
 // from the parts registration is built from and the token signer.
