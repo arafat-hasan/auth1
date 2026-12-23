@@ -322,6 +322,7 @@ func TestBootstrapThroughServe(t *testing.T) {
 		}
 		t.Fatal("no replica finished the bootstrap")
 	}
+	logs := captureStdout(t)
 	t.Run("replicas", func(t *testing.T) {
 		apiA, metricsA := startServeConfig(t, config, env)
 		t.Chdir(filepath.Join(root, "cmd", "auth1")) // each start changes to the root from here
@@ -329,6 +330,12 @@ func TestBootstrapThroughServe(t *testing.T) {
 		ran(t, metricsA, metricsB)
 		if n := invitations(); n != 2 {
 			t.Fatalf("%d invitations; want one per address", n)
+		}
+		// The logger redacts personal keys, so the position needs one that it does not.
+		for _, want := range []string{`"position":1`, `"position":2`} {
+			if !strings.Contains(logs(), want) {
+				t.Errorf("the log does not name an invited address by %s", want)
+			}
 		}
 		// Either replica's relay may send a message, so the two are read together.
 		for _, name := range []string{"ada", "alan"} {

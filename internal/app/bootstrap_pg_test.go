@@ -278,7 +278,7 @@ func TestBootstrapSkips(t *testing.T) {
 	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
 		t.Errorf("tables changed:\n%s", diff)
 	}
-	for _, want := range []string{"email=1 code=IDENTIFIER_TAKEN", "email=2 code=IDEMPOTENCY_KEY_REUSED"} {
+	for _, want := range []string{"position=1 code=IDENTIFIER_TAKEN", "position=2 code=IDEMPOTENCY_KEY_REUSED"} {
 		if !strings.Contains(e.logs.String(), want) {
 			t.Errorf("the log has no %q", want)
 		}

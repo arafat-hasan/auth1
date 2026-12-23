@@ -132,7 +132,7 @@ func (b *Bootstrap) Run(ctx context.Context) error {
 		switch code := codeOf(err); {
 		case err == nil:
 		case code == domain.CodeIdentifierTaken, code == domain.CodeIdempotencyKeyReused:
-			b.d.Logger.WarnContext(ctx, "bootstrap: email skipped", "email", n+1, "code", string(code))
+			b.d.Logger.WarnContext(ctx, "bootstrap: email skipped", "position", n+1, "code", string(code))
 		default:
 			failed = append(failed, fmt.Errorf("bootstrap: email %d: %w", n+1, err))
 		}
@@ -168,9 +168,9 @@ func (b *Bootstrap) invite(ctx context.Context, n int, email string) error {
 		return err
 	}
 	if ran {
-		b.d.Logger.InfoContext(ctx, "bootstrap: email invited", "email", n)
+		b.d.Logger.InfoContext(ctx, "bootstrap: email invited", "position", n)
 	} else {
-		b.d.Logger.InfoContext(ctx, "bootstrap: email already invited under its idempotency key", "email", n)
+		b.d.Logger.InfoContext(ctx, "bootstrap: email already invited under its idempotency key", "position", n)
 	}
 	return nil
 }
