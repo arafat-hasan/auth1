@@ -37,6 +37,8 @@ type API struct {
 	passwordChange PasswordChange // nil: POST /v1/me/password answers 501
 	myTOTP         MyTOTP         // nil: the TOTP replacement and recovery-code operations answer 501
 
+	identifierChange IdentifierChange // nil: the email and phone change operations answer 501
+
 	accountControl AccountControl  // nil: the account control operations answer 501
 	problems       *problem.Writer // renders account control's refusals
 

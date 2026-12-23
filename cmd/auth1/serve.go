@@ -341,6 +341,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		return err
 	}
 	api.WithPasswordChange(passwordChange)
+	api.WithIdentifierChange(identifierChange)
 	myTOTP, err := newMyTOTP(parts, ports, reauth)
 	if err != nil {
 		return err
