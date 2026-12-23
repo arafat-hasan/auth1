@@ -161,7 +161,7 @@ func (b *Bootstrap) invite(ctx context.Context, n int, email string) error {
 		return err
 	}, func(err error) (IdempotentResponse, error) {
 		if err != nil {
-			return IdempotentResponse{Status: 503}, nil // no refusal is stored: a later run tries again
+			return IdempotentResponse{Status: 503}, nil //nolint:nilerr // Run returns err, storing nothing: a later run tries again
 		}
 		return IdempotentResponse{Status: 201}, nil
 	}); err != nil {

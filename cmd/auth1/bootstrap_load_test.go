@@ -18,7 +18,7 @@ import (
 func bootstrapFile(t *testing.T, text string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "emails.txt")
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil { //nolint:gosec // a test file in a temporary directory
 		t.Fatal(err)
 	}
 	return path

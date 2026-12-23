@@ -291,7 +291,9 @@ func TestBootstrapThroughServe(t *testing.T) {
 		t.Fatal("the example's allowed_roles line changed; update the test")
 	}
 	config := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, config, cfg)
+	if err := os.WriteFile(config, []byte(cfg), 0o600); err != nil { //nolint:gosec // a test file in a temporary directory
+		t.Fatal(err)
+	}
 	dsn := pgtest.DSN(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
