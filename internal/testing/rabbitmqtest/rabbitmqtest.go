@@ -74,7 +74,7 @@ func URL(t testing.TB) string {
 		t.Fatal("rabbitmqtest: the test package's TestMain must call rabbitmqtest.Main")
 	}
 	dockertest.Check(t)
-	sharedOnce.Do(func() { sharedCtr, sharedURL, sharedErr = start() })
+	sharedOnce.Do(func() { sharedCtr, sharedURL, sharedErr = start(waitDial) })
 	if sharedErr != nil {
 		t.Fatalf("rabbitmqtest: %v", sharedErr)
 	}
@@ -88,12 +88,14 @@ func Exchange(t testing.TB) string {
 	return "test.events." + strconv.FormatInt(exchangeCounter.Add(1), 10)
 }
 
-// start runs a container and returns it with its AMQP URL once it accepts a connection. On an
-// error it removes the container itself, since the caller gets none.
-func start() (ctr *tcrabbitmq.RabbitMQContainer, u string, err error) {
+// start runs a container and returns it with its AMQP URL once ready, which waits until it
+// accepts a connection, returns nil. On an error it removes the container itself, since the caller gets
+// none. The container is not a named result: a return would set it to nil before the deferred
+// clean-up uses it.
+func start(ready func(ctx context.Context, u string) error) (_ *tcrabbitmq.RabbitMQContainer, _ string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	ctr, err = tcrabbitmq.Run(ctx, Image)
+	ctr, err := tcrabbitmq.Run(ctx, Image)
 	if ctr != nil {
 		defer func() {
 			if err != nil {
@@ -104,11 +106,11 @@ func start() (ctr *tcrabbitmq.RabbitMQContainer, u string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("start %s: %w", Image, err)
 	}
-	u, err = endpoint(ctx, ctr)
+	u, err := endpoint(ctx, ctr)
 	if err != nil {
 		return nil, "", err
 	}
-	if err := waitDial(ctx, u); err != nil {
+	if err := ready(ctx, u); err != nil {
 		return nil, "", err
 	}
 	return ctr, u, nil
@@ -148,7 +150,7 @@ type Server struct {
 func NewServer(t testing.TB) *Server {
 	t.Helper()
 	dockertest.Check(t)
-	ctr, u, err := start()
+	ctr, u, err := start(waitDial)
 	if err != nil {
 		t.Fatalf("rabbitmqtest: %v", err)
 	}
