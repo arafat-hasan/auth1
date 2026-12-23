@@ -101,6 +101,7 @@ func TestValidateRequired(t *testing.T) {
 		{name: "issuer not a URL", change: func(c *Config, _ string) { c.HTTP.Issuer = "https://%zz" }, want: []string{"http.issuer"}},
 		{name: "no clients", change: func(c *Config, _ string) { c.Clients = nil }, want: []string{"clients"}},
 		{name: "client without id", change: func(c *Config, _ string) { c.Clients[0].ID = "" }, want: []string{"clients[0].id"}},
+		{name: "client named as invitations are", change: func(c *Config, _ string) { c.Clients[0].ID = "invitation" }, want: []string{"clients[0].id"}},
 		{name: "client without audience", change: func(c *Config, _ string) { c.Clients[0].Audience = "" }, want: []string{"clients[0].audience"}},
 		{name: "duplicate client id", change: func(c *Config, _ string) {
 			c.Clients = append(c.Clients, c.Clients[0])

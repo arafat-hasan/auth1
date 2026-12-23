@@ -125,6 +125,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
+	bootstrapOptions, problems := loadBootstrap(cfg, registry)
+	if len(problems) > 0 {
+		return printProblems(cmd.ErrOrStderr(), problems)
+	}
 	callers, problems := loadServiceAuth(cfg)
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
@@ -248,16 +252,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 			return err
 		}
 	}
-	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics,
-		tracing: tel.TracerProvider(), logger: logger, every: deps.jobEvery})
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if cerr := leader.Close(context.WithoutCancel(ctx)); cerr != nil {
-			err = errors.Join(err, cerr)
-		}
-	}()
 	parts := registrationParts{
 		cfg: cfg, db: db, keys: keys, registry: registry, types: types, policy: policy,
 		hasher: hasher, limits: limits, tracing: tel.TracerProvider(), logger: logger,
@@ -270,6 +264,26 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	invitations, err := newInvitations(parts, registration)
+	if err != nil {
+		return err
+	}
+	var bootstrap *app.Bootstrap
+	if bootstrapOptions != nil {
+		if bootstrap, err = newBootstrap(parts, invitations, *bootstrapOptions); err != nil {
+			return err
+		}
+	}
+	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics,
+		tracing: tel.TracerProvider(), logger: logger, bootstrap: bootstrap, every: deps.jobEvery})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := leader.Close(context.WithoutCancel(ctx)); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
 	enrolment, err := newEnrolment(parts, signIn)
 	if err != nil {
 		return err

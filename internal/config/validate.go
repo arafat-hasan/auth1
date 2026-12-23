@@ -81,6 +81,8 @@ func (v *validator) required() {
 			v.add(p+".id", "required")
 		case ids[cl.ID]:
 			v.add(p+".id", "duplicate client id %q", cl.ID)
+		case cl.ID == "invitation":
+			v.add(p+".id", "%q is reserved: account.registered names invited accounts by it", cl.ID)
 		}
 		ids[cl.ID] = true
 		self := c.Tokens.SelfAudience
