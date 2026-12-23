@@ -65,6 +65,7 @@ type TOTPFactor struct {
 	ConfirmedAt *time.Time
 	LastStep    *int64
 	CreatedAt   time.Time
+	Age         time.Duration // since CreatedAt when it was read, by the database's clock
 }
 
 // String describes the factor without its secret.

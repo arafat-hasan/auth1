@@ -81,7 +81,7 @@ func NewMyTOTP(d MyTOTPDeps, o MyTOTPOptions) (*MyTOTP, error) {
 		return nil, fmt.Errorf("my TOTP: missing %s", strings.Join(m, ", "))
 	}
 	if o.FlowTTL <= 0 {
-		return nil, errors.New("my TOTP: the replacement's lifetime must be above 0")
+		return nil, errors.New("my TOTP: the lifetime of a started replacement or enrolment must be above 0")
 	}
 	kit, err := newTOTPKit(totpKit{accounts: d.Accounts, mac: d.MAC, ids: d.IDs, rand: d.Rand, notices: d.Notices,
 		outbox: d.Outbox, clock: d.Clock, skew: d.Factors.o.SkewSteps}, o.TOTP)
@@ -220,7 +220,7 @@ func (m *MyTOTP) ConfirmEnable(ctx context.Context, cur CurrentSession, cmd Conf
 		if f.ConfirmedAt != nil {
 			return "", needsNoTOTP(true), nil
 		}
-		if !m.d.Clock.Now().Before(f.CreatedAt.Add(m.ttl)) {
+		if f.Age >= m.ttl {
 			return "", challengeClosed(), nil
 		}
 		skip, err = m.kit.confirm(ctx, a, f.Secret, cmd.Code, codes, MFAEnrolledViaSelfService)
@@ -513,7 +513,8 @@ var errTOTPOff = errors.New("the account has no confirmed TOTP factor")
 // transaction erases the factor and the recovery codes, cancels the open sign-ins and replacements,
 // revokes every session but the caller's (mfa_removed), sends the notice, emits account.mfa_removed
 // and audits. It is idempotent: with TOTP off, before the password is verified or by the time the
-// account is locked, it succeeds and writes nothing. A secret only started is left as it is.
+// account is locked, it succeeds and writes nothing; but a removal from another session revokes the
+// caller's, which is then TOKEN_INVALID. A secret only started is left as it is.
 func (m *MyTOTP) Remove(ctx context.Context, cur CurrentSession, p ReauthProof, meta RequestMeta) error {
 	passed, err := m.d.Reauth.Password(ctx, ReauthRequest{Current: cur, Proof: p, Meta: meta,
 		Action: auditMFARemove, Require: func(hasTOTP bool) error {

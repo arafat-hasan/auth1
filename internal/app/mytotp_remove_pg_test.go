@@ -42,13 +42,14 @@ func (e *myTOTPEnv) removals(t *testing.T, id uuid.UUID) (events, notices int) {
 
 // TestRemoveTOTP is the second half of T-37: the factor and the recovery codes are erased, the
 // open replacement and the waiting sign-in cancelled, every session but the caller's revoked, with
-// one notice, one event and one audit entry.
+// one notice, one event and one audit entry. Another account keeps its session, factor and codes.
 func TestRemoveTOTP(t *testing.T) {
 	t.Parallel()
 	e := newMyTOTPEnv(t)
 	cur, _ := e.browser(t, e.accountID)
 	other := e.open(t, e.accountID, "native", nil)
-	stranger := e.open(t, e.plainID, "native", nil)
+	strangerID := e.newAccount(t, "stranger@example.com", true)
+	stranger := e.open(t, strangerID, "native", nil)
 	r := e.startReplacement(t, cur)
 	step := e.password(t, "web", "")
 	version := e.version(t, e.accountID)
@@ -57,6 +58,11 @@ func TestRemoveTOTP(t *testing.T) {
 	}
 	if e.on(t, e.accountID) {
 		t.Error("the factor or a recovery code is left")
+	}
+	f := e.count(t, "SELECT count(*) FROM totp_factors WHERE account_id = ?", strangerID)
+	c := e.count(t, "SELECT count(*) FROM recovery_codes WHERE account_id = ?", strangerID)
+	if f != 1 || c != len(mfaCodes) {
+		t.Errorf("another account has %d factors and %d recovery codes left, want 1 and %d", f, c, len(mfaCodes))
 	}
 	for name, id := range map[string]uuid.UUID{"replacement": r.FlowID, "sign-in": step.FlowID} {
 		if _, cancelled, reason, _ := e.flowState(t, id); !cancelled || reason != "mfa_removed" {
@@ -85,7 +91,7 @@ func TestRemoveTOTP(t *testing.T) {
 		a[0]["sessions_revoked"] != float64(1) {
 		t.Errorf("audits %v, want one success with one session revoked", a)
 	}
-	e.noLeak(t, string(e.totpNow()), mfaCodes[0], r.Setup.Secret)
+	e.noLeak(t, string(e.totpNow()), r.Setup.Secret)
 }
 
 // TestRemoveTOTPNextSignIn: after a removal a sign-in on an optional client is complete with the
@@ -182,6 +188,7 @@ func TestRemoveTOTPWithRecoveryCode(t *testing.T) {
 	if a := e.last(t, removeAction); a["outcome"] != "success" || a["second_factor"] != "recovery_code" {
 		t.Errorf("audit %v", a)
 	}
+	e.noLeak(t, mfaCodes[0])
 }
 
 // TestRemoveTOTPGoneMeanwhile: TOTP removed between the password and the lock is the idempotent

@@ -113,7 +113,7 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 �
 
 ### 3.3 Failures
 
-- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, enrolment). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
+- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, forced enrolment, TOTP replacement). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
 - Every wrong code also counts in `accounts.factor_failures` (TDD-07 §3). While that is at its limit, verification is refused with `RATE_LIMITED` before any code is checked.
 - A correct code never resets `factor_failures`. The counter's window does that.
 
@@ -162,7 +162,7 @@ Enrolment has two entry points, which share the secret handling and the confirma
    - draw a secret and `[tx]` upsert the unconfirmed `totp_factors` row, as in §4.1;
    - answer `200` with `secret` and `otpauth_uri`.
 2. **Confirm.** `POST /v1/me/totp/confirm` (`code`), from any full session of the account; it does not reauthenticate again:
-   - with a confirmed TOTP, refuse with `409 MFA_STATE_INVALID`; with no unconfirmed secret, or one started more than `mfa.replacement_flow_ttl` ago (`totp_factors.created_at`), with `CHALLENGE_CLOSED`. Neither is counted. The lifetime keeps a forgotten secret from being confirmed later without the password;
+   - with a confirmed TOTP, refuse with `409 MFA_STATE_INVALID`; with no unconfirmed secret, or one started more than `mfa.replacement_flow_ttl` ago (`totp_factors.created_at`, by the database's clock), with `CHALLENGE_CLOSED`. Neither is counted. The lifetime keeps a forgotten secret from being confirmed later without the password;
    - verify the code against the unconfirmed secret. A failure counts in `factor_failures` (§3.3); there is no flow, so the answer has no `attempts_left`;
    - `[tx]`: set `confirmed_at` and `last_step`, create a batch of recovery codes, send the `notice_mfa_changed` notice (`change: enrolled`), and emit `account.mfa_enrolled`;
    - answer `200` with `recovery_codes` and `Cache-Control: no-store`.
@@ -225,7 +225,7 @@ increments (TDD-06 §2).
 ### 5.4 Removing MFA
 
 `DELETE /v1/me/totp` (`current_password`, `second_factor`):
-1. If the account has no confirmed TOTP, answer `204`: removal is idempotent. The same when it is removed meanwhile, before the lock.
+1. If the account has no confirmed TOTP, answer `204`: removal is idempotent. The same when a request of the same session removes it meanwhile, before the lock; a removal from another session revokes this one, which then gets `401 TOKEN_INVALID`.
 2. Reauthenticate.
 3. `[tx]`:
    - delete the `totp_factors` row and every recovery code;

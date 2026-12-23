@@ -39,17 +39,18 @@ func (e *myTOTPEnv) confirmEnable(t *testing.T, cur app.CurrentSession, code flo
 	return e.my.ConfirmEnable(t.Context(), cur, app.ConfirmTOTP{Code: code, Meta: app.RequestMeta{IP: mfaIP}})
 }
 
-// noLeak fails when one of the secrets is in the log, an audit entry or an outbox row (G-6).
+// noLeak fails when one of the secrets is in the log, an audit entry's details or an outbox body
+// (G-6). The other columns are ids and times, whose digits could equal a code by chance.
 func (e *myTOTPEnv) noLeak(t *testing.T, secrets ...string) {
 	t.Helper()
 	var stored string
-	if err := e.su.QueryRowContext(t.Context(), `SELECT coalesce((SELECT string_agg(a::text, ' ') FROM auth_audit a), '') ||
-		coalesce((SELECT string_agg(o::text, ' ') FROM outbox o), '')`).Scan(&stored); err != nil {
+	if err := e.su.QueryRowContext(t.Context(), `SELECT coalesce((SELECT string_agg(details::text, ' ') FROM auth_audit), '') ||
+		coalesce((SELECT string_agg(body::text, ' ') FROM outbox), '')`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	for i, s := range secrets {
 		if s == "" || strings.Contains(e.logs.String(), s) || strings.Contains(stored, s) {
-			t.Errorf("secret %d is empty, or in the log, an audit entry or the outbox", i)
+			t.Errorf("secret %d is empty, or in the log, an audit entry's details or an outbox body", i)
 		}
 	}
 }
@@ -243,6 +244,7 @@ func TestEnableTOTPAgain(t *testing.T) {
 
 // TestConfirmEnableNothingToConfirm: before a start, and once the secret is older than
 // mfa.replacement_flow_ttl, there is nothing to verify against: CHALLENGE_CLOSED, not counted.
+// The age is the database's, whatever the instance's clock says.
 func TestConfirmEnableNothingToConfirm(t *testing.T) {
 	t.Parallel()
 	e := newMyTOTPEnv(t)
@@ -250,12 +252,10 @@ func TestConfirmEnableNothingToConfirm(t *testing.T) {
 	_, err := e.confirmEnable(t, cur, flow.Secret("123456"))
 	checkDomainCode(t, "not started", err, domain.CodeChallengeClosed)
 	_, raw := e.enable(t, cur)
-	// created_at is the database's time, not the fake clock's.
-	var started time.Time
-	if err := e.su.QueryRowContext(t.Context(), "SELECT created_at FROM totp_factors WHERE account_id = ?", e.plainID).Scan(&started); err != nil {
-		t.Fatal(err)
+	startedAgo := func(d time.Duration) {
+		e.exec(t, "UPDATE totp_factors SET created_at = now() - ? * interval '1 microsecond' WHERE account_id = ?", d.Microseconds(), e.plainID)
 	}
-	e.clock.Set(started.Add(replacementTTL))
+	startedAgo(replacementTTL)
 	_, err = e.confirmEnable(t, cur, e.code(raw, 0))
 	checkDomainCode(t, "started too long ago", err, domain.CodeChallengeClosed)
 	if row, _ := e.factorRow(t, e.plainID); row.Confirmed || e.failures(t, e.plainID) != 0 {
@@ -264,9 +264,23 @@ func TestConfirmEnableNothingToConfirm(t *testing.T) {
 	if a := e.last(t, enrolAction); a["code"] != string(domain.CodeChallengeClosed) || a["via"] != "self_service" {
 		t.Errorf("audit %v", a)
 	}
-	e.clock.Set(started.Add(replacementTTL - time.Microsecond))
+	e.clock.Advance(2 * replacementTTL) // this instance's clock is ahead of the database's
+	startedAgo(replacementTTL - time.Minute)
 	if _, err := e.confirmEnable(t, cur, e.code(raw, 0)); err != nil {
-		t.Errorf("just within the lifetime: %v", err)
+		t.Errorf("within the lifetime: %v", err)
+	}
+}
+
+// TestEnableTOTPAgainAfterExpiry: a start after an abandoned one has the whole lifetime again.
+func TestEnableTOTPAgainAfterExpiry(t *testing.T) {
+	t.Parallel()
+	e := newMyTOTPEnv(t)
+	cur, _ := e.browser(t, e.plainID)
+	e.enable(t, cur)
+	e.exec(t, "UPDATE totp_factors SET created_at = now() - interval '1 day' WHERE account_id = ?", e.plainID)
+	_, raw := e.enable(t, cur)
+	if _, err := e.confirmEnable(t, cur, e.code(raw, 0)); err != nil {
+		t.Errorf("confirm the new start: %v", err)
 	}
 }
 
@@ -331,7 +345,7 @@ func TestConfirmEnableWrongCode(t *testing.T) {
 }
 
 // TestConfirmEnableUnderLock: a suspension or an L-11 limit that lands after the unlocked checks
-// still refuses, and a confirmation whose notice or audit cannot be written leaves nothing.
+// still refuses, and a confirmation whose notice, event or audit cannot be written leaves nothing.
 func TestConfirmEnableUnderLock(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -341,6 +355,7 @@ func TestConfirmEnableUnderLock(t *testing.T) {
 		"suspended": {"UPDATE accounts SET status = 'suspended', status_reason = 'review' WHERE id = ACCOUNT", domain.CodeAccountRestricted},
 		"limit":     {"UPDATE accounts SET factor_failures = 10, factor_failures_since = now() WHERE id = ACCOUNT", domain.CodeRateLimited},
 		"notice":    {"ALTER TABLE outbox ADD CONSTRAINT broken CHECK (destination <> 'delivery') NOT VALID", ""},
+		"event":     {"ALTER TABLE outbox ADD CONSTRAINT broken CHECK (destination <> 'event') NOT VALID", ""},
 		"audit":     {"ALTER TABLE auth_audit ADD CONSTRAINT broken CHECK (outcome <> 'success') NOT VALID", ""},
 	} {
 		e := newMyTOTPEnv(t)

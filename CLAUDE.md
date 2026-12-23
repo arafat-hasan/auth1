@@ -851,15 +851,16 @@ Self-service MFA (TDD-03 §4.2, §5.4, SDD I-16): `app.MyTOTP` also has `Enable`
 factor (`MFA_STATE_INVALID`) before the password is verified, else stores the secret with
 `Accounts.StartTOTP`, the same unconfirmed row a forced enrolment uses, so the later start wins.
 There is no flow: `ConfirmEnable` takes any live session of the account, `CHALLENGE_CLOSED` when no
-secret was started or it is older than `mfa.replacement_flow_ttl`, and a wrong code counts in
-`factor_failures` alone, without `attempts_left`. `totpKit.confirm` is the one confirmation of a new
-factor (step, recovery codes, notice, `account.mfa_enrolled` with its `via`), for `Enrolment` too.
-Enabling revokes no session and leaves every `amr` as it was. `Remove` answers success and writes
-nothing, not even an audit, when TOTP is off, before the password or by the time of the lock; an
-unconfirmed secret is off and stays. Otherwise, with `eraseMFA`, it erases the factor and every
-recovery code and cancels the open `sign_in` and `totp_replacement` flows (`mfa_removed`), then
-revokes the other sessions (`mfa_removed`), sends `notice_mfa_changed` (`change: removed`) and emits
-`account.mfa_removed` (`app.MFARemoved`), never `account.sessions_revoked`. The service's MFA reset
-must use `eraseMFA` with its own close reason, before it locks a session (G-5). Tests:
-`internal/app/mytotp_enable_pg_test.go`, `mytotp_remove_pg_test.go` and `TestT37SelfServiceMFA` in
-`cmd/auth1/credentials_test.go`.
+secret was started or it is older than `mfa.replacement_flow_ttl` (`TOTPFactor.Age`, by the
+database's clock), and a wrong code counts in `factor_failures` alone, without `attempts_left`.
+`totpKit.confirm` is the one confirmation of a new factor (step, recovery codes, notice,
+`account.mfa_enrolled` with its `via`), for `Enrolment` too. Enabling revokes no session and leaves
+every `amr` as it was. `Remove` answers success and writes nothing, not even an audit, when TOTP is
+off, before the password or by the time of the lock (but a removal from another session revoked this
+one: `TOKEN_INVALID`); an unconfirmed secret is off and stays. Otherwise, with `eraseMFA`, it erases
+the factor and every recovery code and cancels the open `sign_in` and `totp_replacement` flows
+(`mfa_removed`), then revokes the other sessions (`mfa_removed`), sends `notice_mfa_changed`
+(`change: removed`) and emits `account.mfa_removed` (`app.MFARemoved`), never
+`account.sessions_revoked`. The service's MFA reset must use `eraseMFA` with its own close reason,
+before it locks a session (G-5). Tests: `internal/app/mytotp_enable_pg_test.go`,
+`mytotp_remove_pg_test.go` and `TestT37SelfServiceMFA` in `cmd/auth1/credentials_test.go`.
