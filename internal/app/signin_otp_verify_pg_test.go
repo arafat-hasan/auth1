@@ -103,7 +103,7 @@ func TestVerifyOTPUniform(t *testing.T) {
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
 		},
-		"another kind's handle": func(t *testing.T, e *otpEnv, c code) error {
+		"another kind's handle": func(t *testing.T, e *otpEnv, _ code) error {
 			f := e.startPhone(t, e.newAccount(t, "third@example.org", false))
 			_, err := e.verify(t, f.Handle, e.phoneCode(t, f))
 			return err

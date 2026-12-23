@@ -188,7 +188,8 @@ func TestOTPSignInSecondStepAPI(t *testing.T) {
 func shape(t *testing.T, a answer) string {
 	t.Helper()
 	h := a.header.Clone()
-	for _, k := range []string{"Date", "X-Request-Id"} {
+	// expires_at drops the trailing zeros of its microseconds, so the length follows the clock.
+	for _, k := range []string{"Date", "X-Request-Id", "Content-Length"} {
 		h.Del(k)
 	}
 	body := map[string]any{}

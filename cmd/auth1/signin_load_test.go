@@ -65,12 +65,14 @@ func TestSignInCodesChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	with := bytes.Replace(example, []byte("first_factors: [password] "), []byte("first_factors: [password, otp] "), 1)
-	if bytes.Equal(with, example) {
+	with := strings.Replace(string(example), "first_factors: [password] ", "first_factors: [password, otp] ", 1)
+	if with == string(example) {
 		t.Fatal("config.example.yaml has no first_factors: [password]")
 	}
 	path := filepath.Join(t.TempDir(), "otp.yaml")
-	writeFile(t, path, string(with))
+	if err := os.WriteFile(path, []byte(with), 0o600); err != nil { //nolint:gosec // a test file in a temporary directory
+		t.Fatal(err)
+	}
 	const want = "  - clients[0].otp_channel: "
 	if out, err := runConfigCheck(t, path); !errors.Is(err, errConfigInvalid) || !strings.Contains(out, want) {
 		t.Errorf("config check = %v\n%s\nwant a problem on clients[0].otp_channel", err, out)
