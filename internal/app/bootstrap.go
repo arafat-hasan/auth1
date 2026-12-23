@@ -23,13 +23,18 @@ const BootstrapJob = "bootstrap"
 // bootstrapCaller is the caller of auth1's own idempotent requests (TDD-05 §4).
 const bootstrapCaller = "system"
 
+// ErrInvitationExpired reports a bootstrap invitation past its expiry whose account the flow-expiry
+// job has not released yet. The run fails on it, and a later one invites anew.
+var ErrInvitationExpired = errors.New("the invitation expired and is not released yet")
+
 // BootstrapStore answers what bootstrap decides on (TDD-02 §8.1). Neither method locks: the
 // idempotency key settles two leaders that overlap.
 type BootstrapStore interface {
 	// RoleHeld reports whether an account past pending and not deleted holds one of roles.
 	RoleHeld(ctx context.Context, roles []string) (bool, error)
 	// Invited reports whether a pending account that holds one of roles has value, normalised, as a
-	// current identifier of type idType.
+	// current identifier of type idType and an invitation still open. ErrInvitationExpired says that
+	// it has only an expired one.
 	Invited(ctx context.Context, idType, value string, roles []string) (bool, error)
 }
 
@@ -88,7 +93,11 @@ func ParseBootstrapEmails(r io.Reader, reg *identifier.Registry) ([]string, erro
 	sc, line := bufio.NewScanner(r), 0
 	for sc.Scan() {
 		line++
-		s := strings.TrimSpace(sc.Text())
+		s := sc.Text()
+		if line == 1 {
+			s = strings.TrimPrefix(s, "\ufeff") // some editors save UTF-8 with a byte-order mark
+		}
+		s = strings.TrimSpace(s)
 		if s == "" || strings.HasPrefix(s, "#") {
 			continue
 		}

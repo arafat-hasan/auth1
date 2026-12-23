@@ -229,6 +229,10 @@ func TestAcceptMisses(t *testing.T) {
 	// A handle that no resume gave: the email it would vouch for is not verified.
 	unproven := e.invite(t, "web", "unproven@example.org")
 	e.exec(t, "UPDATE flows SET handle_hash = ? WHERE account_id = ?", hashOf("guess"), unproven)
+	// No path leaves an open invitation on an account past pending; accept refuses one all the same.
+	active := e.invite(t, "web", "active@example.org")
+	activeToken := e.token(t, active)
+	e.exec(t, "UPDATE accounts SET status = 'active' WHERE id = ?", active)
 	byHandle := func(id uuid.UUID, h flow.Secret) app.AcceptInvitation {
 		return app.AcceptInvitation{FlowID: id, Handle: h, Password: flow.Secret(mfaPassword), IP: mfaIP}
 	}
@@ -236,6 +240,7 @@ func TestAcceptMisses(t *testing.T) {
 		"used":                  acceptCmd(used),
 		"accepted, by handle":   byHandle(done.FlowID, done.Handle),
 		"expired":               acceptCmd(expiredToken),
+		"account not pending":   acceptCmd(activeToken),
 		"unknown token":         acceptCmd(flow.Secret("nothing")),
 		"no token or handle":    acceptCmd(nil),
 		"registration's link":   acceptCmd(e.challenge(t, reg.accountID, "verify_identifier", "email").Secret),

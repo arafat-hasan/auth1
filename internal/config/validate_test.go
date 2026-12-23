@@ -106,6 +106,7 @@ func TestValidateRequired(t *testing.T) {
 		{name: "duplicate client id", change: func(c *Config, _ string) {
 			c.Clients = append(c.Clients, c.Clients[0])
 		}, want: []string{"clients[1].id"}},
+		{name: "default locale not allowed", change: func(c *Config, _ string) { c.Locales.Default = "xx" }, want: []string{"locales.default"}},
 		{name: "no identifier policy", change: func(c *Config, _ string) { c.Identifiers = nil }, want: []string{"identifiers"}},
 
 		{name: "bootstrap emails not configured", change: func(c *Config, _ string) { c.Bootstrap.EmailsFile = NewSecretFile("") }},

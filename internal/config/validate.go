@@ -70,6 +70,9 @@ func (v *validator) required() {
 		}
 	}
 
+	if !slices.Contains(c.Locales.Allowed, c.Locales.Default) {
+		v.add("locales.default", "%q is not in locales.allowed", c.Locales.Default)
+	}
 	if len(c.Clients) == 0 {
 		v.add("clients", "at least one client is required")
 	}

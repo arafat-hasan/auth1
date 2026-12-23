@@ -38,13 +38,18 @@ func (r *Bootstrap) Invited(ctx context.Context, idType, value string, roles []s
 	if err != nil {
 		return false, fmt.Errorf("find an invited identifier: %w", err)
 	}
-	var invited bool
-	if err := Conn(ctx, r.db).QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM identifiers i JOIN accounts a ON a.id = i.account_id
-		JOIN account_roles r ON r.account_id = a.id
-		WHERE i.type = ? AND i.value_bidx = ? AND i.retired_at IS NULL AND a.status = 'pending' AND r.role = ANY(?))`,
-		idType, bidx, pgdialect.Array(roles)).Scan(&invited); err != nil {
+	var invited, open bool
+	if err := Conn(ctx, r.db).QueryRowContext(ctx, `SELECT count(*) > 0, coalesce(bool_or(EXISTS (
+			SELECT 1 FROM flows f WHERE f.account_id = a.id AND f.kind = 'invitation'
+			AND `+flowLive+`)), false)
+		FROM identifiers i JOIN accounts a ON a.id = i.account_id
+		WHERE i.type = ? AND i.value_bidx = ? AND i.retired_at IS NULL AND a.status = 'pending'
+		AND EXISTS (SELECT 1 FROM account_roles r WHERE r.account_id = a.id AND r.role = ANY(?))`,
+		idType, bidx, pgdialect.Array(roles)).Scan(&invited, &open); err != nil {
 		return false, fmt.Errorf("find an invited identifier: %w", err)
+	}
+	if invited && !open {
+		return false, app.ErrInvitationExpired
 	}
 	return invited, nil
 }

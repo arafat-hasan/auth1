@@ -866,7 +866,8 @@ invitation keeps its invited roles with their grants, and its `account.registere
 `Every: 0`), built only when `loadBootstrap` (for `config check` and `serve`) finds an address in
 `bootstrap.emails_file`; it then needs a client with a `link_base_url` that allows every bootstrap
 role. An account past `pending` with a bootstrap role ends it; otherwise it judges each email alone
-(`BootstrapStore.Invited`), under the key `bootstrap:<bidx>` of the caller `system`; a refused send or
+(`BootstrapStore.Invited`, which is
+`ErrInvitationExpired` until flow expiry has released an expired one, so the run is retried), under the key `bootstrap:<bidx>` of the caller `system`; a refused send or
 a failure fails the run, so the scheduler retries it, and logs name an email by position alone.
 `challengeRules(cfg, linkTTL)` in `cmd/auth1` builds every flow's rules. Tests:
 `internal/app/invitations_*_pg_test.go` (`newInviteEnv`), `bootstrap_pg_test.go` (`newBootEnv`) and

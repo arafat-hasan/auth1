@@ -33,6 +33,7 @@ func TestParseBootstrapEmails(t *testing.T) {
 		"comments and blanks":       {"# admins\n\n  \t\n  # more\n", withEmail, nil, ""},
 		"order, spaces, repeats":    {"B@Example.org\r\n a@example.org \nb@example.org\n#c@example.org\n", withEmail, []string{"b@example.org", "a@example.org"}, ""},
 		"no newline at the end":     {"a@example.org", withEmail, []string{"a@example.org"}, ""},
+		"byte-order mark":           {"\ufeff# admins\na@example.org\n", withEmail, []string{"a@example.org"}, ""},
 		"not an address":            {"a@example.org\n\nsecret-person\n", withEmail, nil, "line 3"},
 		"two on one line":           {"secret@example.org, b@example.org\n", withEmail, nil, "line 1"},
 		"a line too long":           {"a@example.org\n" + strings.Repeat("secret", 20000), withEmail, nil, "line 2"},

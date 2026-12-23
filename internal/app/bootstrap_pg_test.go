@@ -203,6 +203,34 @@ func TestBootstrapKeyAgedOut(t *testing.T) {
 	}
 }
 
+// TestBootstrapExpiredInvitation: an invitation past its expiry that the flow-expiry job has not
+// processed yet is not an open one: the run fails, so that the scheduler tries it again, and invites
+// anew once expiry has released the email (SDD D-11). A success would end the job for good.
+func TestBootstrapExpiredInvitation(t *testing.T) {
+	t.Parallel()
+	e := newBootEnv(t, bootOne)
+	e.mustRun(t)
+	id := e.accountOf(t, bootOne)
+	e.exec(t, "UPDATE flows SET expires_at = now() - interval '1 second' WHERE account_id = ?", id)
+	e.exec(t, "UPDATE idempotency_keys SET created_at = created_at - interval '25 hours'")
+	e.age(t)
+	if err := e.run(t); !errors.Is(err, app.ErrInvitationExpired) {
+		t.Fatalf("Run = %v; want ErrInvitationExpired", err)
+	}
+	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{UnitOfWork: e.uow, Accounts: e.repo, Flows: e.flows, Expiring: e.flows,
+		Outbox: e.regDeps.Outbox, Audit: e.regDeps.Audit, Logger: e.regDeps.Logger}, app.DefaultExpiryBatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := expiry.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun(t)
+	if n := e.invited(t, bootOne); n != 2 {
+		t.Errorf("invited %d times; want a second invitation after the first expired", n)
+	}
+}
+
 // meetingStore lets nobody past Invited until both leaders have found the email uninvited.
 type meetingStore struct {
 	app.BootstrapStore

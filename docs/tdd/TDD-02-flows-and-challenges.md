@@ -332,7 +332,8 @@ bootstrap role, is already invited and is skipped. Any other is invited as §8 d
 - with the actor and `granted_by` `system:bootstrap`, and the idempotency key
   `bootstrap:<email bidx>`, which settles two leaders overlapping.
 
-An invitation that expired is sent again at the next start. While the key is kept
+An invitation that expired is sent again at the next start. If the expiry job has not released its
+account yet, the run fails, and a retry sends it. While the key is kept
 (`retention.idempotency_keys`), an account closed or expired since is not invited again: the replay
 is logged. A refused email (`IDENTIFIER_TAKEN`, a reused key) is logged by its position in the file,
 never its value, and skipped. A refused send or a failure does not stop the other emails; the run

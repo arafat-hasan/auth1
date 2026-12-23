@@ -284,6 +284,7 @@ telemetry:
   is not a JWKS with a usable key (TDD-05 §2). These apply in every environment;
 - a client with the id `invitation`, the word `registered_via` and `account.registered` use for an
   invited account. This applies in every environment;
+- a `locales.default` that is not in `locales.allowed`;
 - a `bootstrap.emails_file` with a line that is not an address the email policy accepts, naming the
   line and never its value; or, when it has an address, no `email` identifier type, an empty
   `bootstrap.roles` or a role outside the catalog, or no client that has a `link_base_url` and allows
