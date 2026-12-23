@@ -943,7 +943,8 @@ finds the tables from the catalogue and fails until `fill` has a row in it. Only
 `pendingMark` finds it by a `registration` or `invitation` flow whose `cancelled_at` equals the
 account's `status_changed_at`, so whatever closes a pending account must cancel its flow and call
 `Accounts.ApplyStatus` in one transaction, or its rows stay for ever; the flow purge leaves such a
-flow alone. The purge takes account locks without `GetForUpdate`, so it moves no version, and
+flow alone. A closed challenge is purged only once its flow has closed, since a resend and a reset
+read it. The purge takes account locks without `GetForUpdate`, so it moves no version, and
 writes no event or audit row. `config.Validate` refuses a retention shorter than what reads the rows
 (`internal/config/retention.go`); a new reader of old rows adds its minimum there. Unpublished
 outbox rows are never purged, and audit rows never deleted: `auth1_app` may update only their `ip`

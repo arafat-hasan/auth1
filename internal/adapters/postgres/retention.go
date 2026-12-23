@@ -110,7 +110,8 @@ const (
 
 // The statements of the kinds with children.
 var (
-	purgeChallenges      = deleteDueWith("challenges", "closed_at", "", "challenge_sends", "challenge_id")
+	purgeChallenges = deleteDueWith("challenges", "closed_at",
+		" AND (SELECT "+flowIsClosed+" FROM flows f WHERE f.id = flow_id)", "challenge_sends", "challenge_id")
 	purgeRevokedSessions = deleteDueWith("sessions", "revoked_at", "", "refresh_tokens", "session_id")
 	purgeExpiredSessions = deleteDueWith("sessions", "least(idle_expires_at, absolute_expires_at)", " AND revoked_at IS NULL",
 		"refresh_tokens", "session_id")
@@ -123,7 +124,9 @@ const lockDueFlows = "SELECT f.id FROM flows f WHERE " + flowIsClosed + " AND " 
 		OR (SELECT ` + pendingMark + ` IS NOT TRUE FROM accounts a WHERE a.id = f.account_id))
 	ORDER BY ` + flowClosedAt + " LIMIT ? FOR UPDATE OF f SKIP LOCKED"
 
-// PurgeChallenges deletes the challenges closed before the horizon, with their sends.
+// PurgeChallenges deletes the challenges closed before the horizon, with their sends. It keeps
+// those of an open flow, which still reads them: a resend needs the last one, expired or not
+// (TDD-01 §5). A flow never reopens, so the unlocked read of it is safe.
 func (r *Retention) PurgeChallenges(ctx context.Context, olderThan time.Duration, limit int) (int, error) {
 	return r.batch(ctx, "purge challenges", purgeChallenges, olderThan, limit)
 }

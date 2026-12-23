@@ -20,7 +20,7 @@ var retentionRows = []struct {
 		INSERT INTO flows (id, kind, account_id, client_id, expires_at, cancelled_at, close_reason, created_at)
 		SELECT gen_random_uuid(), 'registration', id, 'web', now(), status_changed_at, 'expired', now() FROM a`},
 	{"challenge", 30, `INSERT INTO challenges (id, flow_id, purpose, method, target_value, target_bidx, secret_mac, max_attempts, expires_at, closed_at, created_at)
-		SELECT gen_random_uuid(), (SELECT id FROM flows WHERE client_id = 'open'), 'resume', 'email_code', '\x00', convert_to($1, 'UTF8'), '\x00', 3, now(), now() - $2::interval, now()`},
+		SELECT gen_random_uuid(), (SELECT id FROM flows WHERE client_id = 'recent'), 'resume', 'email_code', '\x00', convert_to($1, 'UTF8'), '\x00', 3, now(), now() - $2::interval, now()`},
 	{"flow", 30, `INSERT INTO flows (id, kind, account_id, client_id, expires_at, completed_at, created_at)
 		SELECT gen_random_uuid(), 'sign_in', id, $1, now(), now() - $2::interval, now() FROM accounts WHERE registered_via = 'live'`},
 	{"revoked session", 90, `INSERT INTO sessions (id, account_id, client_id, amr, auth_time, created_at, last_used_at, idle_expires_at, absolute_expires_at, revoked_at)
@@ -66,8 +66,8 @@ func TestServeRetentionJobs(t *testing.T) {
 	END $$`)
 	exec(`WITH a AS (INSERT INTO accounts (id, status, status_changed_at, display_name, locale, registered_via, created_at, updated_at)
 			VALUES (gen_random_uuid(), 'active', now(), '\x00', 'en', 'live', now(), now()) RETURNING id)
-		INSERT INTO flows (id, kind, account_id, client_id, expires_at, created_at)
-		SELECT gen_random_uuid(), 'sign_in', id, 'open', now() + interval '1 hour', now() FROM a`)
+		INSERT INTO flows (id, kind, account_id, client_id, expires_at, completed_at, created_at)
+		SELECT gen_random_uuid(), 'sign_in', id, 'recent', now(), now(), now() FROM a`)
 	var want []string
 	for _, r := range retentionRows {
 		exec(r.insert, r.kind+" new", fmt.Sprintf("%d hours", r.days*24-2))

@@ -219,3 +219,38 @@ func TestPurgeBesideRequests(t *testing.T) {
 		}
 	}
 }
+
+// TestPurgeKeepsResend checks that a registration whose code expired long ago, by the measure of
+// closed_challenges, can still have another one sent: the purge keeps the challenges of an open
+// flow (TDD-01 §5), and takes them once the flow has closed.
+func TestPurgeKeepsResend(t *testing.T) {
+	t.Parallel()
+	e := newCompleteEnv(t)
+	r := e.start(t, "web", "slow@example.org")
+	e.exec(t, `UPDATE challenges SET created_at = now() - interval '3 hours', expires_at = now() - interval '2 hours',
+		closed_at = now() - interval '2 hours', secret = NULL WHERE flow_id = ?`, r.flowID)
+	e.exec(t, "UPDATE challenge_sends SET sent_at = now() - interval '3 hours'")
+	short := defaultWindows
+	short.ClosedChallenges = time.Hour
+	p := e.purge(t, short)
+	challenges := func(want int) {
+		t.Helper()
+		if err := p.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := e.su.QueryRowContext(t.Context(), "SELECT count(*) FROM challenges").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Errorf("%d challenges after the purge, want %d", n, want)
+		}
+	}
+	challenges(1)
+	if err := e.reg.Resend(t.Context(), app.ResendRegistration{FlowID: r.flowID, Handle: r.handle, IdentifierType: "email", IP: mfaIP}); err != nil {
+		t.Fatalf("resend after the purge: %v", err)
+	}
+	challenges(2)
+	e.exec(t, "UPDATE flows SET completed_at = now() WHERE id = ?", r.flowID)
+	challenges(1) // the new one is not old enough
+}

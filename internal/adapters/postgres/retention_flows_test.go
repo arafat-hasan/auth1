@@ -48,9 +48,16 @@ func TestPurgeChallenges(t *testing.T) {
 	e.seedFlow(t, acc, flow.KindSignIn, "completed_at = now() - interval '31 days'")
 	newer := e.seedFlow(t, acc, flow.KindSignIn, "completed_at = now() - interval '29 days'")
 	open := e.seedFlow(t, acc, flow.KindSignIn, "") // created a year ago, never closed
+	// Closed long ago in a flow that is still open, which may read it.
+	waiting := e.seedFlow(t, acc, flow.KindRegistration, "")
+	e.exec(t, "UPDATE challenges SET closed_at = now() - interval '31 days' WHERE flow_id = ?", waiting)
 	e.purge(t, e.ret.PurgeChallenges, 30*day, 1)
-	e.check(t, "challenges", sortedIDs(newer, open), "SELECT flow_id::text FROM challenges")
-	e.check(t, "sends", sortedIDs(newer, open), "SELECT c.flow_id::text FROM challenge_sends s LEFT JOIN challenges c ON c.id = s.challenge_id")
+	e.check(t, "challenges", sortedIDs(newer, open, waiting), "SELECT flow_id::text FROM challenges")
+	e.check(t, "sends", sortedIDs(newer, open, waiting), "SELECT c.flow_id::text FROM challenge_sends s LEFT JOIN challenges c ON c.id = s.challenge_id")
+
+	e.exec(t, "UPDATE flows SET cancelled_at = now(), close_reason = 'expired' WHERE id = ?", waiting)
+	e.purge(t, e.ret.PurgeChallenges, 30*day, 1)
+	e.check(t, "challenges once the flow closed", sortedIDs(newer, open), "SELECT flow_id::text FROM challenges")
 }
 
 func TestPurgeFlows(t *testing.T) {
