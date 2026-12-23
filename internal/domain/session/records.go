@@ -74,6 +74,7 @@ const (
 	RevokeRefreshReuse    RevokeReason = "refresh_reuse"
 	RevokePasswordChanged RevokeReason = "password_changed"
 	RevokePasswordReset   RevokeReason = "password_reset"
+	RevokeMFARemoved      RevokeReason = "mfa_removed"
 	RevokeMFAReset        RevokeReason = "mfa_reset"
 	RevokeStatusChange    RevokeReason = "status_change"
 	RevokeRolesRemoved    RevokeReason = "roles_removed"
@@ -83,7 +84,7 @@ const (
 )
 
 var reasons = []RevokeReason{RevokeSignedOut, RevokeUserRevoked, RevokeRefreshReuse, RevokePasswordChanged,
-	RevokePasswordReset, RevokeMFAReset, RevokeStatusChange, RevokeRolesRemoved, RevokeServiceRevoked,
+	RevokePasswordReset, RevokeMFARemoved, RevokeMFAReset, RevokeStatusChange, RevokeRolesRemoved, RevokeServiceRevoked,
 	RevokeAccountDeleted, RevokeOperator}
 
 // Reasons returns every revoke reason, in TDD-04 §2 order.

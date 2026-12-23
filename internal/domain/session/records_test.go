@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,13 +12,16 @@ import (
 func TestParseRevokeReason(t *testing.T) {
 	t.Parallel()
 
-	if n := len(Reasons()); n != 11 {
-		t.Errorf("%d reasons, want the 11 of TDD-04 §2", n)
+	if n := len(Reasons()); n != 12 {
+		t.Errorf("%d reasons, want the 12 of TDD-04 §2", n)
 	}
 	for _, r := range Reasons() {
 		if got, err := ParseRevokeReason(string(r)); err != nil || got != r {
 			t.Errorf("ParseRevokeReason(%q) = %q, %v", r, got, err)
 		}
+	}
+	if !slices.Contains(Reasons(), RevokeMFARemoved) || RevokeMFARemoved != "mfa_removed" {
+		t.Errorf("Reasons() %v has no mfa_removed", Reasons())
 	}
 	for _, in := range []string{"", "expired", "Signed_Out", " operator"} {
 		got, err := ParseRevokeReason(in)
