@@ -298,7 +298,7 @@ applies. The audit records the caller and the actor.
    - complete the flow;
    - send the account's email the `identifier_changed` notice (the old phone, when the deployment has no email type);
    - emit `account.identifier_changed`.
-3. `POST /v1/me/phone-changes/{flowId}/resend` (`handle`), with the same session rule: §2.4's resend, to the flow's number. With the default values, `otp.cooldown` lasts as long as the flow, so once a code has used up its tries the person starts the change again.
+3. `POST /v1/me/phone-changes/{flowId}/resend` (`handle`), with the same session rule: §2.4's resend, to the flow's number. With the default values, `otp.cooldown` lasts as long as the flow, so once a code has used up its tries the flow ends before the cooldown does. L-9 is kept per number, so a new start to the same number is refused until the cooldown has passed; one to another number is not.
 
 A support-driven phone change works like §7.2, with an OTP to the new number that the person enters
 on a page the product shows.

@@ -331,6 +331,34 @@ func TestEmailChangeRollsBack(t *testing.T) {
 	}
 }
 
+// failSavepoints reports every savepoint whose fn failed as not rolled back.
+type failSavepoints struct{ app.Savepoints }
+
+func (s failSavepoints) Savepoint(ctx context.Context, fn func(context.Context) error) error {
+	if err := s.Savepoints.Savepoint(ctx, fn); err != nil {
+		return errors.Join(err, app.ErrSavepointRollback)
+	}
+	return nil
+}
+
+// TestEmailChangeRollbackFailed: a savepoint that cannot roll back is a fault, not
+// IDENTIFIER_TAKEN, which would be answered as a 409 and not logged; nothing is written.
+func TestEmailChangeRollbackFailed(t *testing.T) {
+	t.Parallel()
+	e := newIdentifierEnv(t, withNotify, func(e *identifierEnv) { e.ideps.Savepoints = failSavepoints{e.ideps.Savepoints} })
+	s := e.mustStartEmail(t, newEmail)
+	token := e.secret(t, s.FlowID, flow.PurposeEmailChangeNew)
+	e.exec(t, "UPDATE identifiers SET value_bidx = ? WHERE account_id = ?", e.index(t, "email", newEmail), e.accountID)
+	before := tables(t, e.su)
+	_, err := e.link(t, token)
+	if de := (*domain.Error)(nil); !errors.Is(err, app.ErrSavepointRollback) || errors.As(err, &de) {
+		t.Errorf("%v; want ErrSavepointRollback and no domain error", err)
+	}
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+		t.Errorf("a failure changed the tables:\n%s", diff)
+	}
+}
+
 // TestConfirmLinkDispatch: each link counts once in L-12, whichever flow it belongs to, and a
 // link of a password reset is still not one of this endpoint's.
 func TestConfirmLinkDispatch(t *testing.T) {

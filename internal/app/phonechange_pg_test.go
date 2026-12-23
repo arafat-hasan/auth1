@@ -170,6 +170,39 @@ func TestStartPhoneRefused(t *testing.T) {
 	e.leaksNothing(t, errs, oldPhone, newPhone, "+33612345678")
 }
 
+// TestStartPhoneRefusedSend: a send the number's limit refuses leaves the previous change open and
+// writes nothing.
+func TestStartPhoneRefusedSend(t *testing.T) {
+	t.Parallel()
+	e := newIdentifierEnv(t)
+	first := e.startPhone(t, e.plainID)
+	before := tables(t, e.su) // the send of a moment ago fills the short window (L-7)
+	_, err := e.change.StartPhone(t.Context(), first.cur, app.StartChange{Proof: proof(mfaPassword), NewValue: newPhone, Meta: changeMeta})
+	wantCode(t, err, domain.CodeResendTooSoon)
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+		t.Errorf("a refused send changed the tables:\n%s", diff)
+	}
+	if end := e.flowEnd(t, first.FlowID); end != "open" {
+		t.Errorf("the previous change is %s; want open", end)
+	}
+}
+
+// TestPhoneChangeRollsBack: a failure while applying leaves the change as it was, to be verified
+// again.
+func TestPhoneChangeRollsBack(t *testing.T) {
+	t.Parallel()
+	e := newIdentifierEnv(t, func(e *identifierEnv) { e.ideps.Outbox = failOutbox{e.ideps.Outbox} })
+	f := e.startPhone(t, e.plainID)
+	code := e.phoneCode(t, f)
+	before := tables(t, e.su)
+	if err := e.verifyPhone(t, f, code); !errors.Is(err, errOutbox) {
+		t.Fatalf("%v; want the outbox's error", err)
+	}
+	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+		t.Errorf("a failure changed the tables:\n%s", diff)
+	}
+}
+
 // TestPhoneChangeWrongCodes: every wrong try on the open code counts on the code (I-4), the flow
 // (L-10) and the account (L-11), the one that uses the code up included; after that nothing does.
 func TestPhoneChangeWrongCodes(t *testing.T) {

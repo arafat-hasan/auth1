@@ -796,9 +796,9 @@ Every failed part, a missing factor included (it counts in `factor_failures`), i
 `REAUTHENTICATION_REQUIRED`; the audit's `failed` says which (`password`, `second_factor`,
 `second_factor_missing`, `password_changed`). `Shadow` is the slow work a success does next, run on
 a failed one so that both take as long. `app.PasswordChange` (`(*handlers.API).WithPasswordChange`)
-answers `PASSWORD_REJECTED` only from `op`, cancels the open `sign_in` flows
-(`Flows.CancelOpen`, `password_changed`: they passed the old password; the password reset does the
-same), revokes every other session (`password_changed`), sends
+answers `PASSWORD_REJECTED` only from `op`, cancels the open `sign_in`,
+`email_change` and `phone_change` flows (`cancelPasswordFlows`, `password_changed`: the old password
+began them; the password reset does the same), revokes every other session (`password_changed`), sends
 `notice_password_changed` (`how: changed`) and emits `account.password_changed`
 (`app.PasswordChanged`). `app.MyTOTP` (`WithMyTOTP`) has `StartReplacement` (a `totp_replacement`
 flow with `pending_secret`, for `mfa.replacement_flow_ttl`), `ConfirmReplacement` (any live session

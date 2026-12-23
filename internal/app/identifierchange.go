@@ -247,9 +247,14 @@ func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType,
 		}
 		return c.d.Accounts.AddIdentifier(ctx, a.ID, account.NewIdentifier{ID: data.IdentifierID, Type: idType, Value: value, Verified: true})
 	})
-	if hasCode(err, domain.CodeIdentifierTaken) && !errors.Is(err, ErrSavepointRollback) {
+	switch {
+	case errors.Is(err, ErrSavepointRollback):
+		// A store failure, whatever the insertion returned: naming its refusal in text alone keeps it
+		// from being answered as IDENTIFIER_TAKEN, unlogged.
+		return nil, fmt.Errorf("apply identifier change: %w: %s", ErrSavepointRollback, err.Error())
+	case hasCode(err, domain.CodeIdentifierTaken):
 		return err, nil
-	} else if err != nil {
+	case err != nil:
 		return nil, err
 	}
 	details["identifier_type"], details["identifier_id"] = idType, data.IdentifierID.String()
