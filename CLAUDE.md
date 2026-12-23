@@ -276,7 +276,7 @@ errgroup. The serve tests use `serveEnv` (development with `capture`, since they
 
 Jobs (TDD-08 §7, TDD-02 §2.5): `internal/worker/jobs.Scheduler` (`jobs.New(Options)`, `Run`) runs
 each `jobs.Job{Name, Lock, Every, Run}` (`Lock` above 0) only on the instance that leads its lock:
-at start, then every `Every` (0: once, when first leading, retried at each check until a run
+at start, then every `Every` (0: once, when first leading, retried with a growing wait until a run
 succeeds, for bootstrap); a run is never overlapped by its own next one (missed ticks drop), is
 cancelled when `Lead`, re-checked every `CheckEvery` (5 s) and bounded by it, says false or errs,
 and records `auth1_job_last_success_timestamp{job=<Name>}` when it returns nil with the lead held.
@@ -867,8 +867,9 @@ invitation keeps its invited roles with their grants, and its `account.registere
 `bootstrap.emails_file`; it then needs a client with a `link_base_url` that allows every bootstrap
 role. An account past `pending` with a bootstrap role ends it; otherwise it judges each email alone
 (`BootstrapStore.Invited`, which is
-`ErrInvitationExpired` until flow expiry has released an expired one, so the run is retried), under the key `bootstrap:<bidx>` of the caller `system`; a refused send or
-a failure fails the run, so the scheduler retries it, and logs name an email by position alone.
+`ErrInvitationExpired` until flow expiry has released an expired one, so the run is retried), under the key `bootstrap:<bidx>` of the caller `system`; a refused send, a
+failure or a key still held with no open invitation (`ErrInvitationKeyHeld`) fails the run, so the
+scheduler retries it with a growing wait, and logs name an email by its line in the file alone.
 `challengeRules(cfg, linkTTL)` in `cmd/auth1` builds every flow's rules. Tests:
 `internal/app/invitations_*_pg_test.go` (`newInviteEnv`), `bootstrap_pg_test.go` (`newBootEnv`) and
 `cmd/auth1/invitations_test.go` (T-21, `inviteServer`, `TestBootstrapThroughServe`).

@@ -182,7 +182,7 @@ request hash computed as for `POST /v1/invitations` with the invitation's body.
 - **`pending` and `deleted` accounts.** A status change follows SDD §8.1. A role change is `409 STATUS_TRANSITION_INVALID`: completing a registration or invitation sets the roles, so a change before it would be lost. `sessions/revoke` answers `204`, with nothing to revoke. An unknown account is `404 NOT_FOUND`.
 - **Invitations** answer `201` with the record of the new account. A send refused by L-7 or L-9 is `429`, never stored (§4), so the same key works later (TDD-02 §8).
 - **`granted_by`** is `service:<caller id>`, the authenticated caller, also for invited roles: completing the invitation keeps it. Bootstrap's is `system:bootstrap`. `Auth1-Actor` is recorded in the audit and the event only.
-- **Audit.** A success is written in the transaction. A refusal, a reused key included, is written after it, with the code only. A replay writes nothing.
+- **Audit.** A success is written in the transaction. A refusal, a reused key or a `429` by the send limits included, is written after it, with the code only. A replay writes nothing.
 - **Validation:** `reason_code` must be in `statuses.reason_codes`; `until` must be in the future, no later than the year 9999 in UTC, and only with `suspended`; roles must be in the catalog (`ROLE_UNKNOWN`).
 
 ## 7. Implementation guidelines *(guideline)*

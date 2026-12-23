@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
 )
 
@@ -92,7 +93,7 @@ func TestLoadBootstrap(t *testing.T) {
 				}
 				return
 			}
-			if got == nil || !slices.Equal(got.Emails, tc.want) || got.ClientID != tc.client || !slices.Equal(got.Roles, []string{"admin"}) {
+			if got == nil || !slices.EqualFunc(got.Emails, tc.want, func(e app.BootstrapEmail, v string) bool { return e.Value == v }) || got.ClientID != tc.client || !slices.Equal(got.Roles, []string{"admin"}) {
 				t.Errorf("the options are not the file's addresses on the client %q", tc.client)
 			}
 		})

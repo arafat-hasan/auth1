@@ -39,7 +39,7 @@ type API struct {
 
 	accountControl AccountControl  // nil: the account control operations answer 501
 	invitations    Invitations     // nil: the invitation operations answer 501
-	problems       *problem.Writer // renders account control's refusals
+	problems       *problem.Writer // renders the account control and invitation refusals
 
 	introspection  Introspection // nil: introspection answers 501
 	introspections metric.Int64Counter

@@ -402,6 +402,8 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"otp.max_sends_per_hour"}},
 		{name: "zero verification link ttl", change: func(c *Config) { c.Links.VerificationTTL = 0 },
 			want: []string{"links.verification_ttl"}},
+		{name: "zero invitation link ttl", change: func(c *Config) { c.Links.InvitationTTL = 0 },
+			want: []string{"links.invitation_ttl"}},
 		{name: "zero pending registration ttl", change: func(c *Config) { c.Flows.PendingRegistrationTTL = 0 },
 			want: []string{"flows.pending_registration_ttl"}},
 		{name: "zero database connections", change: func(c *Config) { c.Database.MaxConns = 0 },

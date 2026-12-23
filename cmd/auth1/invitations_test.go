@@ -235,7 +235,12 @@ func (s inviteServer) testErrorRows(t *testing.T) {
 	s.invite(t, inviter, "e-2", strings.Replace(inviteBody("web", email), `["user"]`, `["root"]`, 1)).
 		want(t, http.StatusUnprocessableEntity, "ROLE_UNKNOWN")
 	s.invite(t, inviter, "e-3", inviteBody("web", "t21-web@example.org")).want(t, http.StatusConflict, "IDENTIFIER_TAKEN")
-	_, token := s.invited(t, "web", email)
+	id, token := s.invited(t, "web", email)
+	// links.invitation_ttl, not the 24 h of a verification link.
+	if n := s.count(t, `SELECT count(*) FROM flows f JOIN challenges c ON c.flow_id = f.id WHERE f.account_id = $1
+		AND f.expires_at > now() + interval '71 hours' AND c.expires_at > now() + interval '71 hours'`, id); n != 1 {
+		t.Error("the invitation and its link do not live 72 h")
+	}
 	refused := s.invite(t, inviter, "e-4", inviteBody("web", email))
 	refused.want(t, http.StatusTooManyRequests, "RESEND_TOO_SOON")
 	if refused.header.Get("Retry-After") == "" {
@@ -250,7 +255,9 @@ func (s inviteServer) testErrorRows(t *testing.T) {
 	}
 	accept(token, "short", "+447400111004").want(t, http.StatusUnprocessableEntity, "PASSWORD_REJECTED")
 	accept(token, regPassword, "+447400111001").want(t, http.StatusConflict, "IDENTIFIER_TAKEN")
-	accept(token, regPassword, "+447400111004").want(t, http.StatusOK, "")
+	body := `{"token":"` + token + `","password":"` + regPassword + `","identifiers":{"phone":"+447400111004"}}`
+	s.postFrom(t, secureOrigin, "/v1/invitations/accept", body).want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
+	s.postFrom(t, webOrigin, "/v1/invitations/accept", body).want(t, http.StatusOK, "")
 	accept(token, regPassword, "+447400111004").want(t, http.StatusGone, "CHALLENGE_CLOSED")
 	accept(strings.Repeat("x", 43), regPassword, "+447400111004").want(t, http.StatusGone, "CHALLENGE_CLOSED")
 }
@@ -331,8 +338,8 @@ func TestBootstrapThroughServe(t *testing.T) {
 		if n := invitations(); n != 2 {
 			t.Fatalf("%d invitations; want one per address", n)
 		}
-		// The logger redacts personal keys, so the position needs one that it does not.
-		for _, want := range []string{`"position":1`, `"position":2`} {
+		// The logger redacts personal keys, so the line needs one that it does not.
+		for _, want := range []string{`"line":2`, `"line":3`} {
 			if !strings.Contains(logs(), want) {
 				t.Errorf("the log does not name an invited address by %s", want)
 			}

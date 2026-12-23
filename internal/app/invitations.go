@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -44,6 +46,8 @@ type InvitationOptions struct {
 	DefaultLocale string
 	// Roles is roles.catalog.
 	Roles []string
+	// FlowTTL is links.invitation_ttl, how long an invitation and its link live.
+	FlowTTL time.Duration
 }
 
 // InvitationDeps are the components of Invitations. Every field is required.
@@ -52,8 +56,8 @@ type InvitationDeps struct {
 	// Registration is the flow an accepted invitation continues as. Its ports, policy, locales and
 	// origins, and its Challenges for the verifications opened at acceptance, are used here too.
 	Registration *Registration
-	// Challenges opens and sends the invitation links. Its LinkTTL is links.invitation_ttl, which
-	// is the invitation flow's lifetime too.
+	// Challenges opens and sends the invitation links: not the registration's, as its LinkTTL must
+	// be InvitationOptions.FlowTTL.
 	Challenges *Challenges
 	Records    DirectoryStore
 }
@@ -84,6 +88,12 @@ func NewInvitations(d InvitationDeps, o InvitationOptions) (*Invitations, error)
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("invitations: missing %s", strings.Join(missing, ", "))
+	}
+	if o.FlowTTL <= 0 {
+		return nil, errors.New("invitations: the flow lifetime must be above 0")
+	}
+	if d.Challenges.LinkTTL() != o.FlowTTL {
+		return nil, errors.New("invitations: the link lifetime must be the flow lifetime")
 	}
 	r := d.Registration
 	if !slices.Contains(r.o.Locales, o.DefaultLocale) {
@@ -180,7 +190,7 @@ func (i *Invitations) create(ctx context.Context, by inviter, cmd CreateInvitati
 	h := sha256.Sum256(handle)
 	nf := flow.NewFlow{ID: d.IDs.New(), Kind: flow.KindInvitation, AccountID: a.ID, ClientID: cmd.ClientID, HandleHash: h[:],
 		State:     flow.InvitationState{Roles: cmd.Roles, PendingTypes: i.pendingAtInvite()},
-		ExpiresAt: d.Clock.Now().Add(i.d.Challenges.LinkTTL())}
+		ExpiresAt: d.Clock.Now().Add(i.o.FlowTTL)}
 	if err := d.Flows.Open(ctx, nf); err != nil {
 		return DirectoryRecord{}, err
 	}

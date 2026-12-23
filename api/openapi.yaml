@@ -2052,7 +2052,7 @@ components:
         locale: { $ref: '#/components/schemas/Locale' }
         identifiers:
           type: object
-          description: A value for every identifier type the policy requires other than the invited email
+          description: A value for every identifier type the policy requires other than the invited email, and for any optional type to add. Each must be verified before completing
           additionalProperties: { type: string, minLength: 3, maxLength: 320 }
           example: { phone: '+15555550100' }
 

@@ -21,7 +21,7 @@ func loadBootstrap(cfg *config.Config, registry *identifier.Registry) (*app.Boot
 	if !path.IsSet() {
 		return nil, nil
 	}
-	var emails []string
+	var emails []app.BootstrapEmail
 	f, err := os.Open(path.Path())
 	if err == nil {
 		defer func() { _ = f.Close() }()
@@ -50,7 +50,7 @@ func loadBootstrap(cfg *config.Config, registry *identifier.Registry) (*app.Boot
 			return &app.BootstrapOptions{Emails: emails, Roles: roles, ClientID: c.ID}, nil
 		}
 	}
-	return problem("no client with a link_base_url allows all of %v, so the invited could not sign in", roles)
+	return problem("no client with a link_base_url allows all of %v", roles)
 }
 
 // newBootstrap builds the bootstrap job on PostgreSQL from what loadBootstrap returned.

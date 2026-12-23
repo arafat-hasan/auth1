@@ -265,6 +265,7 @@ func (v *validator) ranges() {
 		"otp.ttl":                                   c.OTP.TTL,
 		"otp.resend_after":                          c.OTP.ResendAfter,
 		"links.verification_ttl":                    c.Links.VerificationTTL,
+		"links.invitation_ttl":                      c.Links.InvitationTTL,
 		"flows.pending_registration_ttl":            c.Flows.PendingRegistrationTTL,
 		"outbox.poll_interval":                      c.Outbox.PollInterval,
 		"outbox.publish_timeout":                    c.Outbox.PublishTimeout,

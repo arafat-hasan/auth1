@@ -846,7 +846,7 @@ type InvitationAccept struct {
 	// Handle Opaque, 256 bits. Proves the browser holds this flow
 	Handle *Handle `json:"handle,omitempty"`
 
-	// Identifiers A value for every identifier type the policy requires other than the invited email
+	// Identifiers A value for every identifier type the policy requires other than the invited email, and for any optional type to add. Each must be verified before completing
 	Identifiers *map[string]string `json:"identifiers,omitempty"`
 
 	// Locale A BCP 47 tag from `locales.allowed`

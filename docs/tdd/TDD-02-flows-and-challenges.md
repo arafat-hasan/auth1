@@ -334,10 +334,11 @@ bootstrap role, is already invited and is skipped. Any other is invited as §8 d
 
 An invitation that expired is sent again at the next start. If the expiry job has not released its
 account yet, the run fails, and a retry sends it. While the key is kept
-(`retention.idempotency_keys`), an account closed or expired since is not invited again: the replay
-is logged. A refused email (`IDENTIFIER_TAKEN`, a reused key) is logged by its position in the file,
-never its value, and skipped. A refused send or a failure does not stop the other emails; the run
-then fails, and the scheduler tries it again.
+(`retention.idempotency_keys`), an email whose account closed or expired since, or that was invited
+with other settings, cannot be invited again: the run fails, and a retry after that sends it. An
+email that is `IDENTIFIER_TAKEN` is logged by its line in the file, never its value, and skipped. A
+refused send or a failure does not stop the other emails; the run then fails, and the scheduler tries
+it again (TDD-08 §7).
 
 **The file** is UTF-8 with one address per line. Blank lines and lines starting with `#` are
 ignored, and an address repeated after normalisation counts once. An empty path or a file with no
@@ -362,7 +363,9 @@ Answer `204`. No notice is sent: the product decides how to tell the person.
 |---|---|
 | Register | `VALIDATION_FAILED`, `IDENTIFIER_NOT_ALLOWED`, `IDENTIFIER_TAKEN`, `PASSWORD_REJECTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Verify, resend | `CODE_INVALID`, `CHALLENGE_CLOSED`, `IDENTIFIER_TAKEN`, `RESEND_TOO_SOON`, `RATE_LIMITED` |
-| Complete | `VERIFICATION_INCOMPLETE`, `CHALLENGE_CLOSED` |
+| Complete | `VERIFICATION_INCOMPLETE`, `CHALLENGE_CLOSED`, `ROLE_NOT_PERMITTED` |
+| Invite | `VALIDATION_FAILED`, `ROLE_UNKNOWN`, `IDENTIFIER_NOT_ALLOWED`, `IDENTIFIER_TAKEN`, `IDEMPOTENCY_KEY_REUSED`, `RESEND_TOO_SOON`, `RATE_LIMITED`, `UNAVAILABLE` |
+| Accept | `VALIDATION_FAILED`, `CHALLENGE_CLOSED`, `IDENTIFIER_NOT_ALLOWED`, `IDENTIFIER_TAKEN`, `PASSWORD_REJECTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Sign in | `INVALID_CREDENTIALS`, `SIGN_IN_DELAYED`, `REGISTRATION_INCOMPLETE`, `ACCOUNT_RESTRICTED`, `ROLE_NOT_PERMITTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Reset | `CHALLENGE_CLOSED`, `CODE_INVALID`, `PASSWORD_REJECTED`, `RATE_LIMITED` |
 | Changes | `REAUTHENTICATION_REQUIRED`, `ACCOUNT_RESTRICTED`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `CODE_INVALID`, `CHALLENGE_CLOSED` |

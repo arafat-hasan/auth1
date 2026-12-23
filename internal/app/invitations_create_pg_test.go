@@ -243,6 +243,8 @@ func TestNewInvitationsRefuses(t *testing.T) {
 		"Registration":   func(d *app.InvitationDeps, _ *app.InvitationOptions) { d.Registration = nil },
 		"Challenges":     func(d *app.InvitationDeps, _ *app.InvitationOptions) { d.Challenges = nil },
 		"Records":        func(d *app.InvitationDeps, _ *app.InvitationOptions) { d.Records = nil },
+		"flow lifetime":  func(_ *app.InvitationDeps, o *app.InvitationOptions) { o.FlowTTL = 0 },
+		"link lifetime":  func(_ *app.InvitationDeps, o *app.InvitationOptions) { o.FlowTTL = time.Hour },
 		"default locale": func(_ *app.InvitationDeps, o *app.InvitationOptions) { o.DefaultLocale = "xx" },
 		"client \"other\"": func(_ *app.InvitationDeps, o *app.InvitationOptions) {
 			o.Clients = map[string]app.InvitationClient{"other": {}}

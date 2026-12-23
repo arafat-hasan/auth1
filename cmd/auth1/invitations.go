@@ -40,5 +40,5 @@ func newInvitations(p registrationParts, registration *app.Registration) (*app.I
 	}
 	return app.NewInvitations(app.InvitationDeps{
 		Idempotency: idem, Registration: registration, Challenges: challenges, Records: postgres.NewDirectory(p.db, fc, bidx),
-	}, app.InvitationOptions{Clients: clients, DefaultLocale: cfg.Locales.Default, Roles: cfg.Roles.Catalog})
+	}, app.InvitationOptions{Clients: clients, DefaultLocale: cfg.Locales.Default, Roles: cfg.Roles.Catalog, FlowTTL: cfg.Links.InvitationTTL})
 }

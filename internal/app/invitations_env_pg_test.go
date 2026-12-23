@@ -76,10 +76,10 @@ func newInviteEnv(t *testing.T, phone bool) *inviteEnv {
 		Clients: map[string]app.InvitationClient{
 			"web":    {AllowedRoles: []string{"member"}, Links: true},
 			"secure": {AllowedRoles: []string{"member"}, Links: true},
-			"admin":  {AllowedRoles: []string{"admin"}, Links: true},
+			"admin":  {AllowedRoles: []string{"admin", "auditor"}, Links: true},
 			"nolink": {AllowedRoles: []string{"member"}},
 		},
-		DefaultLocale: "en-GB", Roles: []string{"member", "auditor", "admin"},
+		DefaultLocale: "en-GB", Roles: []string{"member", "auditor", "admin"}, FlowTTL: inviteTTL,
 	}
 	e.build(t)
 	return e

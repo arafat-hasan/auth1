@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -42,12 +43,33 @@ func TestParseBootstrapEmails(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := app.ParseBootstrapEmails(strings.NewReader(tc.file), tc.reg)
-			if tc.err == "" && (err != nil || !slices.Equal(got, tc.want)) {
-				t.Errorf("got %v, %v; diff %s", got, err, cmp.Diff(tc.want, got))
+			var values []string
+			for _, e := range got {
+				values = append(values, e.Value)
+			}
+			if tc.err == "" && (err != nil || !slices.Equal(values, tc.want)) {
+				t.Errorf("got %v, %v; diff %s", got, err, cmp.Diff(tc.want, values))
 			}
 			if tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err) || strings.Contains(err.Error(), "secret")) {
 				t.Errorf("err = %v; want it to name %s and no value", err, tc.err)
 			}
 		})
+	}
+}
+
+// TestBootstrapEmailLines: an address keeps its line in the file, past comments, blanks and repeats,
+// and prints as it alone.
+func TestBootstrapEmailLines(t *testing.T) {
+	t.Parallel()
+	reg, err := identifier.NewRegistry(identifier.Builtin(), map[string]identifier.Policy{"email": emailPol})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.ParseBootstrapEmails(strings.NewReader("# admins\n\na@example.org\nA@example.org\nb@example.org\n"), reg)
+	if err != nil || len(got) != 2 || got[0].Line != 3 || got[1].Line != 5 {
+		t.Fatalf("got %v, %v; want lines 3 and 5", got, err)
+	}
+	if s := fmt.Sprintf("%v %+v %#v %s", got, app.BootstrapOptions{Emails: got}, got[0], got[1].LogValue()); strings.Contains(s, "example") {
+		t.Errorf("%q holds an address", s)
 	}
 }

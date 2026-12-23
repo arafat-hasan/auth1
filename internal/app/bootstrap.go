@@ -27,6 +27,11 @@ const bootstrapCaller = "system"
 // job has not released yet. The run fails on it, and a later one invites anew.
 var ErrInvitationExpired = errors.New("the invitation expired and is not released yet")
 
+// ErrInvitationKeyHeld reports a bootstrap email that has no open invitation and cannot get one yet:
+// its idempotency key still holds an earlier one, since closed or expired, or made with other
+// settings. The run fails on it, and one after retention.idempotency_keys invites anew.
+var ErrInvitationKeyHeld = errors.New("not invited: its idempotency key is still held by an earlier invitation")
+
 // BootstrapStore answers what bootstrap decides on (TDD-02 §8.1). Neither method locks: the
 // idempotency key settles two leaders that overlap.
 type BootstrapStore interface {
@@ -48,10 +53,31 @@ type BootstrapDeps struct {
 	Logger      *slog.Logger
 }
 
+// BootstrapEmail is an address of bootstrap.emails_file. It formats and logs as its line alone.
+type BootstrapEmail struct {
+	Value string // normalised
+	Line  int    // its line in the file, from 1
+}
+
+// String names the address by its line.
+func (e BootstrapEmail) String() string { return fmt.Sprintf("line %d", e.Line) }
+
+// GoString is String.
+func (e BootstrapEmail) GoString() string { return e.String() }
+
+// Format writes String for every verb.
+func (e BootstrapEmail) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, e.String()) }
+
+// LogValue implements slog.LogValuer with String.
+func (e BootstrapEmail) LogValue() slog.Value { return slog.StringValue(e.String()) }
+
+// MarshalText implements encoding.TextMarshaler with String, so JSON never carries the address.
+func (e BootstrapEmail) MarshalText() ([]byte, error) { return []byte(e.String()), nil }
+
 // BootstrapOptions are the bootstrap settings, checked at start-up. Every field is required.
 type BootstrapOptions struct {
-	// Emails are the normalised addresses, each once (ParseBootstrapEmails).
-	Emails []string
+	// Emails are the addresses, each once (ParseBootstrapEmails).
+	Emails []BootstrapEmail
 	// Roles is bootstrap.roles, and ClientID a client that has links and allows all of them.
 	Roles    []string
 	ClientID string
@@ -63,7 +89,8 @@ type Bootstrap struct {
 	o BootstrapOptions
 }
 
-// NewBootstrap returns the job, or an error naming a missing dependency or option.
+// NewBootstrap returns the job, or an error naming a missing dependency or option, an address that is
+// not normalised, or a client or role with which no invitation could go.
 func NewBootstrap(d BootstrapDeps, o BootstrapOptions) (*Bootstrap, error) {
 	var missing []string
 	for _, f := range []struct {
@@ -81,15 +108,30 @@ func NewBootstrap(d BootstrapDeps, o BootstrapOptions) (*Bootstrap, error) {
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("bootstrap: missing %s", strings.Join(missing, ", "))
 	}
+	c, ok := d.Invitations.o.Clients[o.ClientID]
+	if !ok || !c.Links {
+		return nil, fmt.Errorf("bootstrap: client %q is not one with links", o.ClientID)
+	}
+	if bad := without(o.Roles, d.Invitations.o.Roles); len(bad) > 0 {
+		return nil, fmt.Errorf("bootstrap: roles %v are not in the catalogue", bad)
+	}
+	if bad := without(o.Roles, c.AllowedRoles); len(bad) > 0 {
+		return nil, fmt.Errorf("bootstrap: client %q does not allow the roles %v", o.ClientID, bad)
+	}
+	for _, e := range o.Emails {
+		if v, err := d.Invitations.r.d.Registry.Normalise(emailType, e.Value); err != nil || v != e.Value {
+			return nil, fmt.Errorf("bootstrap: the address on %v is not normalised", e)
+		}
+	}
 	o.Emails, o.Roles = slices.Clone(o.Emails), slices.Clone(o.Roles)
 	return &Bootstrap{d: d, o: o}, nil
 }
 
 // ParseBootstrapEmails reads bootstrap.emails_file: one address per line, blank lines and lines
-// starting with # ignored. It returns the normalised addresses in file order, each once. An error
-// names the line, never what it holds.
-func ParseBootstrapEmails(r io.Reader, reg *identifier.Registry) ([]string, error) {
-	var out []string
+// starting with # ignored. It returns the addresses in file order, each once, at its first line. An
+// error names the line, never what it holds.
+func ParseBootstrapEmails(r io.Reader, reg *identifier.Registry) ([]BootstrapEmail, error) {
+	var out []BootstrapEmail
 	sc, line := bufio.NewScanner(r), 0
 	for sc.Scan() {
 		line++
@@ -108,8 +150,8 @@ func ParseBootstrapEmails(r io.Reader, reg *identifier.Registry) ([]string, erro
 		if err != nil {
 			return nil, fmt.Errorf("line %d: not a valid email address", line)
 		}
-		if !slices.Contains(out, email) {
-			out = append(out, email)
+		if !slices.ContainsFunc(out, func(e BootstrapEmail) bool { return e.Value == email }) {
+			out = append(out, BootstrapEmail{Value: email, Line: line})
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -121,43 +163,47 @@ func ParseBootstrapEmails(r io.Reader, reg *identifier.Registry) ([]string, erro
 // Run invites every email not invited yet, unless an account past pending already holds a bootstrap
 // role: then someone can invite others, and bootstrap is finished. A pending account does not
 // finish it, or a crash after the first email would leave the others uninvited. Each email is
-// invited in a transaction of its own. One that can never be (IDENTIFIER_TAKEN, a key used for
-// another request) is logged and skipped; any other refusal or failure lets the rest go on and
-// fails the run, so the scheduler tries it again. The log names an email by its position alone.
+// invited in a transaction of its own. One that another account holds verified (IDENTIFIER_TAKEN) is
+// logged and skipped; any other refusal or failure lets the rest go on and fails the run, so the
+// scheduler tries it again. So does an email whose key is held although it has no open invitation
+// (ErrInvitationKeyHeld): a run that succeeds ends the job. The log names an email by its line in
+// the file alone.
 func (b *Bootstrap) Run(ctx context.Context) error {
 	held, err := b.d.Store.RoleHeld(ctx, b.o.Roles)
 	if err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
 	if held {
+		b.d.Logger.InfoContext(ctx, "bootstrap: finished, an account holds a bootstrap role")
 		return nil
 	}
 	var failed []error
-	for n, email := range b.o.Emails {
+	for _, email := range b.o.Emails {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failed, err)...)
 		}
-		err := b.invite(ctx, n+1, email)
-		switch code := codeOf(err); {
+		err := b.invite(ctx, email)
+		switch {
 		case err == nil:
-		case code == domain.CodeIdentifierTaken, code == domain.CodeIdempotencyKeyReused:
-			b.d.Logger.WarnContext(ctx, "bootstrap: email skipped", "position", n+1, "code", string(code))
+		case hasCode(err, domain.CodeIdentifierTaken):
+			b.d.Logger.WarnContext(ctx, "bootstrap: email skipped", "line", email.Line, "code", string(domain.CodeIdentifierTaken))
 		default:
-			failed = append(failed, fmt.Errorf("bootstrap: email %d: %w", n+1, err))
+			failed = append(failed, fmt.Errorf("bootstrap: the email on %v: %w", email, err))
 		}
 	}
 	return errors.Join(failed...)
 }
 
-// invite invites the nth email unless a pending account with a bootstrap role has it. The key
-// makes a concurrent leader's invitation a replay of this one.
-func (b *Bootstrap) invite(ctx context.Context, n int, email string) error {
-	invited, err := b.d.Store.Invited(ctx, emailType, email, b.o.Roles)
+// invite invites email unless a pending account with a bootstrap role has it. The key makes a
+// concurrent leader's invitation a replay of this one, which must then be found: a replay, or a
+// reused key, with no open invitation is ErrInvitationKeyHeld.
+func (b *Bootstrap) invite(ctx context.Context, email BootstrapEmail) error {
+	invited, err := b.d.Store.Invited(ctx, emailType, email.Value, b.o.Roles)
 	if err != nil || invited {
 		return err
 	}
-	name, _, _ := strings.Cut(email, "@")
-	cmd := CreateInvitation{Email: email, DisplayName: name, ClientID: b.o.ClientID, Roles: b.o.Roles,
+	name, _, _ := strings.Cut(email.Value, "@")
+	cmd := CreateInvitation{Email: email.Value, DisplayName: name, ClientID: b.o.ClientID, Roles: b.o.Roles,
 		Locale: b.d.Invitations.o.DefaultLocale}
 	req, err := b.request(cmd)
 	if err != nil {
@@ -173,14 +219,20 @@ func (b *Bootstrap) invite(ctx context.Context, n int, email string) error {
 			return IdempotentResponse{Status: 503}, nil //nolint:nilerr // Run returns err, storing nothing: a later run tries again
 		}
 		return IdempotentResponse{Status: 201}, nil
-	}); err != nil {
+	}); err != nil && !hasCode(err, domain.CodeIdempotencyKeyReused) {
 		return err
 	}
 	if ran {
-		b.d.Logger.InfoContext(ctx, "bootstrap: email invited", "position", n)
-	} else {
-		b.d.Logger.InfoContext(ctx, "bootstrap: email already invited under its idempotency key", "position", n)
+		b.d.Logger.InfoContext(ctx, "bootstrap: email invited", "line", email.Line)
+		return nil
 	}
+	switch invited, err := b.d.Store.Invited(ctx, emailType, email.Value, b.o.Roles); {
+	case err != nil:
+		return err
+	case !invited:
+		return ErrInvitationKeyHeld
+	}
+	b.d.Logger.InfoContext(ctx, "bootstrap: email already invited by another leader", "line", email.Line)
 	return nil
 }
 
@@ -201,13 +253,4 @@ func (b *Bootstrap) request(cmd CreateInvitation) (IdempotencyRequest, error) {
 		return IdempotencyRequest{}, err
 	}
 	return IdempotencyRequest{Caller: bootstrapCaller, Key: BootstrapJob + ":" + hex.EncodeToString(bidx), Hash: hash}, nil
-}
-
-// codeOf returns the code of the domain error in err, empty when it holds none.
-func codeOf(err error) domain.Code {
-	var de *domain.Error
-	if errors.As(err, &de) {
-		return de.Code
-	}
-	return ""
 }

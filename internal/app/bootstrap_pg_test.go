@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -29,6 +30,15 @@ type bootEnv struct {
 	bopts app.BootstrapOptions
 }
 
+// bootEmails are the addresses of a file with one on each line.
+func bootEmails(values ...string) []app.BootstrapEmail {
+	var out []app.BootstrapEmail
+	for i, v := range values {
+		out = append(out, app.BootstrapEmail{Value: v, Line: i + 1})
+	}
+	return out
+}
+
 func newBootEnv(t *testing.T, emails ...string) *bootEnv {
 	t.Helper()
 	e := &bootEnv{inviteEnv: newInviteEnv(t, false)}
@@ -39,7 +49,7 @@ func newBootEnv(t *testing.T, emails ...string) *bootEnv {
 			return h[:], nil
 		},
 	}
-	e.bopts = app.BootstrapOptions{Emails: emails, Roles: []string{"admin"}, ClientID: "admin"}
+	e.bopts = app.BootstrapOptions{Emails: bootEmails(emails...), Roles: []string{"admin"}, ClientID: "admin"}
 	return e
 }
 
@@ -231,16 +241,79 @@ func TestBootstrapExpiredInvitation(t *testing.T) {
 	}
 }
 
-// meetingStore lets nobody past Invited until both leaders have found the email uninvited.
+// flakyHolder fails the first check for a role's holder.
+type flakyHolder struct {
+	app.BootstrapStore
+	failed bool
+}
+
+func (s *flakyHolder) RoleHeld(ctx context.Context, roles []string) (bool, error) {
+	if !s.failed {
+		s.failed = true
+		return false, errors.New("the store went away")
+	}
+	return s.BootstrapStore.RoleHeld(ctx, roles)
+}
+
+// TestBootstrapHolderCheckFails: a failed holder check fails the run and invites nobody; a success
+// would end the job with no administrator.
+func TestBootstrapHolderCheckFails(t *testing.T) {
+	t.Parallel()
+	e := newBootEnv(t, bootOne)
+	e.bdeps.Store = &flakyHolder{BootstrapStore: e.bdeps.Store}
+	if err := e.run(t); err == nil || e.invited(t, bootOne) != 0 {
+		t.Fatalf("Run = %v; want a failure and nobody invited", err)
+	}
+	e.mustRun(t)
+	if n := e.invited(t, bootOne); n != 1 {
+		t.Errorf("invited %d times; want 1", n)
+	}
+}
+
+// TestBootstrapKeyHeld: an email whose account closed while its key is kept has no invitation, by a
+// replay or a reused key alike: the run fails, so the scheduler tries again, and invites once the
+// key has aged out.
+func TestBootstrapKeyHeld(t *testing.T) {
+	t.Parallel()
+	for name, roles := range map[string][]string{"replay": {"admin"}, "reused key": {"admin", "auditor"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newBootEnv(t, bootOne)
+			e.mustRun(t)
+			id := e.accountOf(t, bootOne)
+			e.exec(t, "UPDATE accounts SET status = 'deleted' WHERE id = ?", id)
+			e.exec(t, "UPDATE identifiers SET retired_at = now() WHERE account_id = ?", id)
+			e.age(t)
+			e.bopts.Roles = roles
+			before := tables(t, e.su)
+			if err := e.run(t); !errors.Is(err, app.ErrInvitationKeyHeld) || !strings.Contains(err.Error(), "line 1") {
+				t.Fatalf("Run = %v; want ErrInvitationKeyHeld on line 1", err)
+			}
+			if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+				t.Errorf("tables changed:\n%s", diff)
+			}
+			e.exec(t, "UPDATE idempotency_keys SET created_at = created_at - interval '25 hours'")
+			e.mustRun(t)
+			if n := e.invited(t, bootOne); n != 2 {
+				t.Errorf("invited %d times; want a second invitation", n)
+			}
+		})
+	}
+}
+
+// meetingStore lets nobody past its first two Invited until both leaders have found the email uninvited.
 type meetingStore struct {
 	app.BootstrapStore
 	ready *sync.WaitGroup
+	calls *atomic.Int32
 }
 
 func (s meetingStore) Invited(ctx context.Context, idType, value string, roles []string) (bool, error) {
 	got, err := s.BootstrapStore.Invited(ctx, idType, value, roles)
-	s.ready.Done()
-	s.ready.Wait()
+	if s.calls.Add(1) <= 2 {
+		s.ready.Done()
+		s.ready.Wait()
+	}
 	return got, err
 }
 
@@ -251,7 +324,7 @@ func TestBootstrapTwoLeaders(t *testing.T) {
 	e := newBootEnv(t, bootOne)
 	var ready, wg sync.WaitGroup
 	ready.Add(2)
-	e.bdeps.Store = meetingStore{e.bdeps.Store, &ready}
+	e.bdeps.Store = meetingStore{e.bdeps.Store, &ready, new(atomic.Int32)}
 	e.bdeps.Invitations = e.inv
 	b, err := app.NewBootstrap(e.bdeps, e.bopts)
 	if err != nil {
@@ -290,26 +363,18 @@ func TestBootstrapSendRefused(t *testing.T) {
 	}
 }
 
-// TestBootstrapSkips: an email another account holds verified, and one whose key served another
-// request, are logged by position and skipped; the run succeeds, since a retry changes nothing.
+// TestBootstrapSkips: an email another account holds verified is logged by its line and skipped;
+// the run succeeds, since a retry changes nothing.
 func TestBootstrapSkips(t *testing.T) {
 	t.Parallel()
-	e := newBootEnv(t, bootOne)
+	e := newBootEnv(t, bootTwo, bootOne)
 	e.registeredElsewhere(t, "email", bootTwo)
 	e.mustRun(t)
-	id := e.accountOf(t, bootOne)
-	e.exec(t, "UPDATE accounts SET status = 'deleted' WHERE id = ?", id)
-	e.exec(t, "UPDATE identifiers SET retired_at = now() WHERE account_id = ?", id)
-	e.bopts.Emails, e.bopts.Roles = []string{bootTwo, bootOne}, []string{"admin", "auditor"}
-	before := tables(t, e.su)
-	e.mustRun(t)
-	if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
-		t.Errorf("tables changed:\n%s", diff)
+	if one, two := e.invited(t, bootOne), e.invited(t, bootTwo); one != 1 || two != 0 {
+		t.Errorf("invited %d and %d times; want only the free address", one, two)
 	}
-	for _, want := range []string{"position=1 code=IDENTIFIER_TAKEN", "position=2 code=IDEMPOTENCY_KEY_REUSED"} {
-		if !strings.Contains(e.logs.String(), want) {
-			t.Errorf("the log has no %q", want)
-		}
+	if want := "line=1 code=IDENTIFIER_TAKEN"; !strings.Contains(e.logs.String(), want) {
+		t.Errorf("the log has no %q", want)
 	}
 	e.checkNoPersonal(t, bootOne, bootTwo)
 }
@@ -320,14 +385,18 @@ func TestNewBootstrapRefuses(t *testing.T) {
 	e := newBootEnv(t, bootOne)
 	e.bdeps.Invitations = e.inv
 	for name, edit := range map[string]func(*app.BootstrapDeps, *app.BootstrapOptions){
-		"Invitations": func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Invitations = nil },
-		"Store":       func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Store = nil },
-		"Index":       func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Index = nil },
-		"RequestHash": func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.RequestHash = nil },
-		"Logger":      func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Logger = nil },
-		"Emails":      func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Emails = nil },
-		"Roles":       func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Roles = nil },
-		"ClientID":    func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.ClientID = "" },
+		"Invitations":              func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Invitations = nil },
+		"Store":                    func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Store = nil },
+		"Index":                    func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Index = nil },
+		"RequestHash":              func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.RequestHash = nil },
+		"Logger":                   func(d *app.BootstrapDeps, _ *app.BootstrapOptions) { d.Logger = nil },
+		"Emails":                   func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Emails = nil },
+		"Roles":                    func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Roles = nil },
+		"ClientID":                 func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.ClientID = "" },
+		"with links":               func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.ClientID = "nolink" },
+		"catalogue":                func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Roles = []string{"root"} },
+		"does not allow":           func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Roles = []string{"admin", "member"} },
+		"line 1 is not normalised": func(_ *app.BootstrapDeps, o *app.BootstrapOptions) { o.Emails = bootEmails("Ada@Example.org") },
 	} {
 		d, o := e.bdeps, e.bopts
 		edit(&d, &o)
