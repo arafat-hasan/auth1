@@ -61,14 +61,14 @@ func (d MyTOTPDeps) missing() []string {
 // MyTOTPOptions are the settings of the account's own TOTP operations from configuration.
 type MyTOTPOptions struct {
 	TOTP    EnrolmentOptions
-	FlowTTL time.Duration // mfa.replacement_flow_ttl: how long a new authenticator may be confirmed
+	FlowTTL time.Duration // mfa.replacement_flow_ttl: how long a started replacement or enrolment may be confirmed
 }
 
 // MyTOTP is what a signed-in account does to its own TOTP factor: enable it (TDD-03 §4.2), replace
 // the authenticator (§5.2), regenerate the recovery codes (§5.3) and remove it (§5.4). Enabling it
 // when it is on, or replacing it or its codes when it is off, is MFA_STATE_INVALID. Enabling and
-// removing emit an event; the others do not change the account's state. No secret, URI, handle or code goes into an error, an audit entry or
-// a log (G-6).
+// removing emit an event; the others leave TOTP on, so consumers have nothing to act on. No secret,
+// URI, handle or code goes into an error, an audit entry or a log (G-6).
 type MyTOTP struct {
 	d   MyTOTPDeps
 	kit *totpKit

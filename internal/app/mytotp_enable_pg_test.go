@@ -250,7 +250,12 @@ func TestConfirmEnableNothingToConfirm(t *testing.T) {
 	_, err := e.confirmEnable(t, cur, flow.Secret("123456"))
 	checkDomainCode(t, "not started", err, domain.CodeChallengeClosed)
 	_, raw := e.enable(t, cur)
-	e.clock.Advance(replacementTTL + 2*time.Second)
+	// created_at is the database's time, not the fake clock's.
+	var started time.Time
+	if err := e.su.QueryRowContext(t.Context(), "SELECT created_at FROM totp_factors WHERE account_id = ?", e.plainID).Scan(&started); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Set(started.Add(replacementTTL))
 	_, err = e.confirmEnable(t, cur, e.code(raw, 0))
 	checkDomainCode(t, "started too long ago", err, domain.CodeChallengeClosed)
 	if row, _ := e.factorRow(t, e.plainID); row.Confirmed || e.failures(t, e.plainID) != 0 {
@@ -259,7 +264,7 @@ func TestConfirmEnableNothingToConfirm(t *testing.T) {
 	if a := e.last(t, enrolAction); a["code"] != string(domain.CodeChallengeClosed) || a["via"] != "self_service" {
 		t.Errorf("audit %v", a)
 	}
-	e.clock.Set(e.clock.Now().Add(-10 * time.Second))
+	e.clock.Set(started.Add(replacementTTL - time.Microsecond))
 	if _, err := e.confirmEnable(t, cur, e.code(raw, 0)); err != nil {
 		t.Errorf("just within the lifetime: %v", err)
 	}

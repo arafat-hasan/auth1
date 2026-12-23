@@ -118,7 +118,8 @@ type MFA struct {
 	RecoveryCodes   int           `koanf:"recovery_codes"`
 	AttemptsPerFlow int           `koanf:"attempts_per_flow"`
 	SignInFlowTTL   time.Duration `koanf:"sign_in_flow_ttl"`
-	// ReplacementFlowTTL is how long a started TOTP replacement may be confirmed (TDD-03 §5.2).
+	// ReplacementFlowTTL is how long a started TOTP replacement (TDD-03 §5.2) or self-service
+	// enrolment (§4.2) may be confirmed.
 	ReplacementFlowTTL time.Duration `koanf:"replacement_flow_ttl"`
 }
 

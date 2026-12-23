@@ -764,7 +764,7 @@ paths:
       tags: [Me]
       operationId: removeTotp
       summary: Turn TOTP off
-      description: 'Sensitive: needs the current password and a second factor. Erases the factor and the recovery codes, revokes every other session, sends a notice and emits `account.mfa_removed`. Idempotent: `204` when TOTP is already off. A client that requires MFA asks for enrolment at the next sign-in.'
+      description: 'Sensitive: needs the current password and a second factor. Erases the factor and the recovery codes, ends the open sign-ins waiting for a second step, revokes every other session, sends a notice and emits `account.mfa_removed`. Idempotent: `204` when TOTP is already off. A client that requires MFA asks for enrolment at the next sign-in.'
       security:
         - bearer: []
       requestBody:

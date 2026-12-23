@@ -207,7 +207,7 @@ func TestRemoveTOTPGoneMeanwhile(t *testing.T) {
 }
 
 // TestRemoveTOTPConcurrent: of two removals at once one erases. From one session both succeed;
-// from two, the other's session is revoked with the rest, or it finds TOTP off at once.
+// from two, the other's session is revoked with the rest.
 func TestRemoveTOTPConcurrent(t *testing.T) {
 	t.Parallel()
 	for _, same := range []bool{true, false} {
