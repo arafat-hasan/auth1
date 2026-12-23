@@ -201,10 +201,9 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 	types := slices.Sorted(maps.Keys(values))
 	var variants []string
 	for _, t := range types {
-		if _, err := r.d.Accounts.FindVerified(ctx, t, values[t]); err == nil {
-			return RegistrationStarted{}, r.fail(ctx, entry, op,
-				&domain.Error{Code: domain.CodeIdentifierTaken, Detail: "an identifier is taken"})
-		} else if !hasCode(err, domain.CodeNotFound) {
+		if err := r.notTaken(ctx, t, values[t], uuid.Nil); hasCode(err, domain.CodeIdentifierTaken) {
+			return RegistrationStarted{}, r.fail(ctx, entry, op, err)
+		} else if err != nil {
 			return RegistrationStarted{}, fmt.Errorf("%s: %w", op, err)
 		}
 		variants = append(variants, r.d.Registry.Variants(t, values[t])...)

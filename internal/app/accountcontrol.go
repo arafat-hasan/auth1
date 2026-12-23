@@ -255,10 +255,15 @@ func (c *AccountControl) revokeAll(ctx context.Context, w ServiceWrite, id uuid.
 		SessionsRevoked{AccountID: id, Reason: reason, Count: n, Actor: ServiceActor(w.Caller)})
 }
 
-// record reads the locked account's directory record, without identifiers, as the transaction will
-// leave it: call it after the last write and event.
+// record is lockedRecord on the use case's store.
 func (c *AccountControl) record(ctx context.Context, id uuid.UUID) (DirectoryRecord, error) {
-	recs, err := c.d.Records.Records(ctx, []uuid.UUID{id}, DirectoryQuery{IncludeDeleted: true})
+	return lockedRecord(ctx, c.d.Records, id)
+}
+
+// lockedRecord reads the locked account's directory record, without identifiers, as the
+// transaction will leave it: call it after the last write and event.
+func lockedRecord(ctx context.Context, store DirectoryStore, id uuid.UUID) (DirectoryRecord, error) {
+	recs, err := store.Records(ctx, []uuid.UUID{id}, DirectoryQuery{IncludeDeleted: true})
 	if err != nil {
 		return DirectoryRecord{}, err
 	}
