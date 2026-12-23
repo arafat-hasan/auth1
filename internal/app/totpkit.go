@@ -140,6 +140,23 @@ func (k *totpKit) recoveryCodes(accountID uuid.UUID) ([]string, []account.Recove
 // mfaChangeEnrolled is the notice_mfa_changed change of an enrolment (TDD-06 §7).
 const mfaChangeEnrolled = "enrolled"
 
+// eraseMFA erases the account's second factor (TDD-03 §5.4, §6): the TOTP factor, confirmed or not,
+// and every recovery code; and cancels, with reason, the open sign_in flows, which could no longer
+// pass their second step, and the open totp_replacement flows, so that no factor returns. The
+// caller holds the account lock and has locked no session yet (G-5); it revokes the sessions, sends
+// the notice and emits the event.
+func eraseMFA(ctx context.Context, accounts Accounts, flows Flows, accountID uuid.UUID, reason flow.CloseReason) error {
+	for _, kind := range []flow.Kind{flow.KindSignIn, flow.KindTOTPReplacement} {
+		if _, err := flows.CancelOpen(ctx, accountID, kind, reason); err != nil {
+			return err
+		}
+	}
+	if err := accounts.DeleteTOTP(ctx, accountID); err != nil {
+		return err
+	}
+	return accounts.DeleteRecoveryCodes(ctx, accountID)
+}
+
 // confirm confirms the account's unconfirmed factor, whose secret is given, with a first code
 // (TDD-03 §4), in the caller's transaction under its account lock: the factor is confirmed at the
 // code's step (I-19), codes become the recovery codes, and the notice and account.mfa_enrolled are

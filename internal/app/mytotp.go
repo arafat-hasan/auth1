@@ -17,6 +17,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/mfa"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // MyTOTPDeps are the ports the account's own TOTP operations use. Every field is required.
@@ -64,9 +65,9 @@ type MyTOTPOptions struct {
 }
 
 // MyTOTP is what a signed-in account does to its own TOTP factor: enable it (TDD-03 §4.2), replace
-// the authenticator (§5.2) and regenerate the recovery codes (§5.3). Enabling it when it is on, or
-// the others when it is off, is MFA_STATE_INVALID. Only enabling emits an event: the others do not
-// change the account's state. No secret, URI, handle or code goes into an error, an audit entry or
+// the authenticator (§5.2), regenerate the recovery codes (§5.3) and remove it (§5.4). Enabling it
+// when it is on, or replacing it or its codes when it is off, is MFA_STATE_INVALID. Enabling and
+// removing emit an event; the others do not change the account's state. No secret, URI, handle or code goes into an error, an audit entry or
 // a log (G-6).
 type MyTOTP struct {
 	d   MyTOTPDeps
@@ -95,12 +96,14 @@ const (
 	auditMFAEnrolStart    = "mfa.enrol_start"
 	auditMFAReplaceStart  = "mfa.replace_start"
 	auditMFAReplace       = "mfa.replace"
+	auditMFARemove        = "mfa.remove"
 	auditMFARecoveryCodes = "mfa.recovery_codes"
 )
 
 // The changes the notices of these operations name (TDD-06 §7).
 const (
 	mfaChangeReplaced        = "replaced"
+	mfaChangeRemoved         = "removed"
 	recoveryCodesRegenerated = "regenerated"
 )
 
@@ -507,4 +510,56 @@ func (m *MyTOTP) replaceCodes(ctx context.Context, a account.Account, batch uuid
 	}
 	return m.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeRecoveryCodes,
 		Variables: map[string]any{"change": recoveryCodesRegenerated, "remaining_codes": len(codes)}})
+}
+
+// errTOTPOff is what Remove's Require answers for an account without a confirmed TOTP factor. It is
+// no domain error, so it is neither audited nor answered: Remove turns it into its success.
+var errTOTPOff = errors.New("the account has no confirmed TOTP factor")
+
+// Remove reauthenticates the caller and turns TOTP off (TDD-03 §5.4, DELETE /v1/me/totp): one
+// transaction erases the factor and the recovery codes, cancels the open sign-ins and replacements,
+// revokes every session but the caller's (mfa_removed), sends the notice, emits account.mfa_removed
+// and audits. It is idempotent: with TOTP off, before the password is verified or by the time the
+// account is locked, it succeeds and writes nothing. A secret only started is left as it is.
+func (m *MyTOTP) Remove(ctx context.Context, cur CurrentSession, p ReauthProof, meta RequestMeta) error {
+	passed, err := m.d.Reauth.Password(ctx, ReauthRequest{Current: cur, Proof: p, Meta: meta,
+		Action: auditMFARemove, Require: func(hasTOTP bool) error {
+			if !hasTOTP {
+				return errTOTPOff
+			}
+			return nil
+		}})
+	if err == nil {
+		err = m.d.Reauth.Do(ctx, passed, m.remove)
+	}
+	if errors.Is(err, errTOTPOff) {
+		return nil
+	}
+	return err
+}
+
+// remove is Remove's operation, under Reauthentication.Do's account lock.
+func (m *MyTOTP) remove(ctx context.Context, in Reauthenticated) (answer, err error) {
+	id := in.Account.ID
+	// Flows before sessions (G-5).
+	if err := eraseMFA(ctx, m.d.Accounts, m.d.Flows, id, flow.CloseMFARemoved); err != nil {
+		return nil, err
+	}
+	revoked, err := m.d.Sessions.RevokeAllExcept(ctx, id, in.Current.SessionID, session.RevokeMFARemoved)
+	if err != nil {
+		return nil, err
+	}
+	skip, err := m.d.Notices.Send(ctx, in.Account, Notice{Purpose: message.NoticeMFAChanged,
+		Variables: map[string]any{"change": mfaChangeRemoved, "occurred_at": m.d.Clock.Now().Format(time.RFC3339)}})
+	if err != nil {
+		return nil, err
+	}
+	if err := m.d.Outbox.Event(ctx, EventMFARemoved, id, MFARemoved{AccountID: id, Actor: AccountActor(id)}); err != nil {
+		return nil, err
+	}
+	in.Details["sessions_revoked"] = revoked
+	if skip != "" {
+		in.Details["notice_skipped"] = string(skip)
+	}
+	return nil, nil
 }
