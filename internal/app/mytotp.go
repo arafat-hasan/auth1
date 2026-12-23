@@ -189,7 +189,13 @@ func (m *MyTOTP) ConfirmEnable(ctx context.Context, cur CurrentSession, cmd Conf
 	entry := AuditEntry{AccountID: cur.AccountID, ActorKind: ActorAccount, ActorID: cur.AccountID.String(),
 		Action: op, Outcome: OutcomeSuccess, ClientID: cur.ClientID, IP: cmd.Meta.IP,
 		Details: map[string]any{"via": MFAEnrolledViaSelfService}}
-	if err := m.precheck(ctx, cur, cmd.Meta, entry, op); err != nil {
+	if err := m.d.Reauth.checkOrigin(cur, cmd.Meta); err != nil {
+		return nil, refuse(ctx, m.d.Audit, m.d.Logger, entry, op, err)
+	}
+	if err := m.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.Meta.IP); err != nil {
+		return nil, err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	if err := m.checkAccount(ctx, cur, entry, op); err != nil {
 		return nil, err
 	}
 	shown, codes, err := m.kit.recoveryCodes(cur.AccountID)
@@ -224,19 +230,6 @@ func (m *MyTOTP) ConfirmEnable(ctx context.Context, cur CurrentSession, cmd Conf
 		return nil, err
 	}
 	return shown, nil
-}
-
-// precheck is what a confirmation checks before its transaction: L-12, not audited, the account's
-// status and L-11, whose refusals are, as entry. The Origin comes first.
-func (m *MyTOTP) precheck(ctx context.Context, cur CurrentSession, meta RequestMeta, entry AuditEntry, op string) error {
-	fail := func(err error) error { return refuse(ctx, m.d.Audit, m.d.Logger, entry, op, err) }
-	if err := m.d.Reauth.checkOrigin(cur, meta); err != nil {
-		return fail(err)
-	}
-	if err := m.d.Limits.CheckIP(ctx, RuleVerifyIP, meta.IP); err != nil {
-		return err // not audited: the per-IP limits bound the volume, not audit rows
-	}
-	return m.checkAccount(ctx, cur, entry, op)
 }
 
 // checkAccount refuses, on an unlocked read, an account without full access or at L-11.
