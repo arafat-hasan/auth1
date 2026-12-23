@@ -104,6 +104,30 @@ func TestChallengeLink(t *testing.T) {
 	}
 }
 
+// TestInvitationLink: an invitation carries its link and the display name, both as references
+// (TDD-06 §7), so the outbox holds neither the token nor the name (G-6).
+func TestInvitationLink(t *testing.T) {
+	t.Parallel()
+	m := newMessages(t, nil)
+	c := app.Challenge{ID: challengeID, Send: 1, ExpiresAt: expiresAt}
+	got, err := m.InvitationLink(c, accountID, "en-GB", app.ToIdentifier(identifierID, message.Email))
+	if err != nil {
+		t.Fatalf("InvitationLink = %v", err)
+	}
+	want := app.DeliveryRequest{
+		RequestID: challengeID.String() + ":1",
+		Type:      "auth.invitation_link",
+		Channel:   "email",
+		Locale:    "en-GB",
+		Recipient: app.IdentifierRef(identifierID),
+		Variables: map[string]any{"link": app.LinkRef(challengeID), "display_name": "auth1:display-name:" + accountID.String()},
+		Deadline:  &expiresAt,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("InvitationLink (-want +got):\n%s", diff)
+	}
+}
+
 func TestNotice(t *testing.T) {
 	t.Parallel()
 	m := newMessages(t, nil)
@@ -211,6 +235,14 @@ func TestBuildersRefuse(t *testing.T) {
 		},
 		"link by sms": func() error {
 			_, err := m.ChallengeLink(message.RegistrationResume, c, "en", sms)
+			return err
+		},
+		"invitation without its display name": func() error {
+			_, err := m.ChallengeLink(message.InvitationLink, c, "en", email)
+			return err
+		},
+		"invitation without an account": func() error {
+			_, err := m.InvitationLink(c, uuid.Nil, "en", email)
 			return err
 		},
 		"recipient a secret reference": func() error {

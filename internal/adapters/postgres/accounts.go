@@ -51,6 +51,9 @@ func (r *Accounts) Create(ctx context.Context, a account.NewAccount) error {
 	if !inTx(ctx) {
 		return fmt.Errorf("create account: %w", ErrNoTransaction)
 	}
+	if a.Password != nil && a.Password.Hash == "" {
+		return errors.New("create account: the password has no hash")
+	}
 	name, err := r.fc.Seal(app.NewPlace(tableAccounts, "display_name", a.ID), []byte(a.DisplayName))
 	if err != nil {
 		return fmt.Errorf("create account: %w", err)
@@ -67,8 +70,10 @@ func (r *Accounts) Create(ctx context.Context, a account.NewAccount) error {
 			return fmt.Errorf("create account: %w", err)
 		}
 	}
-	if err := r.SetPassword(ctx, a.ID, a.Password.Hash, a.Password.PepperKID); err != nil {
-		return fmt.Errorf("create account: %w", err)
+	if a.Password != nil {
+		if err := r.SetPassword(ctx, a.ID, a.Password.Hash, a.Password.PepperKID); err != nil {
+			return fmt.Errorf("create account: %w", err)
+		}
 	}
 	if err := r.SetRoles(ctx, a.ID, a.Roles, a.GrantedBy); err != nil {
 		return fmt.Errorf("create account: %w", err)

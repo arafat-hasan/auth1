@@ -202,7 +202,7 @@ func (e *mfaEnv) newAccount(t *testing.T, email string, totp bool) uuid.UUID {
 		return e.repo.Create(ctx, account.NewAccount{
 			ID: id, DisplayName: "Ada", Locale: "en-GB", RegisteredVia: "web",
 			Identifiers: []account.NewIdentifier{{ID: ids.New(), Type: "email", Value: email}},
-			Password:    account.PasswordCredential{Hash: "phc:" + mfaPassword, PepperKID: "1"},
+			Password:    &account.PasswordCredential{Hash: "phc:" + mfaPassword, PepperKID: "1"},
 			Roles:       []string{"member"}, GrantedBy: "system",
 		})
 	})

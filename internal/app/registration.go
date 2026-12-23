@@ -230,7 +230,7 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 	expires := now.Add(r.o.FlowTTL)
 	na := account.NewAccount{
 		ID: r.d.IDs.New(), DisplayName: cmd.DisplayName, Locale: cmd.Locale, RegisteredVia: cmd.ClientID,
-		Password: account.PasswordCredential{Hash: hash, PepperKID: kid},
+		Password: &account.PasswordCredential{Hash: hash, PepperKID: kid},
 	}
 	for _, t := range types {
 		na.Identifiers = append(na.Identifiers, account.NewIdentifier{ID: r.d.IDs.New(), Type: t, Value: values[t]})

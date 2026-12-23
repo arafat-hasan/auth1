@@ -73,6 +73,13 @@ func TestDeliveryRowsMatchContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inviteChallenge := app.Challenge{ID: uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7a8e"), Send: 1,
+		ExpiresAt: challenge.ExpiresAt}
+	invitation, err := msgs.InvitationLink(inviteChallenge, uuid.MustParse("0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7a8f"), "en",
+		app.ToIdentifier(identifier, message.Email))
+	if err != nil {
+		t.Fatal(err)
+	}
 	notice, err := msgs.Notice(message.NoticeRecoveryCodes, "en", app.ToIdentifier(identifier, message.Email),
 		map[string]any{"change": "used", "remaining_codes": 3})
 	if err != nil {
@@ -81,7 +88,7 @@ func TestDeliveryRowsMatchContract(t *testing.T) {
 	shapes := []struct {
 		name string
 		req  app.DeliveryRequest
-	}{{"code", code}, {"link", link}, {"notice", notice}}
+	}{{"code", code}, {"link", link}, {"invitation", invitation}, {"notice", notice}}
 
 	err = uow.Do(t.Context(), func(ctx context.Context) error {
 		for _, s := range shapes {
