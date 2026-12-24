@@ -37,10 +37,16 @@ type batch = func(ctx context.Context, olderThan time.Duration, limit int) (int,
 // purge runs fn once with room for every row, in a transaction, and checks how many it took.
 func (e *retentionEnv) purge(t *testing.T, fn batch, olderThan time.Duration, want int) {
 	t.Helper()
+	e.purgeN(t, fn, olderThan, 100, want)
+}
+
+// purgeN is purge with a limit.
+func (e *retentionEnv) purgeN(t *testing.T, fn batch, olderThan time.Duration, limit, want int) {
+	t.Helper()
 	var n int
 	e.do(t, func(ctx context.Context) error {
 		var err error
-		n, err = fn(ctx, olderThan, 100)
+		n, err = fn(ctx, olderThan, limit)
 		return err
 	})
 	if n != want {
@@ -202,14 +208,31 @@ func TestClaimWaitsForPurge(t *testing.T) {
 	purged, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		done <- e.uow.Do(context.Background(), func(ctx context.Context) error {
-			_, err := e.ret.PurgeIdempotencyKeys(ctx, day, 100)
+			n, err := e.ret.PurgeIdempotencyKeys(ctx, day, 100)
+			if n != 1 {
+				t.Errorf("the purge took %d keys, want 1", n)
+			}
 			close(purged)
 			<-release
 			return err
 		})
 	}()
 	<-purged
-	go func() { time.Sleep(200 * time.Millisecond); close(release) }()
+	go func() {
+		defer close(release)
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			var waiting bool
+			if err := e.su.QueryRowContext(context.Background(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+				t.Errorf("read waits: %v", err)
+				return
+			}
+			if waiting {
+				return
+			}
+		}
+		t.Error("the claim did not wait for the purge")
+	}()
 	e.keys.store(t, req, created) // fails the test unless it takes the key
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -220,12 +243,13 @@ func TestClaimWaitsForPurge(t *testing.T) {
 }
 
 // TestPurgeRacesClaims runs purges beside claims of the same old keys: every key is applied once
-// more, no more (I-9).
+// more, no more (I-9). It goes on until a purge has taken a key, or the race was not run.
 func TestPurgeRacesClaims(t *testing.T) {
 	t.Parallel()
 	e := retentionDB(t)
 	stop := make(chan struct{})
 	var purges sync.WaitGroup
+	var purged atomic.Int64
 	for range 2 {
 		purges.Go(func() {
 			for {
@@ -234,14 +258,16 @@ func TestPurgeRacesClaims(t *testing.T) {
 					return
 				default:
 				}
-				if _, err := e.ret.PurgeIdempotencyKeys(context.Background(), day, 100); err != nil {
+				n, err := e.ret.PurgeIdempotencyKeys(context.Background(), day, 100)
+				if err != nil {
 					t.Errorf("purge: %v", err)
 					return
 				}
+				purged.Add(int64(n))
 			}
 		})
 	}
-	for range 20 {
+	for i := 0; i < 20 || (purged.Load() == 0 && i < 200); i++ {
 		req := idemRequest("client:support", uuid.NewString(), "a")
 		e.oldKey(t, req)
 		var applied atomic.Int32
@@ -267,4 +293,7 @@ func TestPurgeRacesClaims(t *testing.T) {
 	}
 	close(stop)
 	purges.Wait()
+	if purged.Load() == 0 {
+		t.Error("no purge took a key")
+	}
 }

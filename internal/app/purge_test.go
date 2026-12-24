@@ -165,6 +165,30 @@ func TestPurgeFailureDoesNotStopOthers(t *testing.T) {
 	}
 }
 
+// TestPurgeLogsFailureBeforeCancel checks that a kind's failure is logged when it happens: a run
+// cancelled afterwards returns an error that the scheduler does not log.
+func TestPurgeLogsFailureBeforeCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	p, _, logs := newFakePurge(t, func(kind string, _ int) (int, error) {
+		switch kind {
+		case "accounts":
+			return 0, errors.New("boom")
+		case "outbox":
+			cancel()
+			return 0, ctx.Err()
+		}
+		return 0, nil
+	})
+	if err := p.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v, want context.Canceled", err)
+	}
+	got := logs.String()
+	if strings.Count(got, "level=ERROR") != 1 || !strings.Contains(got, "kind=accounts") || !strings.Contains(got, "error=boom") {
+		t.Errorf("logs %q, want the accounts' failure alone", got)
+	}
+}
+
 // TestPurgeStopsBetweenBatches checks that a run whose context ends, as it does when the lead is
 // lost, takes no other batch and is no success.
 func TestPurgeStopsBetweenBatches(t *testing.T) {

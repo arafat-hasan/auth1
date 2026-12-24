@@ -45,6 +45,12 @@ func TestValidateRetention(t *testing.T) {
 		{name: "outbox below the otp", change: set(func(c *Config) { c.OTP.TTL, c.Flows.PhoneChangeTTL = 8*day, 8*day }),
 			want: []string{"retention.published_outbox"}},
 		{name: "sessions below 90 days", change: set(func(c *Config) { c.Retention.RevokedSessions = 30 * day })},
+		{name: "wrong units", change: set(func(c *Config) {
+			c.Retention.AuditClientDetails, c.Retention.IdempotencyKeys = 90*time.Second, 24*time.Second
+		}), want: []string{"retention.audit_client_details", "retention.idempotency_keys"}},
+		{name: "at the least kept", change: set(func(c *Config) {
+			c.Retention.AuditClientDetails, c.Retention.IdempotencyKeys = day, time.Hour
+		})},
 		{name: "in development too", change: set(func(c *Config) {
 			c.App.Environment = EnvDevelopment
 			c.Retention.ClosedChallenges = time.Minute

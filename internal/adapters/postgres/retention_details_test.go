@@ -85,15 +85,23 @@ func TestClearSessionUserAgents(t *testing.T) {
 	t.Parallel()
 	e := retentionDB(t)
 	acc := e.flowAccount(t)
-	for name, used := range map[string]int{"unused": 91, "in use": 89} {
+	for name, s := range map[string]struct {
+		used         int // days ago
+		idle, revoke string
+	}{
+		"unused":  {91, "now() + interval '1 day'", "NULL"},
+		"expired": {91, "now() - interval '61 days'", "NULL"},
+		"revoked": {91, "now() + interval '1 day'", "now() - interval '5 days'"},
+		"in use":  {89, "now() + interval '1 day'", "NULL"},
+	} {
 		e.exec(t, `INSERT INTO sessions (id, account_id, client_id, amr, auth_time, user_agent, created_at, last_used_at,
-				idle_expires_at, absolute_expires_at)
+				idle_expires_at, absolute_expires_at, revoked_at)
 			VALUES (?, ?, 'web', '{pwd}', now(), ?, now() - interval '400 days', now() - ? * interval '1 day',
-				now() + interval '1 day', now() + interval '1 day')`, e.ids.New(), acc, name, used)
+				`+s.idle+`, now() + interval '1 day', `+s.revoke+`)`, e.ids.New(), acc, name, s.used)
 	}
 	const rest = `SELECT md5(string_agg((to_jsonb(s) - 'user_agent')::text, ',' ORDER BY id)) FROM sessions s`
 	before := e.strings(t, rest)
-	e.purge(t, e.ret.ClearSessionUserAgents, 90*day, 1)
-	e.check(t, "user agents", []string{"", "in use"}, "SELECT coalesce(user_agent, '') FROM sessions")
+	e.purge(t, e.ret.ClearSessionUserAgents, 90*day, 3)
+	e.check(t, "user agents", []string{"", "", "", "in use"}, "SELECT coalesce(user_agent, '') FROM sessions")
 	e.check(t, "the other columns", before, rest)
 }

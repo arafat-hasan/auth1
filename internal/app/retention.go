@@ -18,7 +18,8 @@ type retentionKind struct {
 
 // runRetention takes each kind in batches, a transaction each, until one comes back short, and
 // logs msg with the number of rows of each kind that had any. A kind that fails fails the run,
-// but the others still run; a context that ends stops the run after the batch in hand, and is no
+// but the others still run, and it is logged at once, since the scheduler drops the error of a run
+// that is cancelled later; a context that ends stops the run after the batch in hand, and is no
 // success.
 func runRetention(ctx context.Context, uow UnitOfWork, kinds []retentionKind, logger *slog.Logger, job, msg string) error {
 	var errs []error
@@ -43,6 +44,10 @@ func runRetention(ctx context.Context, uow UnitOfWork, kinds []retentionKind, lo
 			logger.LogAttrs(ctx, slog.LevelInfo, msg, slog.String("job", job), slog.String("kind", k.name), slog.Int("count", total))
 		}
 		if err != nil {
+			if ctx.Err() == nil {
+				logger.LogAttrs(ctx, slog.LevelError, "retention kind failed", slog.String("job", job), slog.String("kind", k.name),
+					slog.String("error", err.Error()))
+			}
 			errs = append(errs, fmt.Errorf("%s: %w", k.name, err))
 		}
 	}

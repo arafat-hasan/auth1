@@ -32,7 +32,9 @@ const (
 	successorErasureEvery = 30 * time.Second
 	purgeEvery            = time.Hour
 	detailClearingEvery   = time.Hour
-	auditPartitionsEvery  = 24 * time.Hour
+	// Hourly, though a partition is needed once a month: a run that fails, or that finds the lock
+	// still held by an instance that is stopping, is tried again only after the interval.
+	auditPartitionsEvery = time.Hour
 )
 
 // jobParts are what the jobs are built from.

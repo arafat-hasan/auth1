@@ -111,6 +111,18 @@ func TestPurgeExpiredAccounts(t *testing.T) {
 	}
 }
 
+// TestPurgeAccountsBatch checks that a batch of accounts takes at most its limit, oldest first.
+func TestPurgeAccountsBatch(t *testing.T) {
+	t.Parallel()
+	e := retentionDB(t)
+	ids := []uuid.UUID{e.expireNow(t, flow.KindRegistration), e.expireNow(t, flow.KindInvitation), e.expireNow(t, flow.KindRegistration)}
+	for i, days := range []time.Duration{8, 10, 9} {
+		e.age(t, ids[i], days*day)
+	}
+	e.purgeN(t, e.ret.PurgeExpiredAccounts, 7*day, 2, 2)
+	e.check(t, "accounts", sortedIDs(ids[0]), "SELECT id::text FROM accounts")
+}
+
 // TestPurgeClosedPendingAccount checks that an account a service closed while it was pending is
 // purged as an expired one is: one transaction cancels its flow and deletes it (TDD-02 §9).
 func TestPurgeClosedPendingAccount(t *testing.T) {

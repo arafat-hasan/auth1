@@ -63,7 +63,8 @@ func TestCreateAuditPartitions(t *testing.T) {
 
 // TestCreateAuditPartitionsLockTimeout checks that creating a partition, which locks auth_audit
 // against every audit write, gives up after 2 s behind a long transaction rather than queue every
-// request that audits behind itself, and that the timeout does not outlive the transaction.
+// request that audits behind itself, that the timeout does not outlive the transaction, and that a run
+// with no partition missing waits for nothing.
 func TestCreateAuditPartitionsLockTimeout(t *testing.T) {
 	t.Parallel()
 	e := retentionDB(t)
@@ -94,6 +95,20 @@ func TestCreateAuditPartitionsLockTimeout(t *testing.T) {
 	}
 	if n, err := e.partitions(t, 2); err != nil || n != 1 {
 		t.Errorf("the next run created %d, %v; want 1", n, err)
+	}
+	again, err := e.su.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = again.Rollback() }()
+	if _, err := again.ExecContext(t.Context(), "LOCK TABLE auth_audit IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.partitions(t, 2); err != nil || n != 0 {
+		t.Errorf("none missing, behind a lock: %d, %v; want 0 and no wait", n, err)
+	}
+	if err := again.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 	var timeouts []string
 	conns := make([]interface{ Close() error }, 0, 12)

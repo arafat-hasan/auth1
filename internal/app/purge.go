@@ -12,7 +12,7 @@ import (
 const PurgeJob = "purge"
 
 // The horizons that are fixed in the design rather than configured (TDD-01 §5), and the rows per
-// batch: fewer for a row whose children multiply.
+// batch, not counting those that reference them: fewer accounts and sessions, which have the most.
 const (
 	throttleRetention  = 90 * 24 * time.Hour
 	smsBudgetRetention = 30 * 24 * time.Hour
@@ -22,7 +22,7 @@ const (
 )
 
 // PurgeStore deletes what is past retention. Each method takes one batch: at most limit rows
-// older than olderThan by the store's own clock, returning how many; it waits for no row that
+// older than olderThan by the store's own clock, returning how many; it skips a due row that
 // another transaction holds. Purge calls each in a transaction of its own.
 type PurgeStore interface {
 	// PurgeExpiredAccounts deletes the accounts deleted while pending, and what references them.
@@ -43,7 +43,8 @@ type PurgeStore interface {
 	PurgeSMSBudget(ctx context.Context, olderThan time.Duration, limit int) (int, error)
 }
 
-// PurgeWindows are the configured horizons (retention.*).
+// PurgeWindows are the configured horizons (retention.*). That each outlasts what reads the rows is
+// config.Validate's to check (TDD-08 §3.1).
 type PurgeWindows struct {
 	ExpiredRegistrations time.Duration
 	ClosedChallenges     time.Duration // flows too

@@ -10,10 +10,10 @@ import (
 )
 
 // Retention deletes and clears the rows past the horizons of TDD-01 §5, for the purge and
-// detail-clearing jobs. Each method takes one batch: at most limit rows older than olderThan by
+// detail-clearing jobs, and creates the audit partitions. Each purge or clearing takes one batch: at most limit rows older than olderThan by
 // the database's now(), oldest first, and returns how many; a batch shorter than limit is the
-// last for now. Rows are taken FOR UPDATE SKIP LOCKED, so a batch never waits for a request, and
-// a row that one holds is left for a later run.
+// last for now. Rows are taken FOR UPDATE SKIP LOCKED, so a batch never waits for a request
+// that holds one, and leaves it for a later run.
 type Retention struct {
 	db *bun.DB
 }
@@ -124,6 +124,19 @@ const lockDueFlows = "SELECT f.id FROM flows f WHERE " + flowIsClosed + " AND " 
 		OR (SELECT ` + pendingMark + ` IS NOT TRUE FROM accounts a WHERE a.id = f.account_id))
 	ORDER BY ` + flowClosedAt + " LIMIT ? FOR UPDATE OF f SKIP LOCKED"
 
+// purgeLockTimeout bounds the wait of PurgeFlows and PurgeExpiredAccounts for a child row, which they
+// lock without skipping while they hold its parents: a stuck transaction fails the run, which is
+// seen and tried again, rather than block it for ever.
+const purgeLockTimeout = "5s"
+
+// setLockTimeout bounds every lock wait in the rest of the transaction.
+func setLockTimeout(ctx context.Context, tx bun.Tx, timeout string) error {
+	if _, err := tx.ExecContext(ctx, "SET LOCAL lock_timeout = '"+timeout+"'"); err != nil {
+		return fmt.Errorf("lock timeout: %w", err)
+	}
+	return nil
+}
+
 // PurgeChallenges deletes the challenges closed before the horizon, with their sends. It keeps
 // those of an open flow, which still reads them: a resend needs the last one, expired or not
 // (TDD-01 §5). A flow never reopens, so the unlocked read of it is safe.
@@ -150,6 +163,9 @@ func (r *Retention) PurgeFlows(ctx context.Context, olderThan time.Duration, lim
 	t := txFrom(ctx)
 	if t == nil {
 		return 0, fmt.Errorf("%s: %w", op, ErrNoTransaction)
+	}
+	if err := setLockTimeout(ctx, t.tx, purgeLockTimeout); err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
 	}
 	flows, err := lockIDs(ctx, t.tx, lockDueFlows, micros(olderThan), limit)
 	if err != nil {
@@ -216,6 +232,9 @@ func (r *Retention) PurgeExpiredAccounts(ctx context.Context, olderThan time.Dur
 	t := txFrom(ctx)
 	if t == nil {
 		return 0, fmt.Errorf("%s: %w", op, ErrNoTransaction)
+	}
+	if err := setLockTimeout(ctx, t.tx, purgeLockTimeout); err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
 	}
 	accounts, err := lockIDs(ctx, t.tx, lockDueAccounts, micros(olderThan), limit)
 	if err != nil {
@@ -295,8 +314,8 @@ func (r *Retention) CreateAuditPartitions(ctx context.Context, months int) (int,
 	if t == nil {
 		return 0, fmt.Errorf("%s: %w", op, ErrNoTransaction)
 	}
-	if _, err := t.tx.ExecContext(ctx, "SET LOCAL lock_timeout = '"+partitionLockTimeout+"'"); err != nil {
-		return 0, fmt.Errorf("%s: lock timeout: %w", op, err)
+	if err := setLockTimeout(ctx, t.tx, partitionLockTimeout); err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
 	}
 	var n int
 	if err := t.tx.QueryRowContext(ctx, "SELECT auth_audit_create_partitions(?)", months).Scan(&n); err != nil {

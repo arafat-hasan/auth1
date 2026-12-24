@@ -12,7 +12,7 @@ const AuditPartitionsJob = "audit-partitions"
 
 // auditPartitionsAhead is how many months after this one have a partition. An audit row with no
 // partition cannot be written, and the request it belongs to then fails, so the job has a month or
-// more of daily runs to recover from a failure.
+// more of hourly runs to recover from a failure.
 const auditPartitionsAhead = 2
 
 // PartitionStore creates the monthly partitions of the audit table.

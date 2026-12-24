@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
@@ -117,6 +118,67 @@ func TestPurgeSessions(t *testing.T) {
 	e.check(t, "sessions", want, "SELECT user_agent FROM sessions")
 	e.check(t, "sessions with 3 tokens", want, `SELECT s.user_agent FROM refresh_tokens r LEFT JOIN sessions s ON s.id = r.session_id
 		GROUP BY s.user_agent HAVING count(*) = 3`)
+}
+
+// TestPurgeFlowsBatch checks that a batch of flows takes at most its limit, oldest first.
+func TestPurgeFlowsBatch(t *testing.T) {
+	t.Parallel()
+	e := retentionDB(t)
+	acc := e.flowAccount(t)
+	newest := e.seedFlow(t, acc, flow.KindSignIn, "completed_at = now() - interval '31 days'")
+	e.seedFlow(t, acc, flow.KindSignIn, "cancelled_at = now() - interval '33 days', close_reason = 'expired'")
+	e.seedFlow(t, acc, flow.KindSignIn, "completed_at = now() - interval '32 days'")
+	e.purgeN(t, e.ret.PurgeFlows, 30*day, 2, 2)
+	e.check(t, "flows", sortedIDs(newest), "SELECT id::text FROM flows")
+}
+
+// TestPurgeFlowsLocks checks that the purge of flows skips a flow that a request holds, and gives up
+// on a challenge held for longer than its lock timeout, deleting nothing.
+func TestPurgeFlowsLocks(t *testing.T) {
+	t.Parallel()
+	e := retentionDB(t)
+	acc := e.flowAccount(t)
+	held := e.seedFlow(t, acc, flow.KindSignIn, "completed_at = now() - interval '32 days'")
+	hold := func(query string) (release func()) {
+		t.Helper()
+		tx, err := e.su.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(t.Context(), query, held); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = tx.Rollback() }
+	}
+	purge := func() (n int, err error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		err = e.uow.Do(ctx, func(ctx context.Context) error {
+			var err error
+			n, err = e.ret.PurgeFlows(ctx, 30*day, 100)
+			return err
+		})
+		return n, err
+	}
+
+	release := hold("SELECT 1 FROM flows WHERE id = ? FOR UPDATE")
+	defer release()
+	e.seedFlow(t, acc, flow.KindSignIn, "completed_at = now() - interval '31 days'")
+	if n, err := purge(); err != nil || n != 1 {
+		t.Errorf("purge beside a held flow = %d, %v; want the other one, at once", n, err)
+	}
+	e.check(t, "flows", sortedIDs(held), "SELECT id::text FROM flows")
+	release()
+
+	release = hold("SELECT 1 FROM challenges WHERE flow_id = ? FOR UPDATE")
+	defer release()
+	var pg *pgconn.PgError
+	if _, err := purge(); !errors.As(err, &pg) || pg.Code != "55P03" {
+		t.Errorf("purge beside a held challenge: %v, want lock_not_available", err)
+	}
+	e.check(t, "flows", sortedIDs(held), "SELECT id::text FROM flows")
+	release()
+	e.purge(t, e.ret.PurgeFlows, 30*day, 1)
 }
 
 // TestPurgeSkipsLockedSession checks that a purge does not wait for a request that holds the
