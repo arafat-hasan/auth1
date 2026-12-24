@@ -25,12 +25,13 @@ import (
 // step wrongly: it is a fault, never an answer.
 var ErrMFANotPassed = errors.New("sign-in: the second factor is required (I-16)")
 
-// ErrCompletionMismatch is Complete's refusal of a flow that is not a sign_in flow of the
-// completion's account and client: a fault in the caller, never an answer.
+// ErrCompletionMismatch is the refusal, by Complete and AfterFirstFactor, of a flow that is not a
+// sign_in flow of the account on the client, and by AfterFirstFactor of one not at first_factor by
+// the factor that passed, or of a code without its flow: a fault in the caller, never an answer.
 var ErrCompletionMismatch = errors.New("sign-in: the flow is not this account's sign-in on this client")
 
 // Completion is a sign-in to complete (TDD-02 §5.3): the account, locked by the caller in this
-// transaction; the client; the sign_in flow, locked, or nil when there was no second step; the
+// transaction; the client; the sign_in flow, locked, or nil when none was opened (a password with no second step); the
 // factors passed; the device of a valid device cookie, presented now or kept in the flow, or nil.
 type Completion struct {
 	Account   account.Account

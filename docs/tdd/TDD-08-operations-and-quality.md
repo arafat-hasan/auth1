@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.7 |
-| Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.19: D-1, D-18, D-19, §6, §13, §14, §15 |
+| Version | 0.8 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.21: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -259,6 +259,9 @@ telemetry:
 - zero for the `limit` or `window` of a `rate_limits` window (every key but `sign_in_failures` and
   `sms_budget_per_hour`), where a zero limit would refuse every request and a zero window would
   count none. This applies in every environment;
+- with a client that has `otp` in its `first_factors`, an `mfa.sign_in_flow_ttl` below `otp.ttl`, so that
+  the flow would end before its code; or no identifier type with `sign_in: true` that the client's
+  `otp_channel` reaches, so that nobody could use it. These apply in every environment;
 - a `flows.phone_change_ttl` below `otp.ttl`: the change would end before its first code; or, with
   an email type and `identifier_changes.confirm_old_email: required`, a `rate_limits.send_ip.limit`
   of 1: an email change counts two sends (TDD-02 §7.1), so every one would be refused. These apply

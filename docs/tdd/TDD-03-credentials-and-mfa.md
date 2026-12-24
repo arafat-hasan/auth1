@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.3 |
+| Version | 0.4 |
 | Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.20: D-7, D-8, D-9, D-10, I-16 … I-19 |
+| SDD | [design.md](../design.md) 0.21: D-7, D-8, D-9, D-10, I-16 … I-19 |
 | Owner | Arafat Hasan |
 
 Passwords, the optional TOTP factor, recovery codes, enrolment (forced and self-service), removal,
@@ -63,7 +63,7 @@ CPU, with `max_concurrent × memory` within the pod's memory limit plus headroom
 3. `[tx]`:
    - verify the second factor (§5.1), then answer a rejected policy, rolling back;
    - store the hash and `changed_at`;
-   - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
+   - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): one may have passed the old password;
    - revoke every session except the current one;
    - send the `notice_password_changed` notice with `how: changed`;
    - emit `account.password_changed`.
@@ -113,8 +113,9 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 �
 
 ### 3.3 Failures
 
-- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, forced enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
+- Every wrong code increments the flow's `attempts` when there is a flow (a sign-in's second step, reset, forced enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
 - Every wrong code also counts in `accounts.factor_failures` (TDD-07 §3). While that is at its limit, verification is refused with `RATE_LIMITED` before any code is checked.
+- The code of an OTP sign-in's **first** step counts in neither (TDD-02 §2.2 step 4).
 - A correct code never resets `factor_failures`. The counter's window does that.
 
 ### 3.4 The second step of sign-in
@@ -127,6 +128,10 @@ invitation completion (TDD-02 §3, §8), in this order:
 | Has a confirmed TOTP | any | `202 MFA_REQUIRED`; the `sign_in` flow moves to step `second_factor` |
 | Has none | `required` | `202 MFA_ENROLMENT_REQUIRED`; the flow moves to step `enrolment` (§4.1) |
 | Has none | `optional` | Complete the sign-in at once (TDD-02 §5.3); `200` with the tokens |
+
+A password sign-in opens its flow at that step. An OTP sign-in has one already, at `first_factor`: it
+moves to the step under a **new handle**, so the handle given before any factor passed never works
+after one, and keeps its `expires_at`.
 
 **Completing it.** `POST /v1/sessions/mfa` (`handle`, `second_factor`). The flow must be a
 `sign_in` at step `second_factor`. Verify (§3.1, §3.2), then complete the sign-in (TDD-02 §5.3).
@@ -229,7 +234,7 @@ increments (TDD-06 §2).
 2. Reauthenticate.
 3. `[tx]`:
    - delete the `totp_factors` row and every recovery code;
-   - cancel open `sign_in` and `totp_replacement` flows (`mfa_removed`): a sign-in waiting for the second factor could no longer pass, and the next one is decided afresh (§3.4);
+   - cancel open `sign_in` and `totp_replacement` flows (`mfa_removed`): a sign-in waiting for the second factor could no longer pass, one waiting for its code ends too, and the next one is decided afresh (§3.4);
    - revoke every session except the current one (`mfa_removed`);
    - send the `notice_mfa_changed` notice (`change: removed`);
    - emit `account.mfa_removed`.

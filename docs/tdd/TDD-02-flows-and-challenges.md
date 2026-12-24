@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
+| Version | 0.6 |
 | Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.20: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| SDD | [design.md](../design.md) 0.21: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The
@@ -36,7 +36,7 @@ here match `api/openapi.yaml`, which is the final word on shapes.
 - **Opening** a flow draws a 256-bit handle (base64url, 43 characters) and stores its SHA-256.
 - **Opening a flow of the same kind** for the same account cancels the previous open one (`close_reason = 'replaced'`, or `expired` when it is past `expires_at` and the expiry job (§2.5) has not closed it yet), except `sign_in`, where several may be open (several devices).
 - **Finding** a flow: `SELECT … FROM flows WHERE id = $1 AND handle_hash = sha256($2) AND completed_at IS NULL AND cancelled_at IS NULL AND expires_at > now() FOR UPDATE`. No match answers `CHALLENGE_CLOSED`; the answer is the same for an unknown id, a wrong handle and an expired flow.
-- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`, `identifier_taken`, `mfa_removed`, `mfa_reset`), and closes the flow's open challenges (§2.3).
+- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`, `identifier_taken`, `mfa_removed`, `mfa_reset`, `identifier_changed`), and closes the flow's open challenges (§2.3).
 
 The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) are in TDD-01 §4.
 
@@ -51,8 +51,8 @@ The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) 
 **Verifying** an OTP:
 1. Compute the MAC of the input and compare it in constant time with `secret_mac`.
 2. Under the challenge row lock, increment `attempts` with `UPDATE … SET attempts = attempts + 1 WHERE id = $1 AND closed_at IS NULL AND attempts < max_attempts RETURNING attempts` (I-4).
-3. On a wrong code, answer `CODE_INVALID` with `attempts_left`. At `max_attempts`, close the challenge (`exhausted`: no reason is stored; a challenge closed unconsumed with `attempts = max_attempts` is exhausted) and answer `CHALLENGE_CLOSED`.
-4. For a resume code (§4), a reset step-up code (§6) and a phone-change code (§7.3), count the wrong code against the account's second-factor failures too (L-11, TDD-07 §3). A code of `/v1/registrations/{flowId}/verify` does not count there: its challenge's attempts and L-12 bound it.
+3. On a wrong code, answer `CODE_INVALID` with `attempts_left`. At `max_attempts`, close the challenge (`exhausted`: no reason is stored; a challenge closed unconsumed with `attempts = max_attempts` is exhausted) and answer `CHALLENGE_CLOSED`. A resume code (§4) and a sign-in code (§5.2) answer `CODE_INVALID` without `attempts_left` in every such case.
+4. For a resume code (§4), a reset step-up code (§6) and a phone-change code (§7.3), count the wrong code against the account's second-factor failures too (L-11, TDD-07 §3). A code of `/v1/registrations/{flowId}/verify` does not count there: its challenge's attempts and L-12 bound it. Nor does a sign-in code (§5.2): anyone who knows an address can ask for one, so counting it would let a stranger lock the owner's second factor, and refusing it with `RATE_LIMITED` would tell that the account exists. Its challenge's attempts, L-7, L-9 and L-12 bound it.
 
 A **link token** is found by `secret_mac = sha256(token)` through the unique index, so there is no attempt counter: a wrong token simply matches nothing.
 
@@ -208,13 +208,29 @@ On success, in the same transaction:
 
 Only for clients with `otp` in `first_factors`, and identifier types with `sign_in: true`.
 
-1. `POST /v1/sessions/otp` (`client_id`, `identifier`). Always `202` with a `handle`.
-   - If a verified, current identifier matches an account that may sign in, `[tx]`: open a `sign_in` flow (`first_factor` = `sms` or `email`, `step = first_factor`) with one `sign_in` challenge, sent.
-   - Otherwise the handle is random and matches nothing.
-2. `POST /v1/sessions/otp/verify` (`handle`, `code`). A handle that matches nothing answers `CODE_INVALID` without `attempts_left`, and so does a wrong code. On success the second step is decided as in §5.1 step 9: `202 MFA_REQUIRED`, `202 MFA_ENROLMENT_REQUIRED`, or `200` with the tokens.
+1. **Request.** `POST /v1/sessions/otp` (`client_id`, `identifier`).
+   1. The client exists (`VALIDATION_FAILED` on `client_id`, `unknown`), admits the `Origin`, and has `otp` in its `first_factors` (`client_id`, `not_allowed`). The type is a sign-in type reached by the client's `otp_channel` (`identifier.type`, `not_allowed`).
+   2. Check the per-IP sign-in window (L-2), then the per-IP send window (L-8). Both answer `RATE_LIMITED`: they are checked before any lookup, so they say nothing about the account.
+   3. From here the answer is always `202` with a `handle` and `expires_at`, when the code stops working (`otp.ttl` from now). Both are made before the lookup.
+   4. If a verified, current identifier matches an account that may sign in on the client (its status and roles, §5.1 steps 6–7), `[tx]`: open a `sign_in` flow (`first_factor` = `sms` or `email`, `step = first_factor`) with one `sign_in` challenge by `sms_otp` or `email_code`, sent.
+   5. Otherwise, or when L-7 or L-9 refuses the send, nothing is opened or sent, and the handle matches nothing. A sign-in already in progress stays as it was, whoever asked again. The client cannot tell that its request was refused, so it keeps the handle of the last code the person received until that handle's `expires_at`: only that one goes with the code.
+2. **Verify.** `POST /v1/sessions/otp/verify` (`handle`, `code`), after L-12.
+   - The flow must be a `sign_in` at `first_factor`, whose client admits the `Origin`. `[tx]` Lock the account, the flow and the challenge, and try the code (§2.2); a wrong try commits. The challenge's identifier must still be the account's, verified and current; otherwise the code is spent.
+   - **Every miss gives one answer**, `CODE_INVALID` without `attempts_left`: a wrong, exhausted, expired or used code, an unknown handle, one of another step or kind, an `Origin` the flow's client does not admit, an identifier or an account no longer there. The audit's `failed` says which: `handle`, `client`, `step`, `origin`, `code`, `closed`, `identifier` or `account`.
+   - On the right code, in the same transaction, the status and the roles are decided again (§5.1 steps 6–7): `ACCOUNT_RESTRICTED` or `ROLE_NOT_PERMITTED` rolls back, and only somebody with the code sees it. Then the second step is decided as in §5.1 step 9. The flow moves to it **under a new handle**, keeping its `expires_at`: `202 MFA_REQUIRED` or `202 MFA_ENROLMENT_REQUIRED`. With no second step the sign-in completes (§5.3) and answers `200` with the tokens.
+   - The device cookie goes on the flow or the session, as in §5.1. A code sign-in neither waits for the password throttle (L-3) nor resets it.
 
-Enumeration through this path is no worse than through registration, which already reveals verified
-identifiers. The per-IP and per-value limits bound it.
+**Telling accounts apart.** Whether or not it sends, a request for a value that normalises takes the
+per-address lock and counts the address's sends (I-21), and every request past the per-IP limits is
+audited; a verification computes one MAC, whether or not the handle is known. *(guideline)* A hit still does more work than a miss: it writes the flow, the challenge and
+the delivery row. The answers are kept the same, not the timing. Registration already reveals
+verified identifiers, and the per-IP limits bound the number of samples.
+
+**Accepted risk: blocked sends.** Anyone who knows an address can ask for codes to it. Five requests an
+hour use up its sends (L-7), and three wrong codes start the 15-minute pause (L-9); both hold for every
+message with a code or a link to that address. Its owner's reset (§6) then answers `202` and sends
+nothing, as do their own requests for a code; for a phone, the reset's SMS step-up is refused. The
+password sign-in is untouched. L-8 and L-12 slow a single source only.
 
 ### 5.3 Second factor and completion
 
@@ -245,7 +261,7 @@ after the first factor alone or after the second:
       - decide the proof again; a different one is `CHALLENGE_CLOSED`;
       - store the hash;
       - consume the challenge and complete the flow;
-      - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
+      - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): one may have passed the old password;
       - revoke every session and clear the sign-in throttles (TDD-07 §4);
       - leave the status and the TOTP factor unchanged;
       - send the `notice_password_changed` notice with `how: reset` (TDD-06 §7);
@@ -273,6 +289,7 @@ Otherwise the answer is `CHALLENGE_CLOSED` and nothing is written. The answer's 
 whether the change applied. When the flow's requirement is met, in the same transaction:
 - retire the old identifier, if any;
 - insert the new one, current and verified;
+- cancel the account's open `sign_in` flows (`identifier_changed`): one may have passed a code sent to the old identifier;
 - complete the flow;
 - send the `identifier_changed` notice to the **old** address (resolved as retired, TDD-06 §7);
 - emit `account.identifier_changed`, without `previous_identifier_id` when there was no old one.
@@ -315,6 +332,7 @@ and neither support nor the person has both. A person who lost a phone signs in 
    - answer `202` with `flow_id`, `handle` and `expires_at`.
 2. `POST /v1/me/phone-changes/{flowId}/verify` (`handle`, `code`), with a full session of the flow's account, any of them; another account's flow is `CHALLENGE_CLOSED`. L-11 is checked before the code. A wrong code counts on the challenge (I-4), the flow (L-10) and the account (L-11). On success, `[tx]`:
    - retire the old phone, if any, and insert the new one, verified. A lost race ends as in §7.1;
+   - cancel the open `sign_in` flows, as in §7.1;
    - complete the flow;
    - send the account's email the `identifier_changed` notice (the old phone, when the deployment has no email type);
    - emit `account.identifier_changed`.
@@ -397,6 +415,8 @@ notice is sent: the product decides how to tell the person.
 | Accept | `VALIDATION_FAILED`, `CHALLENGE_CLOSED`, `IDENTIFIER_NOT_ALLOWED`, `IDENTIFIER_TAKEN`, `PASSWORD_REJECTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Support change | `VALIDATION_FAILED`, `NOT_FOUND`, `STATUS_TRANSITION_INVALID`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `IDEMPOTENCY_KEY_REUSED`, `RESEND_TOO_SOON`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Sign in | `INVALID_CREDENTIALS`, `SIGN_IN_DELAYED`, `REGISTRATION_INCOMPLETE`, `ACCOUNT_RESTRICTED`, `ROLE_NOT_PERMITTED`, `RATE_LIMITED`, `UNAVAILABLE` |
+| Request a sign-in code | `VALIDATION_FAILED`, `RATE_LIMITED`, `UNAVAILABLE` |
+| Verify a sign-in code | `CODE_INVALID`, `ACCOUNT_RESTRICTED`, `ROLE_NOT_PERMITTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Reset | `CHALLENGE_CLOSED`, `CODE_INVALID`, `PASSWORD_REJECTED`, `RATE_LIMITED` |
 | Changes | `VALIDATION_FAILED`, `REAUTHENTICATION_REQUIRED`, `ACCOUNT_RESTRICTED`, `SIGN_IN_DELAYED`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `CODE_INVALID`, `CHALLENGE_CLOSED`, `RESEND_TOO_SOON`, `RATE_LIMITED` |
 

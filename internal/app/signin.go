@@ -19,6 +19,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
 // SignInClient is what sign-in needs of a configured client (SDD D-6).
@@ -26,9 +27,10 @@ type SignInClient struct {
 	ID            string
 	Audience      string
 	AllowedRoles  []string
-	Password      bool // password is in first_factors
-	MFARequired   bool // mfa: required
-	BodyTransport bool // refresh_transport: body (a native client)
+	Password      bool            // password is in first_factors
+	OTP           message.Channel // otp_channel when otp is in first_factors, else empty
+	MFARequired   bool            // mfa: required
+	BodyTransport bool            // refresh_transport: body (a native client)
 }
 
 // SignInOptions are the sign-in settings from configuration.
@@ -55,6 +57,7 @@ type SignInDeps struct {
 	UnitOfWork UnitOfWork
 	Accounts   Accounts
 	Flows      Flows
+	Challenges *Challenges // of the sign-in codes
 	Sessions   Sessions
 	Throttles  SignInThrottles
 	Notices    *Notices
@@ -65,6 +68,7 @@ type SignInDeps struct {
 	Access     AccessIssuer
 	Devices    *DeviceCookies
 	Factors    *SecondFactor
+	MAC        MAC // of the sign-in codes
 	IDs        IDGenerator
 	Clock      Clock
 	Rand       io.Reader // crypto/rand.Reader outside tests
@@ -78,9 +82,10 @@ func (d SignInDeps) missing() []string {
 		nil  bool
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
-		{"Sessions", d.Sessions == nil}, {"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil},
+		{"Challenges", d.Challenges == nil}, {"Sessions", d.Sessions == nil}, {"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil},
 		{"Audit", d.Audit == nil}, {"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil},
 		{"Limits", d.Limits == nil}, {"Access", d.Access == nil}, {"Devices", d.Devices == nil}, {"Factors", d.Factors == nil},
+		{"MAC", d.MAC == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	}
 	var out []string
@@ -92,11 +97,11 @@ func (d SignInDeps) missing() []string {
 	return out
 }
 
-// SignIn is the password sign-in (TDD-02 §5.1) and the completion of every sign-in (§5.3). The
-// password is verified, and rehashed, outside any transaction (G-4); then one transaction locks
-// the account, decides again on what it reads under the lock, and opens the sign_in flow of a
-// second step or completes the sign-in. No identifier value, password, handle, token or cookie
-// goes into an error, an event or an audit entry (G-6).
+// SignIn is the password sign-in (TDD-02 §5.1), the sign-in by code (§5.2) and the completion of
+// every sign-in (§5.3). The password is verified, and rehashed, outside any transaction (G-4);
+// then one transaction locks the account, decides again on what it reads under the lock, and opens
+// the sign_in flow of a second step or completes the sign-in. No identifier value, password, code,
+// handle, token or cookie goes into an error, an event or an audit entry (G-6).
 type SignIn struct {
 	d SignInDeps
 	o SignInOptions
@@ -110,6 +115,11 @@ func NewSignIn(d SignInDeps, o SignInOptions) (*SignIn, error) {
 	}
 	if o.FlowTTL <= 0 || o.IdleTTL <= 0 || o.AbsoluteTTL <= 0 || o.KnownDeviceWindow <= 0 {
 		return nil, errors.New("sign-in: the flow, refresh and known-device lifetimes must be above 0")
+	}
+	for _, c := range o.Clients {
+		if c.OTP != "" && d.Challenges.OTPTTL() > o.FlowTTL {
+			return nil, errors.New("sign-in: the flow lifetime must not be below the code's")
+		}
 	}
 	if t := o.Throttle; t.Threshold < 1 || t.FirstDelay <= 0 || t.MaxDelay < t.FirstDelay {
 		return nil, errors.New("sign-in: the failure throttle needs a threshold of at least 1 and 0 < first delay ≤ max delay")
@@ -317,21 +327,30 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (SignInResult
 // the device's when the account knows it, else untrusted (TDD-07 §4). A native client's cookie
 // is ignored.
 func (s *SignIn) bucket(ctx context.Context, c SignInClient, accountID uuid.UUID, cookie string) (*uuid.UUID, account.Bucket, error) {
-	if c.BodyTransport || cookie == "" {
+	id := s.device(c, cookie)
+	if id == nil {
 		return nil, account.UntrustedBucket, nil
 	}
-	id, ok := s.d.Devices.Parse(cookie)
-	if !ok {
-		return nil, account.UntrustedBucket, nil
-	}
-	known, err := s.d.Throttles.KnownDevice(ctx, accountID, id, s.o.KnownDeviceWindow)
+	known, err := s.d.Throttles.KnownDevice(ctx, accountID, *id, s.o.KnownDeviceWindow)
 	if err != nil {
 		return nil, "", err
 	}
 	if known {
-		return &id, account.DeviceBucket(id), nil
+		return id, account.DeviceBucket(*id), nil
 	}
-	return &id, account.UntrustedBucket, nil
+	return id, account.UntrustedBucket, nil
+}
+
+// device returns the device of a valid device cookie, nil without one or for a native client,
+// whose cookie is ignored.
+func (s *SignIn) device(c SignInClient, cookie string) *uuid.UUID {
+	if c.BodyTransport || cookie == "" {
+		return nil
+	}
+	if id, ok := s.d.Devices.Parse(cookie); ok {
+		return &id
+	}
+	return nil
 }
 
 // bucketKind is the bucket for the audit, without the device id.
@@ -435,14 +454,27 @@ func (s *SignIn) secondStep(ctx context.Context, accountID uuid.UUID, c SignInCl
 
 // FirstFactorPassed is a sign-in whose first factor passed: the account, locked by the caller in
 // this transaction; the client; the first factor; the device of a valid device cookie, or nil. A
-// registration's completion counts as a password first factor (TDD-02 §3).
+// registration's completion counts as a password first factor (TDD-02 §3). Flow is the sign_in flow
+// at first_factor whose code passed (§5.2), locked, and nil for a password.
 type FirstFactorPassed struct {
 	Account   account.Account
 	ClientID  string
+	Flow      *flow.Flow
 	First     flow.FirstFactor
 	DeviceID  *uuid.UUID
 	UserAgent string
 	IP        netip.Addr
+}
+
+// matches reports whether p is a password with no flow, or has a flow that is its account's sign_in
+// on its client at first_factor by its factor: a code always comes with its flow.
+func (p FirstFactorPassed) matches() bool {
+	if p.Flow == nil {
+		return p.First == flow.FirstFactorPassword
+	}
+	st, ok := p.Flow.State.(flow.SignInState)
+	return ok && p.Flow.Kind == flow.KindSignIn && p.Flow.AccountID == p.Account.ID && p.Flow.ClientID == p.ClientID &&
+		st.Step == flow.StepFirstFactor && st.FirstFactor == p.First
 }
 
 // AfterFirstFactor decides the second step of a sign-in (TDD-03 §3.4) inside the caller's
@@ -450,13 +482,17 @@ type FirstFactorPassed struct {
 // token roles): a refusal is answer, and nothing is written. Then an account with a confirmed TOTP
 // factor gets a sign_in flow at second_factor (MFA_REQUIRED); one without, on a client with mfa:
 // required, a sign_in flow at enrolment (MFA_ENROLMENT_REQUIRED); otherwise the sign-in completes
-// at once (Complete), with no flow. Any error is a failure, for the caller to roll back. The flow's
-// handle is drawn in the transaction: crypto/rand is not the slow work G-4 keeps out. The caller
-// audits an opened step.
+// at once (Complete). A code's flow (p.Flow) moves to the step or is completed, rather than a new
+// one opened; one that does not match p is ErrCompletionMismatch, a fault. Any error is a failure,
+// for the caller to roll back. The flow's handle is drawn in the transaction: crypto/rand is not
+// the slow work G-4 keeps out. The caller audits an opened step.
 func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res SignInResult, answer, err error) {
 	c, ok := s.o.Clients[p.ClientID]
 	if !ok {
 		return SignInResult{}, nil, fmt.Errorf("after first factor: client %q is not configured", p.ClientID)
+	}
+	if !p.matches() {
+		return SignInResult{}, nil, ErrCompletionMismatch
 	}
 	if answer, err := s.decide(ctx, p.Account, c); err != nil || answer != nil {
 		return SignInResult{}, answer, err
@@ -466,36 +502,43 @@ func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res
 		return SignInResult{}, nil, err
 	}
 	if code == "" {
-		signed, err := s.Complete(ctx, Completion{Account: p.Account, ClientID: c.ID, First: p.First,
+		signed, err := s.Complete(ctx, Completion{Account: p.Account, ClientID: c.ID, Flow: p.Flow, First: p.First,
 			Second: flow.SecondNone, DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
 		if err != nil {
 			return SignInResult{}, nil, err
 		}
 		return SignInResult{Tokens: &signed}, nil, nil
 	}
-	step, err := s.openStep(ctx, p.Account.ID, c.ID, p.First, code, p.DeviceID)
+	step, err := s.openStep(ctx, p, code)
 	if err != nil {
 		return SignInResult{}, nil, err
 	}
 	return SignInResult{Step: &step}, nil, nil
 }
 
-// openStep opens the sign_in flow of a second step under a new handle, with the device of a valid
-// cookie for the session that completes it.
-func (s *SignIn) openStep(ctx context.Context, accountID uuid.UUID, clientID string, first flow.FirstFactor, code StepCode, device *uuid.UUID) (SignInStep, error) {
-	step := flow.StepSecondFactor
+// openStep moves p's flow to the second step, or opens the sign_in flow of one, with the device of
+// a valid cookie for the session that completes it. The handle is new either way: the one given
+// before any factor passed never works after one. A moved flow keeps its expiry.
+func (s *SignIn) openStep(ctx context.Context, p FirstFactorPassed, code StepCode) (SignInStep, error) {
+	state := flow.SignInState{FirstFactor: p.First, Step: flow.StepSecondFactor, DeviceID: p.DeviceID}
 	if code == StepMFAEnrolmentRequired {
-		step = flow.StepEnrolment
+		state.Step = flow.StepEnrolment
 	}
 	handle, err := flow.NewHandle(s.d.Rand)
 	if err != nil {
 		return SignInStep{}, err
 	}
 	h := sha256.Sum256(handle)
+	if f := p.Flow; f != nil {
+		if err := s.d.Flows.Update(ctx, f.ID, state, f.Attempts); err != nil {
+			return SignInStep{}, err
+		}
+		return SignInStep{Code: code, FlowID: f.ID, Handle: handle, ExpiresAt: f.ExpiresAt}, s.d.Flows.ReplaceHandle(ctx, f.ID, h[:])
+	}
 	st := SignInStep{Code: code, FlowID: s.d.IDs.New(), Handle: handle, ExpiresAt: s.d.Clock.Now().Add(s.o.FlowTTL)}
 	err = s.d.Flows.Open(ctx, flow.NewFlow{
-		ID: st.FlowID, Kind: flow.KindSignIn, AccountID: accountID, ClientID: clientID, HandleHash: h[:],
-		State: flow.SignInState{FirstFactor: first, Step: step, DeviceID: device}, ExpiresAt: st.ExpiresAt,
+		ID: st.FlowID, Kind: flow.KindSignIn, AccountID: p.Account.ID, ClientID: p.ClientID, HandleHash: h[:],
+		State: state, ExpiresAt: st.ExpiresAt,
 	})
 	return st, err
 }

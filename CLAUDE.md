@@ -382,6 +382,31 @@ The device cookie is `app.DeviceCookies` over `app.DeviceMAC` (`crypto.DeviceMAC
 `startSignInServer` (the `secure` client with `mfa: required`, a Redis of its own, the notice on)
 and `account`, which activates a registered account and grants `user` in SQL until WP-54.
 
+OTP sign-in (TDD-02 §5.2, SDD D-17): `app.SignIn` also has `RequestOTP` (`POST /v1/sessions/otp`) and
+`VerifyOTP` (`/otp/verify`), in `internal/app/signin_otp.go`, for clients whose `SignInClient.OTP`
+(the `otp_channel`, set only when `otp` is in `first_factors`) is the identifier type's `Channel()`;
+others are `VALIDATION_FAILED` before any lookup. After L-2 and L-8 (both `429`; WP-80's SMS budget and
+bot defence belong there, before the lookup) `RequestOTP` always answers a handle and now +
+`otp.ttl`: what sends nothing (no such identifier, status, roles, L-7 or L-9) takes the address lock
+all the same (`SendBatch` with none; a value that does not normalise takes no lock), writes nothing
+but its audit (`sign_in.otp_request`, `skipped`;
+one that cannot be written fails the request, as it does a hit)
+and gives a handle that matches nothing. A new request ends no sign-in in progress. A hit opens a
+`sign_in` flow at `StepFirstFactor` and `Challenges.OpenSignIn` in one transaction.
+`VerifyOTP` answers one `CODE_INVALID` without `attempts_left` for whatever does not sign in, a foreign
+`Origin` and a handle of another step included (never add a second answer there); the audit
+(`sign_in.otp`) keeps the account and flow, and why in `failed` (`handle`, `client`, `step`, `origin`,
+`code`, `closed`, `identifier`, `account`). Its tries count per challenge alone, never in L-10 or
+L-11 (anyone can ask for a code), and the password throttle is neither read nor reset. A right code
+passes the locked flow to `AfterFirstFactor` (`FirstFactorPassed.Flow`), which completes that flow or
+moves it to `second_factor` or `enrolment` under a **new** handle with its `expires_at` kept; a
+refusal there (`ACCOUNT_RESTRICTED`, `ROLE_NOT_PERMITTED`) rolls back, so the code stays usable.
+`loadSignInCodes` in `cmd/auth1/signin.go` (for `config check` and `serve`) refuses an `otp` client
+whose channel no sign-in type has, `config.Validate` an `otp.ttl` above `mfa.sign_in_flow_ttl`.
+Tests: `internal/app/signin_otp_*_pg_test.go` (`newOTPEnv` over `newIdentifierEnv`: `ask`, `sent`,
+`verify`, `passes`), `signin_flow_pg_test.go` and `cmd/auth1/signin_otp_test.go` (T-4;
+`startOTPServer`, `withPhone`, `otpCode`, `shape` for answers that must be alike).
+
 Second factor (TDD-03 §3, TDD-07 §3): `internal/domain/mfa` is RFC 6238 (`Step`, `Code`, `Match`:
 exactly six ASCII digits, every step within the skew compared in constant time, the highest
 match returned; `FuzzMatch`) and `NormaliseRecoveryCode`. `app.SecondFactor` (`NewSecondFactor`;
@@ -420,7 +445,7 @@ the display name or none) and `Confirm` (L-12, L-11, recovery codes drawn and MA
 transaction; under the account and flow locks: L-11, `decide`, `mfa.Match` on the unconfirmed
 secret (none is `CHALLENGE_CLOSED`, not counted), `ConfirmTOTP` at the step (I-19), `ReplaceRecoveryCodes`, the `notice_mfa_changed`
 notice (`change: enrolled`), `account.mfa_enrolled` (`app.MFAEnrolled`, `via: sign_in`), audit
-`mfa.enrol`, then `SignIn.Complete` with `amr` `pwd, otp, mfa` and the locked flow's state). A wrong code rolls back and
+`mfa.enrol`, then `SignIn.Complete` with `amr` the flow's first factor, `otp`, `mfa` and the locked flow's state). A wrong code rolls back and
 counts through `SecondFactor.Fail`; no session exists before a confirmed factor (I-16).
 `TOTPSetup`, `Enrolled` and the commands print without secrets. `completeRegistration` and
 `confirmEnrolment` declare no `User-Agent`, so those sessions have none (`CompleteRegistration`
@@ -698,7 +723,7 @@ complete, sign-in second step, enrolment start and confirm, reset start and comp
 the unlocked find, before any transaction). Each refusal is audited like the step's other refusals
 and writes nothing else. A resume code names no client: `VerifyResume` drops the candidates whose
 flow's client refuses the `Origin` before any try, so the answer stays the same `CODE_INVALID`
-(I-20). Tests: `internal/app/registration_origin_test.go` (`testOrigins`, also in the pg
+(I-20), and `VerifyOTP` answers a foreign `Origin` that same way. Tests: `internal/app/registration_origin_test.go` (`testOrigins`, also in the pg
 environments), `internal/app/origin_pg_test.go` (`tables` digests every table but the audit) and
 `cmd/auth1/origin_test.go` (`regServer.postFrom`).
 
@@ -799,7 +824,7 @@ Every failed part, a missing factor included (it counts in `factor_failures`), i
 a failed one so that both take as long. `app.PasswordChange` (`(*handlers.API).WithPasswordChange`)
 answers `PASSWORD_REJECTED` only from `op`, cancels the open `sign_in`,
 `email_change` and `phone_change` flows (`cancelPasswordFlows`, `password_changed`: the old password
-began them; the password reset does the same), revokes every other session (`password_changed`), sends
+may have begun them; the password reset does the same), revokes every other session (`password_changed`), sends
 `notice_password_changed` (`how: changed`) and emits `account.password_changed`
 (`app.PasswordChanged`). `app.MyTOTP` (`WithMyTOTP`) has `StartReplacement` (a `totp_replacement`
 flow with `pending_secret`, for `mfa.replacement_flow_ttl`), `ConfirmReplacement` (any live session
@@ -858,7 +883,8 @@ was right, so `available` (`IDENTIFIER_TAKEN`; the account's own value is `VALID
 start an email change (`422`). `finish` is the one way to apply a change, for support's changes too: under the
 account and flow locks it calls `apply` and completes the flow. `apply` takes the event's actor, asks
 nothing about who confirmed, retires the old identifier and adds the new one under a savepoint,
-emits `account.identifier_changed` (`app.IdentifierChanged`, ids only; `previous_identifier_id`
+cancels the account's open `sign_in` flows (`identifier_changed`: one may have passed a code sent to
+the old address), emits `account.identifier_changed` (`app.IdentifierChanged`, ids only; `previous_identifier_id`
 absent when one was added) and sends `notice_identifier_changed`: an email change's to the old
 address, already retired (`Notice.To`), a phone change's to the account's email, or the old phone in
 a deployment with no email type (a change by support tells every address: Support operations,
@@ -875,7 +901,7 @@ still be the account's; otherwise `CHALLENGE_CLOSED`, nothing written. The flow 
 account's flow is `CHALLENGE_CLOSED` and counts nothing) through `Reauthentication.lockCaller`. An
 OTP whose wrong tries count in L-11 is tried with `tryOTP` in the transaction, which commits a wrong
 try, then `SecondFactor.wrongOTP` after it (`internal/app/otptry.go`, shared with the reset's
-step-up). `Challenges.OpenEmailChangeOld` / `OpenEmailChangeNew` / `OpenPhoneChange` open the
+step-up; the sign-in code uses `tryOTP` alone). `Challenges.OpenEmailChangeOld` / `OpenEmailChangeNew` / `OpenPhoneChange` open the
 challenges and `SendAll` sends to several addresses all or none, taking the address locks by type,
 then value (two crossed changes must not deadlock). `cancelPasswordFlows` is what a password change
 or reset cancels: open `sign_in`, `email_change` and `phone_change` flows. Tests:

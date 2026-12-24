@@ -87,7 +87,7 @@ func (c ChangePassword) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, c
 func (c ChangePassword) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // Change reauthenticates the caller and replaces the password: one transaction stores the new
-// hash, cancels the sign-ins still waiting for their second step, which passed the old password,
+// hash, cancels the sign-ins still waiting for a code or a second step (cancelPasswordFlows),
 // revokes every session but the caller's (password_changed), sends the notice, emits
 // account.password_changed and audits. A new password the policy refuses is PASSWORD_REJECTED
 // only once the second factor has passed: answered earlier it would tell that the current
@@ -162,9 +162,10 @@ func (c *PasswordChange) check(ctx context.Context, cur CurrentSession, pw flow.
 	return password.Rejected(password.Check(pw, variants, c.policy)), nil
 }
 
-// cancelPasswordFlows cancels the open flows of the locked account that its old password began: a
-// sign-in past its first factor, which must not end in a session, and an email or phone change,
-// which must not apply after a new password took the account back (TDD-03 §1.5, TDD-02 §6).
+// cancelPasswordFlows cancels the open flows of the locked account that its old password may have
+// begun: the sign-ins, as one that passed it must not end in a session (one by code, which did not,
+// ends with them), and an email or phone change, which must not apply after a new password took the
+// account back (TDD-03 §1.5, TDD-02 §6).
 func cancelPasswordFlows(ctx context.Context, flows Flows, accountID uuid.UUID) error {
 	for _, kind := range []flow.Kind{flow.KindSignIn, flow.KindEmailChange, flow.KindPhoneChange} {
 		if _, err := flows.CancelOpen(ctx, accountID, kind, flow.ClosePasswordChanged); err != nil {

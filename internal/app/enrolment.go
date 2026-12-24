@@ -281,7 +281,7 @@ func (e Enrolled) LogValue() slog.Value { return slog.StringValue(e.String()) }
 // step (I-19), replaces
 // the recovery codes with their MACs, writes the notice_mfa_changed notice and
 // account.mfa_enrolled (via sign_in) to the outbox, audits mfa.enrol and completes the sign-in
-// (SignIn.Complete, amr pwd, otp, mfa). A wrong code rolls all of that back and is counted as
+// (SignIn.Complete, amr the first factor, otp, mfa). A wrong code rolls all of that back and is counted as
 // SignIn.SecondFactor counts it (L-10, L-11); no session exists before a confirmed factor (I-16).
 // Every refusal under the locks rolls back, so it moves no version; a failure of the stores is
 // not audited. The session is built from the flow as read under its lock.

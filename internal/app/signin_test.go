@@ -348,7 +348,12 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	challenges, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), fakeMAC{}, ids, clock, bytes.NewReader(nil), challengeRules)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.deps = app.SignInDeps{
+		Challenges: challenges, MAC: fakeMAC{},
 		Factors:    factors,
 		UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Throttles: e.throttles,
 		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30),
@@ -1144,6 +1149,30 @@ func TestNewSignInRefusesThrottlePolicy(t *testing.T) {
 		o.Throttle = p
 		if _, err := app.NewSignIn(e.deps, o); err == nil {
 			t.Errorf("%s: NewSignIn accepted %+v", name, p)
+		}
+	}
+}
+
+// TestNewSignInFlowOutlivesCode: with a client that signs in by code, a flow that would end before
+// its code is refused.
+func TestNewSignInFlowOutlivesCode(t *testing.T) {
+	t.Parallel()
+	e := newSignInEnv(t, false)
+	ttl := e.deps.Challenges.OTPTTL()
+	for name, tt := range map[string]struct {
+		otp     message.Channel
+		flowTTL time.Duration
+		refused bool
+	}{
+		"below":           {message.SMS, ttl - time.Second, true},
+		"equal":           {message.SMS, ttl, false},
+		"below, no codes": {"", ttl - time.Second, false},
+	} {
+		o := e.opts
+		o.FlowTTL = tt.flowTTL
+		o.Clients = map[string]app.SignInClient{"web": {ID: "web", Password: true, OTP: tt.otp}}
+		if _, err := app.NewSignIn(e.deps, o); (err != nil) != tt.refused {
+			t.Errorf("%s: NewSignIn = %v; want refused %t", name, err, tt.refused)
 		}
 	}
 }

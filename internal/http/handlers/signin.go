@@ -20,6 +20,8 @@ import (
 type SignIn interface {
 	Password(ctx context.Context, cmd app.SignInPassword) (app.SignInResult, error)
 	SecondFactor(ctx context.Context, cmd app.SignInSecondFactor) (app.SignedIn, error)
+	RequestOTP(ctx context.Context, cmd app.RequestSignInOTP) (app.OTPStarted, error)
+	VerifyOTP(ctx context.Context, cmd app.VerifySignInOTP) (app.SignInResult, error)
 }
 
 // SignIn serves POST /v1/sessions.
@@ -41,8 +43,45 @@ func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.Sign
 		return nil, err
 	}
 	if s := res.Step; s != nil {
-		return signInStep{gen.MfaStep{Code: gen.MfaStepCode(s.Code), FlowId: s.FlowID, Handle: string(s.Handle),
-			ExpiresAt: s.ExpiresAt}}, nil
+		return stepAnswer(s), nil
+	}
+	return a.tokens(res.Tokens), nil
+}
+
+// RequestSignInOtp serves POST /v1/sessions/otp: the same answer whether or not the identifier is
+// known (I-20).
+func (a *API) RequestSignInOtp(ctx context.Context, req gen.RequestSignInOtpRequestObject) (gen.RequestSignInOtpResponseObject, error) {
+	if a.signIn == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	b := req.Body
+	started, err := a.signIn.RequestOTP(ctx, app.RequestSignInOTP{ClientID: b.ClientId, Type: string(b.Identifier.Type),
+		Value: b.Identifier.Value, Origin: browser.Origin(ctx), IP: clientip.From(ctx)})
+	if err != nil {
+		return nil, err
+	}
+	return otpStarted{gen.OtpSignInStarted{Handle: string(started.Handle), ExpiresAt: started.ExpiresAt}}, nil
+}
+
+// VerifySignInOtp serves POST /v1/sessions/otp/verify; its answers are SignIn's.
+func (a *API) VerifySignInOtp(ctx context.Context, req gen.VerifySignInOtpRequestObject) (gen.VerifySignInOtpResponseObject, error) {
+	if a.signIn == nil {
+		return nil, gen.ErrNotImplemented
+	}
+	cmd := app.VerifySignInOTP{Handle: flow.Secret(req.Body.Handle), Code: flow.Secret(req.Body.Code),
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
+	if p := req.Params.UnderscoreUnderscoreHostAuth1Dev; p != nil {
+		cmd.DeviceCookie = *p
+	}
+	if p := req.Params.UserAgent; p != nil {
+		cmd.UserAgent = *p
+	}
+	res, err := a.signIn.VerifyOTP(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	if s := res.Step; s != nil {
+		return stepAnswer(s), nil
 	}
 	return a.tokens(res.Tokens), nil
 }
@@ -143,6 +182,11 @@ func (t signInTokens) VisitSignInResponse(w http.ResponseWriter) error {
 	return writeJSON(w, http.StatusOK, t.body, t.cookies)
 }
 
+// VisitVerifySignInOtpResponse writes the answer.
+func (t signInTokens) VisitVerifySignInOtpResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusOK, t.body, t.cookies)
+}
+
 // VisitCompleteSignInResponse writes the answer.
 func (t signInTokens) VisitCompleteSignInResponse(w http.ResponseWriter) error {
 	return writeJSON(w, http.StatusOK, t.body, t.cookies)
@@ -156,6 +200,24 @@ func (t signInTokens) VisitCompleteRegistrationResponse(w http.ResponseWriter) e
 // signInStep is the 202 answer of a sign-in that continues with a second step. Its handle is a
 // secret, so it too is sent with Cache-Control: no-store.
 type signInStep struct{ body gen.MfaStep }
+
+func stepAnswer(s *app.SignInStep) signInStep {
+	return signInStep{gen.MfaStep{Code: gen.MfaStepCode(s.Code), FlowId: s.FlowID, Handle: string(s.Handle),
+		ExpiresAt: s.ExpiresAt}}
+}
+
+// VisitVerifySignInOtpResponse writes the answer.
+func (s signInStep) VisitVerifySignInOtpResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusAccepted, s.body, nil)
+}
+
+// otpStarted is the 202 answer of a request for a sign-in code. Its handle is a secret.
+type otpStarted struct{ body gen.OtpSignInStarted }
+
+// VisitRequestSignInOtpResponse writes the answer.
+func (o otpStarted) VisitRequestSignInOtpResponse(w http.ResponseWriter) error {
+	return writeJSON(w, http.StatusAccepted, o.body, nil)
+}
 
 // VisitSignInResponse writes the answer.
 func (s signInStep) VisitSignInResponse(w http.ResponseWriter) error {

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.1 |
-| Date | 2026-10-26 |
-| SDD | [design.md](../design.md) 0.4: D-7, D-17, I-21, §12 |
+| Version | 0.2 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.21: D-7, D-17, I-21, §12 |
 | Owner | Arafat Hasan |
 
 Rate limits, the client IP, sign-in throttling with device cookies, second-factor failure limits,
@@ -24,14 +24,14 @@ send limits and budgets, and overload behaviour.
 | # | Control | Key | Store | Default *(cfg)* | Answer | On store failure |
 |---|---|---|---|---|---|---|
 | L-1 | Global: every public API request (not service operations, probes or development routes) | IP | Redis | 600 / 1 min | `RATE_LIMITED` | Fail open, alert |
-| L-2 | Sign-in attempts, and reauthentications (TDD-03 §5.1) | IP | Redis | 30 / 5 min | `RATE_LIMITED` | Fail open, alert |
+| L-2 | Sign-in attempts, requests for a sign-in code (TDD-02 §5.2), and reauthentications (TDD-03 §5.1) | IP | Redis | 30 / 5 min | `RATE_LIMITED` | Fail open, alert |
 | L-3 | Failed sign-ins | Account × device bucket (§4) | PostgreSQL | From the 5th failure, a delay doubling from 1 s to 15 min; reset on success | `SIGN_IN_DELAYED` | — |
 | L-4 | Registrations | IP | Redis | 5 / 1 h | `RATE_LIMITED` | Fail open, alert |
 | L-5 | Reset requests | IP | Redis | 10 / 1 h | 202 (silently not sent) | Fail open, alert |
 | L-6 | Reset requests | Account | PostgreSQL (open and recent flows) | 3 / 1 h | 202 (silently not sent) | — |
 | L-7 | Sends | Target value (blind index) | PostgreSQL (`challenges`) | 1 / 60 s; 5 / 1 h | `RESEND_TOO_SOON`, `RATE_LIMITED`; 202 where the endpoint always answers 202 | — |
-| L-8 | Sends | IP | Redis | 20 / 1 h | as L-7 | Fail open, alert |
-| L-9 | OTP attempts | Challenge | PostgreSQL | 3, then closed; 15-minute cooldown on new sends to that value | `CHALLENGE_CLOSED` | — |
+| L-8 | Sends | IP | Redis | 20 / 1 h | as L-7; `RATE_LIMITED` for a sign-in code, checked before any lookup | Fail open, alert |
+| L-9 | OTP attempts | Challenge | PostgreSQL | 3, then closed; 15-minute cooldown on new sends to that value | `CHALLENGE_CLOSED`; `CODE_INVALID` for a resume or sign-in code | — |
 | L-10 | Second-factor attempts | Flow | PostgreSQL | 5, then closed | `CHALLENGE_CLOSED` | — |
 | L-11 | Second-factor failures | Account | PostgreSQL (`accounts.factor_failures`) | 10 / 1 h, across TOTP, recovery codes and the OTPs TDD-02 §2.2 step 4 names | `RATE_LIMITED` | — |
 | L-12 | Verification attempts (codes and links), counted before verifying | IP | Redis | 30 / 1 h, across accounts | `RATE_LIMITED` | Fail open, alert |
@@ -93,6 +93,8 @@ signing in through its device bucket.
 the body for native clients)*
 
 **Reauthentication** (TDD-03 §5.1) uses the same buckets, but takes the device from the caller's session rather than from the cookie: `device:<device_id>` when the session has one, else `untrusted` (a native client's). So, on a session with a device, failed sign-ins from elsewhere do not keep the owner from changing the password. A native client's session shares `untrusted` with them, and can be delayed.
+
+**A code sign-in** (TDD-02 §5.2) reads the cookie for its session's device alone: it neither waits for a bucket's delay nor resets one.
 
 **A success** resets the bucket used. A password reset resets all of A's buckets.
 

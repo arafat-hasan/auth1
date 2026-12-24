@@ -179,6 +179,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 		Throttles: postgres.NewSignInThrottles(db), Notices: notices, Audit: e.audit, Hasher: mfaHasher{},
 		Registry: registry, Limits: limits, Access: &syncAccess{}, Devices: devices, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Factors: e.factors,
+		Challenges: challengesOn(t, e, e.flows, challengeRules), MAC: mac,
 	}
 	e.opts = app.SignInOptions{
 		Clients: signInClients, Origins: testOrigins, FlowTTL: 10 * time.Minute, IdleTTL: 168 * time.Hour, AbsoluteTTL: 720 * time.Hour,

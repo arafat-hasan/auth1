@@ -26,6 +26,9 @@ import (
 type fakeSignIn struct {
 	cmd         app.SignInPassword
 	second      app.SignInSecondFactor
+	request     app.RequestSignInOTP
+	verify      app.VerifySignInOTP
+	started     app.OTPStarted
 	secondCalls int
 	res         app.SignInResult
 	err         error
@@ -33,6 +36,16 @@ type fakeSignIn struct {
 
 func (f *fakeSignIn) Password(_ context.Context, c app.SignInPassword) (app.SignInResult, error) {
 	f.cmd = c
+	return f.res, f.err
+}
+
+func (f *fakeSignIn) RequestOTP(_ context.Context, c app.RequestSignInOTP) (app.OTPStarted, error) {
+	f.request = c
+	return f.started, f.err
+}
+
+func (f *fakeSignIn) VerifyOTP(_ context.Context, c app.VerifySignInOTP) (app.SignInResult, error) {
+	f.verify = c
 	return f.res, f.err
 }
 

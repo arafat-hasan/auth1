@@ -1049,6 +1049,7 @@ type OtpSignInRequest struct {
 
 // OtpSignInStarted defines model for OtpSignInStarted.
 type OtpSignInStarted struct {
+	// ExpiresAt When the code stops working
 	ExpiresAt time.Time `json:"expires_at"`
 
 	// Handle Opaque, 256 bits. Proves the browser holds this flow
@@ -1593,7 +1594,9 @@ type SignInParams struct {
 
 	// UnderscoreUnderscoreHostAuth1Dev The device cookie of a browser that has signed in before (TDD-07 §4). A valid one whose
 	// device is on one of the account's sessions, live or ended within 90 days (or
-	// `retention.revoked_sessions` when that is shorter), puts the sign-in in that device's throttle bucket. An invalid one counts as none. Ignored for clients whose
+	// `retention.revoked_sessions` when that is shorter), puts the sign-in in that device's
+	// throttle bucket; a sign-in by code has none, and only records the device on the session. An
+	// invalid one counts as none. Ignored for clients whose
 	// refresh transport is the body.
 	UnderscoreUnderscoreHostAuth1Dev *DeviceCookie `form:"__Host-auth1_dev,omitempty" json:"__Host-auth1_dev,omitempty"`
 }
@@ -1602,6 +1605,20 @@ type SignInParams struct {
 type CompleteSignInParams struct {
 	// UserAgent Recorded on the session, in the audit and in the new-sign-in notice, cut to 512 bytes
 	UserAgent *UserAgent `json:"User-Agent,omitempty"`
+}
+
+// VerifySignInOtpParams defines parameters for VerifySignInOtp.
+type VerifySignInOtpParams struct {
+	// UserAgent Recorded on the session, in the audit and in the new-sign-in notice, cut to 512 bytes
+	UserAgent *UserAgent `json:"User-Agent,omitempty"`
+
+	// UnderscoreUnderscoreHostAuth1Dev The device cookie of a browser that has signed in before (TDD-07 §4). A valid one whose
+	// device is on one of the account's sessions, live or ended within 90 days (or
+	// `retention.revoked_sessions` when that is shorter), puts the sign-in in that device's
+	// throttle bucket; a sign-in by code has none, and only records the device on the session. An
+	// invalid one counts as none. Ignored for clients whose
+	// refresh transport is the body.
+	UnderscoreUnderscoreHostAuth1Dev *DeviceCookie `form:"__Host-auth1_dev,omitempty" json:"__Host-auth1_dev,omitempty"`
 }
 
 // StartSupportIdentifierChangeJSONRequestBody defines body for StartSupportIdentifierChange for application/json ContentType.
@@ -2058,7 +2075,7 @@ type ServerInterface interface {
 	RequestSignInOtp(w http.ResponseWriter, r *http.Request)
 	// VerifySignInOtp Verify the sign-in code
 	// (POST /v1/sessions/otp/verify)
-	VerifySignInOtp(w http.ResponseWriter, r *http.Request)
+	VerifySignInOtp(w http.ResponseWriter, r *http.Request, params VerifySignInOtpParams)
 	// RefreshSession Rotate the refresh token and issue a new access token
 	// (POST /v1/sessions/refresh)
 	RefreshSession(w http.ResponseWriter, r *http.Request)
@@ -2355,7 +2372,7 @@ func (_ Unimplemented) RequestSignInOtp(w http.ResponseWriter, r *http.Request) 
 
 // VerifySignInOtp Verify the sign-in code
 // (POST /v1/sessions/otp/verify)
-func (_ Unimplemented) VerifySignInOtp(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) VerifySignInOtp(w http.ResponseWriter, r *http.Request, params VerifySignInOtpParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3718,8 +3735,50 @@ func (siw *ServerInterfaceWrapper) RequestSignInOtp(w http.ResponseWriter, r *ht
 // VerifySignInOtp operation middleware
 func (siw *ServerInterfaceWrapper) VerifySignInOtp(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params VerifySignInOtpParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "User-Agent" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("User-Agent")]; found {
+		var UserAgent UserAgent
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "User-Agent", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "User-Agent", valueList[0], &UserAgent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "User-Agent", Err: err})
+			return
+		}
+
+		params.UserAgent = &UserAgent
+
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("__Host-auth1_dev"); err == nil {
+			var value DeviceCookie
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-auth1_dev", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "__Host-auth1_dev", Err: err})
+				return
+			}
+			params.UnderscoreUnderscoreHostAuth1Dev = &value
+
+		}
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.VerifySignInOtp(w, r)
+		siw.Handler.VerifySignInOtp(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9656,8 +9715,28 @@ func (response RequestSignInOtp429ApplicationProblemPlusJSONResponse) VisitReque
 	return err
 }
 
+type RequestSignInOtp503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RequestSignInOtp503ApplicationProblemPlusJSONResponse) VisitRequestSignInOtpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type VerifySignInOtpRequestObject struct {
-	Body *VerifySignInOtpJSONRequestBody
+	Params VerifySignInOtpParams
+	Body   *VerifySignInOtpJSONRequestBody
 }
 
 type VerifySignInOtpResponseObject interface {
@@ -9730,22 +9809,6 @@ func (response VerifySignInOtp403ApplicationProblemPlusJSONResponse) VisitVerify
 	return err
 }
 
-type VerifySignInOtp410ApplicationProblemPlusJSONResponse struct {
-	GoneApplicationProblemPlusJSONResponse
-}
-
-func (response VerifySignInOtp410ApplicationProblemPlusJSONResponse) VisitVerifySignInOtpResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(410)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type VerifySignInOtp413ApplicationProblemPlusJSONResponse struct {
 	PayloadTooLargeApplicationProblemPlusJSONResponse
 }
@@ -9793,6 +9856,25 @@ func (response VerifySignInOtp429ApplicationProblemPlusJSONResponse) VisitVerify
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifySignInOtp503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response VerifySignInOtp503ApplicationProblemPlusJSONResponse) VisitVerifySignInOtpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11672,8 +11754,10 @@ func (sh *strictHandler) RequestSignInOtp(w http.ResponseWriter, r *http.Request
 }
 
 // VerifySignInOtp operation middleware
-func (sh *strictHandler) VerifySignInOtp(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) VerifySignInOtp(w http.ResponseWriter, r *http.Request, params VerifySignInOtpParams) {
 	var request VerifySignInOtpRequestObject
+
+	request.Params = params
 
 	var body VerifySignInOtpJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
