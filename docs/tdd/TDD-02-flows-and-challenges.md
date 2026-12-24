@@ -226,6 +226,12 @@ known. *(guideline)* A hit still does more work than a miss: it writes the flow,
 the delivery row. The answers are kept the same, not the timing. Registration already reveals
 verified identifiers, and the per-IP limits bound the number of samples.
 
+**Accepted risk: blocked sends.** Anyone who knows an address can ask for codes to it. Five requests an
+hour use up its sends (L-7), and three wrong codes start the 15-minute pause (L-9); both hold for every
+message with a code or a link to that address. Its owner's reset (§6) then answers `202` and sends
+nothing, as do their own requests for a code; for a phone, the reset's SMS step-up is refused. The
+password sign-in is untouched. L-8 and L-12 slow a single source only.
+
 ### 5.3 Second factor and completion
 
 The second step, when there is one, is specified in TDD-03 §3 and §4. Completing a sign-in `[tx]`, whether
