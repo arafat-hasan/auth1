@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.4 |
-| Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.19: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| Version | 0.5 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.20: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The
@@ -29,14 +29,14 @@ here match `api/openapi.yaml`, which is the final word on shapes.
 | `invitation` | 72 h | `roles`, `accepted`, `pending_types` |
 | `sign_in` | 10 min | `first_factor` (`pwd`, `sms`, `email`), `step` (`first_factor`, `second_factor`, `enrolment`), `device_id` |
 | `password_reset` | 30 min | `started`, `proof` (`totp`, `sms`, `none`) |
-| `email_change` | 24 h (`links.verification_ttl`, as its links) | `confirm_old` (`required`, `notify`, `support`), `old_confirmed`, `new_confirmed` |
+| `email_change` | 24 h (`links.verification_ttl`, as its links) | `confirm_old` (`required`, `notify`, `support`), `old_confirmed`, `new_confirmed`; for `support`, `started_by` (`id`, `on_behalf_of`) |
 | `phone_change` | 15 min (`flows.phone_change_ttl`) | — |
 | `totp_replacement` | 10 min | — (the pending secret is in `flows.pending_secret`, encrypted) |
 
 - **Opening** a flow draws a 256-bit handle (base64url, 43 characters) and stores its SHA-256.
 - **Opening a flow of the same kind** for the same account cancels the previous open one (`close_reason = 'replaced'`, or `expired` when it is past `expires_at` and the expiry job (§2.5) has not closed it yet), except `sign_in`, where several may be open (several devices).
 - **Finding** a flow: `SELECT … FROM flows WHERE id = $1 AND handle_hash = sha256($2) AND completed_at IS NULL AND cancelled_at IS NULL AND expires_at > now() FOR UPDATE`. No match answers `CHALLENGE_CLOSED`; the answer is the same for an unknown id, a wrong handle and an expired flow.
-- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`, `identifier_taken`, `mfa_removed`), and closes the flow's open challenges (§2.3).
+- **Closing** sets `completed_at` or `cancelled_at` with `close_reason` (`replaced`, `expired`, `account_closed`, `attempts`, `password_changed`, `identifier_taken`, `mfa_removed`, `mfa_reset`), and closes the flow's open challenges (§2.3).
 
 The columns behind this (`state`, `pending_secret`, `close_reason`, `attempts`) are in TDD-01 §4.
 
@@ -285,9 +285,27 @@ and the answer is `IDENTIFIER_TAKEN`. The person starts again with another value
 ### 7.2 Email, by support
 
 `POST /v1/accounts/{id}/identifier-changes` (`accounts:identifiers:write`, `Idempotency-Key`,
-`identifier: {type: email, value}`) opens the same flow with `confirm_old = support`. Only the new address
-confirms. The account's other addresses get a notice when the change is requested and when it
-applies. The audit records the caller and the actor.
+`Auth1-Actor`; `client_id`, `identifier: {type: email, value}`):
+
+1. The client must be configured and have a `link_base_url`, else `VALIDATION_FAILED` on `client_id` (`unknown`, `not_allowed`): the link opens on its site. Only an email can be changed: another type is `VALIDATION_FAILED` on `identifier.type` (`not_allowed`). Normalise the value (`IDENTIFIER_NOT_ALLOWED`). No per-IP limit applies to a service.
+2. `[tx]`, under the account's lock:
+   - the account must be `active`, else `STATUS_TRANSITION_INVALID`: a link of any other would not apply;
+   - the new value must differ from the current email (`VALIDATION_FAILED` on `identifier.value`, `not_allowed`) and must not be another account's verified email (`IDENTIFIER_TAKEN`);
+   - open the flow of §7.1 with `confirm_old = support`, whatever the configuration, and `started_by`: the caller's id and its `Auth1-Actor`. It replaces an open email change of the account. Its handle is given to nobody;
+   - open one `email_change_new` challenge and send it. A send that L-7 or L-9 refuses is `429`: everything rolls back, a previous change stays open and the key stays free (TDD-05 §4);
+   - send the `email_change_requested` notice to **every** verified, current identifier of the account, each by its own channel;
+   - audit with the caller and the actor.
+3. Answer `202` with `flow_id` and `expires_at`.
+
+**Confirming** the link is §7.1's, with two differences: `account.identifier_changed` names as its
+actor the service in `started_by`, since the request that confirms has no service caller; and the
+`identifier_changed` notice goes to the old address (resolved as retired) and to every other
+verified identifier of the account, each by its own channel. The confirmation's audit entry names
+the account, with `confirm_old: support`, which a refused confirmation's entry has too.
+
+A password change or reset cancels a support change like any other email change (SDD D-7); support
+starts it again. Support cannot change a phone in 1.0: a code needs the flow's handle and a session,
+and neither support nor the person has both. A person who lost a phone signs in and uses §7.3.
 
 ### 7.3 Phone
 
@@ -301,9 +319,6 @@ applies. The audit records the caller and the actor.
    - send the account's email the `identifier_changed` notice (the old phone, when the deployment has no email type);
    - emit `account.identifier_changed`.
 3. `POST /v1/me/phone-changes/{flowId}/resend` (`handle`), with the same session rule: §2.4's resend, to the flow's number. With the default values, `otp.cooldown` lasts as long as the flow, so once a code has used up its tries the flow ends before the cooldown does. L-9 is kept per number, so a new start to the same number is refused until the cooldown has passed; one to another number is not.
-
-A support-driven phone change works like §7.2, with an OTP to the new number that the person enters
-on a page the product shows.
 
 ## 8. Invitations
 
@@ -364,10 +379,12 @@ address turns bootstrap off. TDD-08 §3.1 has what start-up refuses.
 - revoke every session;
 - delete the password credential, the TOTP factor and the recovery codes;
 - retire every identifier;
-- emit `account.deleted`;
-- audit.
+- emit `account.deleted`, whatever the status was, `pending` included: the inviting service holds the account's id;
+- audit with the caller and the actor.
 
-Answer `204`. No notice is sent: the product decides how to tell the person.
+Answer `204`. An account already `deleted` is `204` too: nothing is emitted, and the audit says
+`changed: false`. `account.sessions_revoked` is not emitted, since `account.deleted` implies it. No
+notice is sent: the product decides how to tell the person.
 
 ## 10. Errors by step
 
@@ -378,6 +395,7 @@ Answer `204`. No notice is sent: the product decides how to tell the person.
 | Complete | `VERIFICATION_INCOMPLETE`, `CHALLENGE_CLOSED`, `ROLE_NOT_PERMITTED` |
 | Invite | `VALIDATION_FAILED`, `ROLE_UNKNOWN`, `IDENTIFIER_NOT_ALLOWED`, `IDENTIFIER_TAKEN`, `IDEMPOTENCY_KEY_REUSED`, `RESEND_TOO_SOON`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Accept | `VALIDATION_FAILED`, `CHALLENGE_CLOSED`, `IDENTIFIER_NOT_ALLOWED`, `IDENTIFIER_TAKEN`, `PASSWORD_REJECTED`, `RATE_LIMITED`, `UNAVAILABLE` |
+| Support change | `VALIDATION_FAILED`, `NOT_FOUND`, `STATUS_TRANSITION_INVALID`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `IDEMPOTENCY_KEY_REUSED`, `RESEND_TOO_SOON`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Sign in | `INVALID_CREDENTIALS`, `SIGN_IN_DELAYED`, `REGISTRATION_INCOMPLETE`, `ACCOUNT_RESTRICTED`, `ROLE_NOT_PERMITTED`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Reset | `CHALLENGE_CLOSED`, `CODE_INVALID`, `PASSWORD_REJECTED`, `RATE_LIMITED` |
 | Changes | `VALIDATION_FAILED`, `REAUTHENTICATION_REQUIRED`, `ACCOUNT_RESTRICTED`, `SIGN_IN_DELAYED`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `CODE_INVALID`, `CHALLENGE_CLOSED`, `RESEND_TOO_SOON`, `RATE_LIMITED` |

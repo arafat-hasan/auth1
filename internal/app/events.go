@@ -194,6 +194,20 @@ type MFARemoved struct {
 	Actor     EventActor `json:"actor"`
 }
 
+// MFAReset is the data of account.mfa_reset: a service erased the account's second factor, on the
+// word of the product's support, and revoked every session (TDD-03 §6).
+type MFAReset struct {
+	AccountID uuid.UUID  `json:"account_id"`
+	Actor     EventActor `json:"actor"`
+}
+
+// AccountDeleted is the data of account.deleted: a service closed the account, whatever its status
+// was; its sessions were revoked, its credentials erased and its identifiers released (TDD-02 §9).
+type AccountDeleted struct {
+	AccountID uuid.UUID  `json:"account_id"`
+	Actor     EventActor `json:"actor"`
+}
+
 // StatusChanged is the data of account.status_changed: a service changed the account's status, its
 // reason or its until (TDD-05 §6).
 type StatusChanged struct {

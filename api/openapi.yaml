@@ -1119,7 +1119,7 @@ paths:
       tags: [Account control]
       operationId: deleteAccount
       summary: Close an account
-      description: 'Revokes every session, erases the password, the TOTP factor and the recovery codes, and releases the identifiers. Also closes a `pending` account (an abandoned registration or invitation). Idempotent.'
+      description: 'Revokes every session, erases the password, the TOTP factor and the recovery codes, and releases the identifiers. Ends every open flow and emits `account.deleted`. Also closes a `pending` account (an abandoned registration or invitation). An account already closed answers `204` and emits nothing.'
       x-auth1-scope: accounts:delete
       security:
         - workload: []
@@ -1134,6 +1134,7 @@ paths:
         '403': { $ref: '#/components/responses/CallerNotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/accounts/{accountId}/status:
     put:
@@ -1230,9 +1231,13 @@ paths:
       operationId: startSupportIdentifierChange
       summary: Start an identifier change for an account whose old address is lost
       description: |
-        For the product's support, after its own identity proofing. Opens a change in which only
-        the new value confirms (a link for an email, a code for a phone). The account's other
-        addresses receive a notice when the change is requested and when it applies.
+        For the product's support, after its own identity proofing. Opens an email change in which
+        only the new address confirms, by a link to `client_id`'s site. Every other verified
+        address of the account, the old email and the phone, receives a notice when the change is
+        requested and when it applies. `account.identifier_changed` then names the calling service.
+        An account that is not `active` is `409 STATUS_TRANSITION_INVALID`. When the send limits
+        refuse the link, answers `429` and changes nothing; the same `Idempotency-Key` can be used
+        again. Only an email can be changed.
       x-auth1-scope: accounts:identifiers:write
       security:
         - workload: []
@@ -1258,6 +1263,8 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/accounts/{accountId}/mfa/reset:
     post:
@@ -1267,8 +1274,10 @@ paths:
       description: |
         For the product's support, after its own identity proofing, when the person has lost both
         the authenticator and the recovery codes. Erases the TOTP factor and the recovery codes,
-        revokes every session, sends a notice and emits `account.mfa_reset`. The next sign-in
-        enrols again.
+        revokes every session, sends a notice and emits `account.mfa_reset`. The next sign-in on a
+        client with `mfa: required` enrols again. An account with no confirmed factor also answers
+        `204`: an enrolment not yet confirmed is ended, and nothing is revoked, sent or emitted. A
+        `pending` or `deleted` account is `409 STATUS_TRANSITION_INVALID`.
       x-auth1-scope: accounts:mfa:reset
       security:
         - workload: []
@@ -1284,6 +1293,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/invitations:
     post:
@@ -2193,9 +2203,15 @@ components:
 
     SupportIdentifierChange:
       type: object
-      required: [identifier]
+      required: [client_id, identifier]
       properties:
-        identifier: { $ref: '#/components/schemas/IdentifierInput' }
+        client_id: { type: string, description: The client whose link base URL the confirmation link uses }
+        identifier:
+          type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [email], description: Only an email can be changed }
+            value: { type: string, minLength: 3, maxLength: 320 }
 
     InvitationRequest:
       type: object

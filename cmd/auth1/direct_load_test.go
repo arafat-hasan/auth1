@@ -106,6 +106,12 @@ func TestLoadDirect(t *testing.T) {
 	if !strings.Contains(log, "type=auth.notice_password_changed locale=en channels=email\n") {
 		t.Errorf("no warning for the notice by email alone:\n%s", log)
 	}
+	// The notices of a change by support go to the phone too (TDD-02 §7.2).
+	for _, typ := range []string{"auth.notice_email_change_requested", "auth.notice_identifier_changed"} {
+		if !strings.Contains(log, "type="+typ+" locale=en channels=email,sms\n") {
+			t.Errorf("no warning for %s by email and SMS:\n%s", typ, log)
+		}
+	}
 	if strings.Contains(log, "type=auth.sign_in_code") {
 		t.Errorf("warned for a type with templates:\n%s", log)
 	}
@@ -168,18 +174,39 @@ func TestLoadDirectRefuses(t *testing.T) {
 	}
 }
 
-// TestLoadDirectNoPhones: with calling_codes empty no phone is allowed, so nothing goes by SMS and
-// no gateway is needed.
+// TestLoadDirectNoPhones: with calling_codes empty no new phone is allowed, so no gateway is needed.
+// Phones verified before are still told of a support change (TDD-02 §7.2): a configured gateway is
+// used, and a missing one is a warning, unless there is no phone type at all.
 func TestLoadDirectNoPhones(t *testing.T) {
 	t.Parallel()
-	cfg := directConfig(t, someTemplates(t))
-	p := cfg.Identifiers["phone"]
-	p.CallingCodes = []string{}
-	cfg.Identifiers["phone"] = p
-	cfg.Delivery.Direct.SMS = config.SMS{}
-	parts, problems, _ := runLoadDirect(t, cfg)
-	if len(problems) > 0 || parts == nil || parts.mail == nil || parts.sms != nil {
-		t.Errorf("loadDirect = %+v, %v; want mail only", parts, problems)
+	const noGateway = "no SMS gateway"
+	for name, c := range map[string]struct {
+		change       func(c *config.Config)
+		sms, warning bool
+		channels     string // the notice's channels without a template
+	}{
+		"no gateway":    {func(c *config.Config) { c.Delivery.Direct.SMS = config.SMS{} }, false, true, "email"},
+		"gateway":       {func(*config.Config) {}, true, false, "email,sms"},
+		"no phone type": {func(c *config.Config) { delete(c.Identifiers, "phone") }, false, false, "email"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := directConfig(t, someTemplates(t))
+			p := cfg.Identifiers["phone"]
+			p.CallingCodes = []string{}
+			cfg.Identifiers["phone"] = p
+			c.change(cfg)
+			parts, problems, log := runLoadDirect(t, cfg)
+			if len(problems) > 0 || parts == nil || parts.mail == nil || (parts.sms != nil) != c.sms {
+				t.Fatalf("loadDirect = %+v, %v; want mail, and SMS %t", parts, problems, c.sms)
+			}
+			if strings.Contains(log, noGateway) != c.warning {
+				t.Errorf("warned of the gateway %t, want %t:\n%s", !c.warning, c.warning, log)
+			}
+			if !strings.Contains(log, "type=auth.notice_identifier_changed locale=en channels="+c.channels+"\n") {
+				t.Errorf("no warning for the notice by %s:\n%s", c.channels, log)
+			}
+		})
 	}
 }
 
@@ -200,6 +227,9 @@ func TestExampleTemplatesComplete(t *testing.T) {
 		channels := []message.Channel{spec.Channel}
 		if spec.Channel == "" {
 			channels = []message.Channel{message.Email, message.SMS}
+		}
+		if p.ToAll() {
+			channels = append(channels, message.SMS)
 		}
 		// A purpose that carries a code or a link carries one of them.
 		sets := [][]string{spec.Variables}
@@ -254,9 +284,11 @@ func TestConfigCheckDirect(t *testing.T) {
 		writeTestFile(t, path, s)
 		return path
 	}
+	// The example has a phone type that allows no number, and no SMS gateway: a warning alone.
 	out, err := runConfigCheck(t, write(`{ host: smtp.example.test, port: 465, from: "Example <no-reply@example.test>" }`))
-	if err != nil || out != "configuration OK\n" {
-		t.Errorf("config check = %v\n%s", err, out)
+	if err != nil || !strings.HasSuffix(out, "configuration OK\n") || strings.Count(out, "level=WARN") != 1 ||
+		!strings.Contains(out, "no SMS gateway") {
+		t.Errorf("config check = %v, want OK with a warning for the missing gateway\n%s", err, out)
 	}
 	out, err = runConfigCheck(t, write(`{ host: "", port: 587, from: "" }`))
 	if !errors.Is(err, errConfigInvalid) || !strings.Contains(out, "  - delivery.direct.smtp.host: required: an identifier type is sent by email\n") {

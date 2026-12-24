@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.4 |
-| Date | 2026-11-02 |
-| SDD | [design.md](../design.md) 0.13: D-15, D-16, I-7, I-8, I-15 |
+| Version | 0.5 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.20: D-15, D-16, I-7, I-8, I-15 |
 | Owner | Arafat Hasan |
 
 The outbox, the relay, the CloudEvents mapping, the delivery port and its adapters, the resolver
@@ -156,7 +156,7 @@ on_behalf_of}`.
 |---|---|
 | `account.registered` | `client_id` (or `invitation`), `roles`, `locale` |
 | `account.identifier_verified` | `identifier_id`, `identifier_type` |
-| `account.identifier_changed` | `identifier_type`, `identifier_id`, `previous_identifier_id` (absent when the account had none of the type) |
+| `account.identifier_changed` | `identifier_type`, `identifier_id`, `previous_identifier_id` (absent when the account had none of the type). The actor is the service that started it, for a support change |
 | `account.profile_updated` | `changed`: list of `display_name`, `locale` |
 | `account.password_changed` | — |
 | `account.password_reset` | `second_factor` (`totp`, `recovery_code`, `sms`, `none`) |
@@ -170,7 +170,8 @@ on_behalf_of}`.
 | `account.deleted` | — |
 
 `account.sessions_revoked` reports revocations of every session at once (a service, a status
-change, a role removal, an operator), not sign-outs.
+change, a role removal, an operator), not sign-outs. `account.mfa_removed`, `account.mfa_reset` and
+`account.deleted` imply their own revocations and are not followed by it.
 
 **No identifier value, display name or secret appears in any event** (SDD T-9). The schemas and
 examples are in `api/asyncapi.yaml`, which is the final word.
@@ -253,8 +254,8 @@ send's outcome.
 | Phone change | `auth.phone_change_code` | SMS | `code` | Yes |
 | Invitation | `auth.invitation_link` | Email | `link`, `display_name` (`auth1:display-name:`) | Yes |
 | Notice: password changed / reset | `auth.notice_password_changed` | Email | `occurred_at`, `how` | No |
-| Notice: email change requested | `auth.notice_email_change_requested` | Email (old address) | `occurred_at` | No |
-| Notice: identifier changed | `auth.notice_identifier_changed` | Email (an email change: the old address, and none when an email was added; a phone change: the account's email, or the old phone by SMS when the deployment has no email type, and none when that adds a phone) | `type`, `occurred_at` | No |
+| Notice: email change requested | `auth.notice_email_change_requested` | Email (old address); for a support change, every verified identifier, by its own channel | `occurred_at` | No |
+| Notice: identifier changed | `auth.notice_identifier_changed` | Email (an email change: the old address, and none when an email was added; a phone change: the account's email, or the old phone by SMS when the deployment has no email type, and none when that adds a phone); for a support change, the old address and every other verified identifier, by its own channel | `type`, `occurred_at` | No |
 | Notice: MFA enrolled / replaced / removed / reset | `auth.notice_mfa_changed` | Email | `change`, `occurred_at` | No |
 | Notice: recovery codes regenerated / one used | `auth.notice_recovery_codes` | Email | `change` (`used`, `regenerated`), `remaining_codes` | No |
 | Notice: sessions revoked | `auth.notice_sessions_revoked` | Email | `reason`, `occurred_at` | No |
@@ -265,7 +266,10 @@ send's outcome.
 Type names are configuration (`delivery.types`, keyed by purpose: the default type without
 `auth.`, for example `password_reset_link`). Notices go to the account's current verified email.
 When the deployment has no email identifier type, they go to the account's first verified
-identifier by type name, by that type's channel. A notice to an identifier retired less than
+identifier by type name, by that type's channel. The two notices of a support-started email change
+(TDD-02 §7.2) are the exception: they go to every verified identifier the account had before the change, so a deployment with a phone
+type needs their SMS templates and an SMS gateway, also when `calling_codes` no longer allows a new
+phone: accounts keep the phones they verified (a missing gateway is a start-up warning). A notice to an identifier retired less than
 `delivery.retired_address_window` ago (the old address after a change) is still sent.
 
 ## 8. Adapters

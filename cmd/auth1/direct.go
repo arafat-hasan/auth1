@@ -27,9 +27,11 @@ type directParts struct {
 // loadDirect loads the direct adapter's parts when delivery.adapter is direct (TDD-06 §8.2,
 // TDD-08 §3.1), for config check and serve; nil, nil for another adapter. It refuses templates
 // that do not load, a secret file that cannot be read or is empty, and a channel in use (one an
-// identifier type sends by) with no transport. It warns once per message type that a channel in
-// use has no template for in the default locale: those messages will be parked. rootCAs verify
-// the mail server; nil uses the system roots. No secret is printed.
+// identifier type sends by) with no transport. A phone type that allows no new number may still
+// have accounts with a verified phone, which a support change tells (TDD-02 §7.2): it needs no
+// gateway, but uses one that is configured, and is warned of without one. It warns once per message
+// type that a channel in use has no template for in the default locale: those messages will be
+// parked. rootCAs verify the mail server; nil uses the system roots. No secret is printed.
 func loadDirect(cfg *config.Config, registry *identifier.Registry, types *message.Types, rootCAs *x509.CertPool,
 	logger *slog.Logger,
 ) (*directParts, []*config.Problem) {
@@ -57,22 +59,42 @@ func loadDirect(cfg *config.Config, registry *identifier.Registry, types *messag
 			parts.mail = m
 		}
 	}
-	if slices.Contains(inUse, message.SMS) {
-		if d.SMS.URL == "" {
-			fail("delivery.direct.sms.url", "required: an identifier type is sent by SMS")
-		} else if s := newSMS(d.SMS, fail); s != nil {
+	smsInUse := slices.Contains(inUse, message.SMS)
+	heldPhones := !smsInUse && hasChannel(registry, message.SMS)
+	switch {
+	case d.SMS.URL != "" && (smsInUse || heldPhones):
+		if s := newSMS(d.SMS, fail); s != nil {
 			parts.sms = s
 		}
+	case smsInUse:
+		fail("delivery.direct.sms.url", "required: an identifier type is sent by SMS")
 	}
 	if len(problems) > 0 {
 		return nil, problems
+	}
+	if heldPhones {
+		if parts.sms != nil {
+			inUse = append(inUse, message.SMS)
+		} else {
+			logger.Warn("delivery: no SMS gateway; messages to phones already verified will be parked: " +
+				"set delivery.direct.sms.url or, if no account has a phone, remove the phone type from identifiers")
+		}
 	}
 	warnMissingTemplates(templates, types, inUse, cfg.Locales.Default, logger)
 	return parts, nil
 }
 
-// channelsInUse returns the channels the configured identifier types send by. A phone type whose
-// calling_codes is empty allows no number (TDD-01 §2.3), so it sends nothing.
+// hasChannel reports whether a configured identifier type sends by ch, whatever its policy allows.
+func hasChannel(registry *identifier.Registry, ch message.Channel) bool {
+	return slices.ContainsFunc(registry.Types(), func(name string) bool {
+		t, ok := registry.Type(name)
+		return ok && t.Channel() == ch
+	})
+}
+
+// channelsInUse returns the channels the configured identifier types need. A phone type whose
+// calling_codes is empty allows no new number (TDD-01 §2.3), so it needs none; phones verified
+// before may still be written to (loadDirect).
 func channelsInUse(registry *identifier.Registry) []message.Channel {
 	var out []message.Channel
 	for _, name := range registry.Types() {
@@ -147,8 +169,8 @@ func readSecret(f config.SecretFile) (string, error) {
 
 // warnMissingTemplates logs, once per message type, the channels in use that the type has no
 // template for in the default locale. A purpose without a fixed channel can go by any channel in
-// use, a notice only by email when email is in use (else by any), and another purpose only by its
-// own.
+// use, and so can a notice that may go to every address; another notice only by email when email is
+// in use (else by any), and another purpose only by its own.
 func warnMissingTemplates(tm *direct.Templates, types *message.Types, inUse []message.Channel, locale string,
 	logger *slog.Logger,
 ) {
@@ -158,6 +180,7 @@ func warnMissingTemplates(tm *direct.Templates, types *message.Types, inUse []me
 		spec, _ := message.SpecOf(p)
 		channels := inUse
 		switch {
+		case p.ToAll(): // for a change by support, by every channel in use
 		case p.Notice() && slices.Contains(inUse, message.Email):
 			channels = []message.Channel{message.Email}
 		case spec.Channel != "" && !p.Notice():

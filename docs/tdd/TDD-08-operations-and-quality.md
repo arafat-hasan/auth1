@@ -312,7 +312,7 @@ telemetry:
   - `smtp.username` without `smtp.password_file`, or the reverse;
   - with `smtp.host` set, an `smtp.from` that is not an address;
   - outside `development`, an `sms.url` that is not `https`;
-  - no transport (`smtp.host` for email, `sms.url` for SMS) for a channel that an identifier type uses; a phone type with an empty `calling_codes` uses none;
+  - no transport (`smtp.host` for email, `sms.url` for SMS) for a channel that an identifier type uses; a phone type with an empty `calling_codes` needs none, but without `sms.url` start-up warns, since phones verified before are still told of a support change (TDD-02 §7.2);
   - a configured `password_file` or `token_file` that cannot be read or is empty.
 
   These apply in every environment unless stated. Secret files and the URL's credentials never appear in an error or a log line;

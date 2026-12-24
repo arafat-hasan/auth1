@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.2 |
-| Date | 2026-10-27 |
-| SDD | [design.md](../design.md) 0.4: D-7, D-8, D-9, D-10, I-16 … I-19 |
+| Version | 0.3 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.20: D-7, D-8, D-9, D-10, I-16 … I-19 |
 | Owner | Arafat Hasan |
 
 Passwords, the optional TOTP factor, recovery codes, enrolment (forced and self-service), removal,
@@ -242,14 +242,19 @@ reached the account should not keep a session the owner does not see. The next s
 ## 6. MFA reset by a service
 
 `POST /v1/accounts/{id}/mfa/reset` (`accounts:mfa:reset`, `Idempotency-Key`, `Auth1-Actor`). The
-account must not be `pending` or `deleted`. `[tx]`:
+account must not be `pending` or `deleted` (`STATUS_TRANSITION_INVALID`). `[tx]`:
 
-- delete the `totp_factors` row and every recovery code;
-- cancel open `sign_in` and `totp_replacement` flows;
-- revoke every session;
+- cancel open `sign_in` and `totp_replacement` flows (`mfa_reset`);
+- delete the `totp_factors` row, confirmed or not, and every recovery code;
+- revoke every session (`mfa_reset`);
 - send the `notice_mfa_changed` notice (`change: reset`);
 - emit `account.mfa_reset`;
 - audit with the caller and the actor.
+
+Without a confirmed TOTP only the first two steps run, and the audit says `changed: false`: nothing
+was reset, so no session is revoked and nothing is sent or emitted, but an enrolment begun before
+the reset cannot finish after it. `account.sessions_revoked` is not emitted, since
+`account.mfa_reset` implies it.
 
 Answer `204`. The next sign-in on a `required` client leads to enrolment; on an `optional` client the account signs in with its password and may enable TOTP again (§4.2).
 

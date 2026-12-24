@@ -28,6 +28,7 @@ const (
 type AccountControlDeps struct {
 	Idempotency *Idempotency
 	Accounts    Accounts
+	Flows       Flows
 	Sessions    Sessions
 	Outbox      OutboxWriter
 	Notices     *Notices
@@ -64,9 +65,9 @@ func NewAccountControl(d AccountControlDeps, o AccountControlOptions) (*AccountC
 		name string
 		nil  bool
 	}{
-		{"Idempotency", d.Idempotency == nil}, {"Accounts", d.Accounts == nil}, {"Sessions", d.Sessions == nil},
-		{"Outbox", d.Outbox == nil}, {"Notices", d.Notices == nil}, {"Records", d.Records == nil},
-		{"Audit", d.Audit == nil}, {"Clock", d.Clock == nil}, {"Logger", d.Logger == nil},
+		{"Idempotency", d.Idempotency == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
+		{"Sessions", d.Sessions == nil}, {"Outbox", d.Outbox == nil}, {"Notices", d.Notices == nil},
+		{"Records", d.Records == nil}, {"Audit", d.Audit == nil}, {"Clock", d.Clock == nil}, {"Logger", d.Logger == nil},
 	} {
 		if m.nil {
 			missing = append(missing, m.name)

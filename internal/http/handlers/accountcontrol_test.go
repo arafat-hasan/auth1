@@ -42,6 +42,8 @@ type fakeControl struct {
 	status  app.SetStatus
 	roles   app.SetRoles
 	revoked uuid.UUID
+	reset   uuid.UUID
+	closed  uuid.UUID
 
 	rec     app.DirectoryRecord
 	refusal error
@@ -69,6 +71,16 @@ func (f *fakeControl) SetRoles(_ context.Context, w app.ServiceWrite, cmd app.Se
 
 func (f *fakeControl) RevokeSessions(_ context.Context, w app.ServiceWrite, id uuid.UUID, render app.RenderEmpty) (app.IdempotentResponse, error) {
 	f.revoked = id
+	return f.record(w, func(_ app.DirectoryRecord, err error) (app.IdempotentResponse, error) { return render(err) })
+}
+
+func (f *fakeControl) ResetMFA(_ context.Context, w app.ServiceWrite, id uuid.UUID, render app.RenderEmpty) (app.IdempotentResponse, error) {
+	f.reset = id
+	return f.record(w, func(_ app.DirectoryRecord, err error) (app.IdempotentResponse, error) { return render(err) })
+}
+
+func (f *fakeControl) Close(_ context.Context, w app.ServiceWrite, id uuid.UUID, render app.RenderEmpty) (app.IdempotentResponse, error) {
+	f.closed = id
 	return f.record(w, func(_ app.DirectoryRecord, err error) (app.IdempotentResponse, error) { return render(err) })
 }
 
@@ -105,7 +117,7 @@ func serviceRig(t *testing.T, with func(*handlers.API, *problem.Writer)) http.Ha
 	callers, err := caller.New(caller.Options{
 		Mode: caller.ModeMesh, Source: caller.SourceHeader, Header: "X-Forwarded-Client-Cert",
 		Format: caller.FormatXFCC, TrustedSidecars: []string{"127.0.0.1/32"},
-		Callers: map[string][]string{ctlCaller: {"accounts:status:write", "accounts:roles:write", "accounts:invite",
+		Callers: map[string][]string{ctlCaller: {"accounts:status:write", "accounts:roles:write", "accounts:invite", "accounts:mfa:reset", "accounts:delete", "accounts:identifiers:write",
 			"directory:read", "directory:read:identifiers"}},
 		Problems: pw, Audit: okAudit{}, Denied: denied, Logger: logger,
 	})
@@ -133,7 +145,11 @@ func controlRequest(method, op, body string) *http.Request {
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	r := httptest.NewRequest(method, "/v1/accounts/"+dirAcc1.String()+"/"+op, rd)
+	path := "/v1/accounts/" + dirAcc1.String()
+	if op != "" { // none: the account itself
+		path += "/" + op
+	}
+	r := httptest.NewRequest(method, path, rd)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -195,18 +211,28 @@ func TestSetAccountRolesHandler(t *testing.T) {
 	}
 }
 
-func TestRevokeAccountSessionsHandler(t *testing.T) {
+// TestEmptyAnswerHandlers: the operations without a body answer 204 with none.
+func TestEmptyAnswerHandlers(t *testing.T) {
 	t.Parallel()
-	f := &fakeControl{}
-	resp := apitest.New(t).Serve(t, controlRig(t, f), controlRequest(http.MethodPost, "sessions/revoke", ""))
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.checkWrite(t)
-	if resp.StatusCode != 204 || len(raw) != 0 || f.revoked != dirAcc1 {
-		t.Errorf("%d %q for %s, want 204 with no body", resp.StatusCode, raw, f.revoked)
+	for _, tc := range []struct {
+		method, op string
+		got        func(*fakeControl) uuid.UUID
+	}{
+		{http.MethodPost, "sessions/revoke", func(f *fakeControl) uuid.UUID { return f.revoked }},
+		{http.MethodPost, "mfa/reset", func(f *fakeControl) uuid.UUID { return f.reset }},
+		{http.MethodDelete, "", func(f *fakeControl) uuid.UUID { return f.closed }},
+	} {
+		f := &fakeControl{}
+		resp := apitest.New(t).Serve(t, controlRig(t, f), controlRequest(tc.method, tc.op, ""))
+		raw, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.checkWrite(t)
+		if resp.StatusCode != 204 || len(raw) != 0 || tc.got(f) != dirAcc1 {
+			t.Errorf("%s %q: %d %q for %s, want 204 with no body", tc.method, tc.op, resp.StatusCode, raw, tc.got(f))
+		}
 	}
 }
 
@@ -226,7 +252,7 @@ func TestAccountControlRefusals(t *testing.T) {
 	} {
 		for _, op := range []struct{ method, path, body string }{
 			{http.MethodPut, "status", `{"status":"active"}`}, {http.MethodPut, "roles", `{"roles":["user"]}`},
-			{http.MethodPost, "sessions/revoke", ""},
+			{http.MethodPost, "sessions/revoke", ""}, {http.MethodPost, "mfa/reset", ""}, {http.MethodDelete, "", ""},
 		} {
 			f := tc.f
 			resp := v.Serve(t, controlRig(t, &f), controlRequest(op.method, op.path, op.body))
@@ -275,9 +301,12 @@ func TestAccountControlShape(t *testing.T) {
 
 func TestAccountControlStub(t *testing.T) {
 	t.Parallel()
-	w := httptest.NewRecorder()
-	controlRig(t, nil).ServeHTTP(w, controlRequest(http.MethodPost, "sessions/revoke", ""))
-	if w.Code != http.StatusNotImplemented {
-		t.Errorf("status %d, want 501", w.Code)
+	for _, r := range []*http.Request{controlRequest(http.MethodPost, "sessions/revoke", ""),
+		controlRequest(http.MethodPost, "mfa/reset", ""), controlRequest(http.MethodDelete, "", "")} {
+		w := httptest.NewRecorder()
+		controlRig(t, nil).ServeHTTP(w, r)
+		if w.Code != http.StatusNotImplemented {
+			t.Errorf("%s: status %d, want 501", r.URL.Path, w.Code)
+		}
 	}
 }

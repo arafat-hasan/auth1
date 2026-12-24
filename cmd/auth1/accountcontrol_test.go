@@ -44,19 +44,22 @@ type controlServer struct {
 	v *apitest.Validator
 }
 
-// write calls the operation op on the account as identity, under key.
+// write calls the operation op on the account as identity, under key; an empty op closes it.
 func (s controlServer) write(t *testing.T, identity, key string, id uuid.UUID, op, body string) answer {
 	t.Helper()
-	method := http.MethodPut
-	if op == "sessions/revoke" {
-		method = http.MethodPost
+	method, path := http.MethodPost, "/v1/accounts/"+id.String()+"/"+op
+	switch op {
+	case "status", "roles":
+		method = http.MethodPut
+	case "": // the account itself: close it
+		method, path = http.MethodDelete, "/v1/accounts/"+id.String()
 	}
 	build := func(base string) *http.Request {
 		var rd io.Reader
 		if body != "" {
 			rd = strings.NewReader(body)
 		}
-		req, err := http.NewRequestWithContext(context.Background(), method, base+"/v1/accounts/"+id.String()+"/"+op, rd)
+		req, err := http.NewRequestWithContext(context.Background(), method, base+path, rd)
 		if err != nil {
 			t.Fatal(err)
 		}

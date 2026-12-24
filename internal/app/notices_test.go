@@ -296,3 +296,51 @@ func TestNoticeRefusesChallengePurpose(t *testing.T) {
 		t.Error("Send of a challenge purpose = nil, want an error")
 	}
 }
+
+// TestNoticeSendEach: a notice to every address goes to each once, by its own channel, and leaves out
+// those that may not receive it.
+func TestNoticeSendEach(t *testing.T) {
+	t.Parallel()
+	retired, long := now.Add(-time.Hour), now.Add(-window)
+	other := ident(6, "email", true, nil)
+	other.AccountID = fakes.ID(99)
+	e := newNotices(t, map[string]identifier.Policy{"email": emailPol, "phone": phonePol}, false)
+	to := []account.Identifier{ident(1, "email", true, &retired), ident(2, "phone", true, nil), ident(3, "phone", false, nil),
+		ident(4, "email", true, &long), ident(5, "username", true, nil), other}
+	n, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: message.NoticeEmailChangeRequested, Variables: emailChangeVars}, to)
+	want := []string{"email " + app.IdentifierRef(fakes.ID(1)), "sms " + app.IdentifierRef(fakes.ID(2))}
+	if diff := cmp.Diff(want, e.recipients()); diff != "" || n != 2 || err != nil {
+		t.Errorf("SendEach = %d, %v; recipients (-want +got):\n%s", n, err, diff)
+	}
+	if n, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: message.NoticeIdentifierChanged,
+		Variables: map[string]any{"type": "email", "occurred_at": occurredAt}}, nil); n != 0 || err != nil {
+		t.Errorf("to nobody: %d, %v; want 0 and no error", n, err)
+	}
+}
+
+// TestNoticeSendEachRefuses: only the notices of an email change may go to every address, and the
+// list is the only recipient; an outbox failure is an error.
+func TestNoticeSendEachRefuses(t *testing.T) {
+	t.Parallel()
+	e := newNotices(t, map[string]identifier.Policy{"email": emailPol, "phone": phonePol}, false)
+	phone := ident(2, "phone", true, nil)
+	for _, p := range message.Purposes() {
+		if p == message.NoticeEmailChangeRequested || p == message.NoticeIdentifierChanged {
+			continue
+		}
+		if _, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: p}, []account.Identifier{phone}); !errors.Is(err, app.ErrMessageInvalid) {
+			t.Errorf("%s: %v, want ErrMessageInvalid", p, err)
+		}
+	}
+	n := app.Notice{Purpose: message.NoticeEmailChangeRequested, Variables: emailChangeVars, To: &phone}
+	if _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, app.ErrMessageInvalid) {
+		t.Errorf("with To: %v, want ErrMessageInvalid", err)
+	}
+	if len(e.outbox.requests) != 0 {
+		t.Errorf("%d requests written, want none", len(e.outbox.requests))
+	}
+	n.To, e.outbox.err = nil, errors.New("down")
+	if _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, e.outbox.err) {
+		t.Errorf("outbox down: %v", err)
+	}
+}

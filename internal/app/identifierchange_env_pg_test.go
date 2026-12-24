@@ -39,6 +39,9 @@ type identifierEnv struct {
 	iopts  app.IdentifierChangeOptions
 	change *app.IdentifierChange
 	reg    *app.Registration // confirms the links
+
+	regDeps app.RegistrationDeps
+	regOpts app.RegistrationOptions
 }
 
 // identifierOption changes the dependencies or options before the use case is built.
@@ -90,7 +93,7 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	}
 	withTypes(t, "email", "phone")(e)
 	e.iopts = app.IdentifierChangeOptions{ConfirmOld: flow.ConfirmOldRequired, PhoneFlowTTL: phoneTTL,
-		LinkClients: map[string]bool{"web": true}}
+		LinkClients: map[string]bool{"web": true, "native": false}}
 	for _, o := range opts {
 		o(e)
 	}
@@ -98,15 +101,17 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	if e.change, err = app.NewIdentifierChange(e.ideps, e.iopts); err != nil {
 		t.Fatal(err)
 	}
-	if e.reg, err = app.NewRegistration(app.RegistrationDeps{
+	e.regDeps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: e.ideps.Challenges, Outbox: e.ideps.Outbox,
 		Audit: e.audit, Hasher: e.hasher, Registry: e.ideps.Registry, Limits: e.deps.Limits, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, MAC: e.mac, Logger: e.ideps.Logger, SignIn: noSignIn{}, EmailChange: e.change,
-	}, app.RegistrationOptions{
+	}
+	e.regOpts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}}, Origins: testOrigins,
 		Locales: []string{"en-GB"}, FlowTTL: 24 * time.Hour, Password: password.Policy{MinLength: 12, MaxLength: 128},
 		FactorLimit: account.FactorLimit{Limit: 10, Window: time.Hour},
-	}); err != nil {
+	}
+	if e.reg, err = app.NewRegistration(e.regDeps, e.regOpts); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -303,12 +308,17 @@ func (e *identifierEnv) changedEvents(t *testing.T, id uuid.UUID) []map[string]a
 // of the identifier_changed notices, oldest first.
 func (e *identifierEnv) changedNotices(t *testing.T) []string {
 	t.Helper()
+	return e.noticeValues(t, "auth.notice_identifier_changed")
+}
+
+// noticeValues is changedNotices for the notices of type typ.
+func (e *identifierEnv) noticeValues(t *testing.T, typ string) []string {
+	t.Helper()
 	r, err := app.NewResolver(app.ResolverOptions{Store: postgres.NewDeliveryReferences(e.db, e.fc, e.ideps.Logger),
 		Audit: e.audit, Links: map[string]string{"web": "https://web.example.com"}, RetiredWindow: window, Logger: e.ideps.Logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const typ = "auth.notice_identifier_changed"
 	var rows []struct{ RequestID, Recipient string }
 	if err := e.su.NewRaw(`SELECT body->>'request_id' AS request_id, body->>'recipient' AS recipient FROM outbox
 		WHERE body->>'type' = ? ORDER BY id`, typ).Scan(t.Context(), &rows); err != nil {

@@ -68,13 +68,14 @@ type IdentifierChangeOptions struct {
 	ConfirmOld flow.ConfirmOld
 	// PhoneFlowTTL is flows.phone_change_ttl; above 0.
 	PhoneFlowTTL time.Duration
-	// LinkClients are the clients with a link_base_url: only through one of them can a link go out.
+	// LinkClients are the clients, each with whether it has a link_base_url: only through one that has
+	// can a link go out.
 	LinkClients map[string]bool
 }
 
 // IdentifierChange changes the email or the phone of an account, or adds the one it has none of
-// (TDD-02 §7, SDD D-11). Its holder starts a change with a reauthentication; the change applies
-// once the addresses that must confirm it have, under the index that keeps a verified value to one
+// (TDD-02 §7, SDD D-11). Its holder starts a change with a reauthentication, or support
+// starts an email change for them (SupportChange); it applies once the addresses that must confirm it have, under the index that keeps a verified value to one
 // account (I-1). No address, handle, code or token goes into an error, an event, an audit entry or a
 // log (G-6).
 type IdentifierChange struct {
@@ -174,9 +175,9 @@ func (c *IdentifierChange) newValue(ctx context.Context, cur CurrentSession, cmd
 
 // available decides whether the account a may take value as its identifier of type idType: it must
 // differ from current, the one it has (nil for none), VALIDATION_FAILED on field otherwise, and no
-// other account may hold it verified (IDENTIFIER_TAKEN). It is called only once the
-// reauthentication has passed: earlier, the answer would tell that the password was right. The
-// index decides again when the change applies.
+// other account may hold it verified (IDENTIFIER_TAKEN). A change by the account calls it only once
+// the reauthentication has passed: earlier, the answer would tell that the password was right. One
+// by support has no password to protect. The index decides again when the change applies.
 func (c *IdentifierChange) available(ctx context.Context, idType, value, field string, current *account.Identifier) (answer, err error) {
 	if current != nil && current.Value == value {
 		return invalidField(field, domain.FieldNotAllowed), nil
@@ -197,12 +198,17 @@ func (c *IdentifierChange) current(ctx context.Context, accountID uuid.UUID, idT
 	if err != nil {
 		return nil, err
 	}
+	return ofType(ids, idType), nil
+}
+
+// ofType returns the identifier of type idType among ids, an account's current ones; nil for none.
+func ofType(ids []account.Identifier, idType string) *account.Identifier {
 	for i := range ids {
 		if ids[i].Type == idType {
-			return &ids[i], nil
+			return &ids[i]
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // sendRefusal separates a send the per-address limits refused, which rolls the step back, from a
@@ -217,7 +223,8 @@ func sendRefusal(err error) (answer, failure error) {
 // finish applies the change that the locked, open flow f confirmed and completes f. When another
 // account has taken the value meanwhile, answer is IDENTIFIER_TAKEN: f is cancelled, the account
 // keeps its old identifier, and the caller commits. What changed goes into details, for the audit.
-// It does not ask who started or confirmed the change: actor is who the event names.
+// It does not ask who started or confirmed the change: actor is who the event names, and when that is
+// a service, every address of the account is told.
 func (c *IdentifierChange) finish(ctx context.Context, a account.Account, f flow.Flow, idType, value string, actor EventActor, details map[string]any) (answer, err error) {
 	answer, err = c.apply(ctx, a, idType, value, actor, details)
 	if err != nil {
@@ -234,10 +241,11 @@ func (c *IdentifierChange) finish(ctx context.Context, a account.Account, f flow
 // index decides whether another account holds the value (I-1); IDENTIFIER_TAKEN undoes the
 // retirement alone, under a savepoint, so the transaction goes on with the old one current.
 func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType, value string, actor EventActor, details map[string]any) (answer, err error) {
-	old, err := c.current(ctx, a.ID, idType)
+	held, err := c.d.Accounts.Identifiers(ctx, a.ID)
 	if err != nil {
 		return nil, err
 	}
+	old := ofType(held, idType)
 	data := IdentifierChanged{AccountID: a.ID, IdentifierType: idType, IdentifierID: c.d.IDs.New(), Actor: actor}
 	err = c.d.Savepoints.Savepoint(ctx, func(ctx context.Context) error {
 		if old != nil { // first: one current identifier per type (I-2)
@@ -265,6 +273,12 @@ func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType,
 	if err := c.d.Outbox.Event(ctx, EventIdentifierChanged, a.ID, data); err != nil {
 		return nil, err
 	}
+	if actor.Kind == ActorService {
+		// Support's word stands behind the change, so every address the account had is told: the old
+		// one, now retired, and the others (TDD-02 §7.2).
+		details["notices"], err = c.d.Notices.SendEach(ctx, a, c.changedNotice(idType), held)
+		return nil, err
+	}
 	skip, err := c.notifyChanged(ctx, a, idType, old)
 	if skip != "" {
 		details["notice_skipped"] = string(skip)
@@ -272,13 +286,18 @@ func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType,
 	return nil, err
 }
 
+// changedNotice is the identifier_changed notice of a change of type idType, now.
+func (c *IdentifierChange) changedNotice(idType string) Notice {
+	return Notice{Purpose: message.NoticeIdentifierChanged,
+		Variables: map[string]any{"type": idType, "occurred_at": c.d.Clock.Now().Format(time.RFC3339)}}
+}
+
 // notifyChanged sends the identifier_changed notice (TDD-06 §7): an email change's to the old
 // address, a phone change's to the account's email. A deployment with no email type tells the old
 // phone. With no old address, there is nobody to tell but the one who just confirmed the new one.
 func (c *IdentifierChange) notifyChanged(ctx context.Context, a account.Account, idType string, old *account.Identifier) (NoticeSkip, error) {
 	email := (identifier.Email{}).Name()
-	n := Notice{Purpose: message.NoticeIdentifierChanged,
-		Variables: map[string]any{"type": idType, "occurred_at": c.d.Clock.Now().Format(time.RFC3339)}}
+	n := c.changedNotice(idType)
 	if _, hasEmail := c.d.Registry.Type(email); idType == email || !hasEmail {
 		if old == nil {
 			return NoticeNoRecipient, nil

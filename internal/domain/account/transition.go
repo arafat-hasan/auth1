@@ -24,7 +24,7 @@ type Effects struct {
 }
 
 // Decision is the outcome of an accepted status change. When Changed is false the change is a
-// no-op: the caller answers 200 and stores no status. When it is true, the caller stores Status,
+// no-op: the caller answers success (200, or 204 for closing) and stores no status. When it is true, the caller stores Status,
 // Reason and Until as they are (empty and nil mean NULL) and applies Effects; the row satisfies
 // the accounts CHECKs.
 type Decision struct {

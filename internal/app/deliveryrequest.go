@@ -163,8 +163,8 @@ func (m *Messages) challenge(p message.Purpose, secret message.Secret, vars map[
 // Notice builds the security notice p with plain variables vars: strings or integers, exactly the
 // ones the purpose lists, none of them a reference or a secret. The request_id is left empty, for
 // the outbox to make it the row's id, and there is no deadline. It goes by the recipient's channel
-// when given, so the purpose's email channel is not enforced here: with no email type, notices go
-// to another identifier (TDD-06 §7), and Notices decides when that is allowed.
+// when given, so the purpose's email channel is not enforced here: with no email type, or for a
+// notice to every address (Purpose.ToAll), one goes to another identifier (TDD-06 §7), and Notices decides when that is allowed.
 func (m *Messages) Notice(p message.Purpose, locale string, to Recipient, vars map[string]any) (DeliveryRequest, error) {
 	spec, ch, err := m.check(p, locale, to, true)
 	if err != nil {

@@ -40,8 +40,9 @@ type API struct {
 	identifierChange IdentifierChange // nil: the email and phone change operations answer 501
 
 	accountControl AccountControl  // nil: the account control operations answer 501
+	supportChange  SupportChange   // nil: the support identifier change answers 501
 	invitations    Invitations     // nil: the invitation operations answer 501
-	problems       *problem.Writer // renders the account control and invitation refusals
+	problems       *problem.Writer // renders the refusals of the service writes
 
 	introspection  Introspection // nil: introspection answers 501
 	introspections metric.Int64Counter

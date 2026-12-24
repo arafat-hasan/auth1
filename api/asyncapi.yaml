@@ -71,8 +71,8 @@ channels:
   account_identifier_changed:
     address: account.identifier_changed
     title: account.identifier_changed
-    description: An email or phone change applied, by the account or through support. The previous identifier,
-      if any, is no longer current.
+    description: An email or phone change applied. The actor is the account or, for an email change
+      that support started, that service. The previous identifier, if any, is no longer current.
     messages:
       account_identifier_changed_v1:
         $ref: '#/components/messages/account_identifier_changed_v1'
@@ -179,7 +179,7 @@ channels:
     address: account.mfa_reset
     title: account.mfa_reset
     description: A service reset the account's lost second factor. The factor and recovery codes were
-      erased and every session revoked; the next sign-in enrols again.
+      erased and every session revoked; the next sign-in on a client that requires MFA enrols again.
     messages:
       account_mfa_reset_v1:
         $ref: '#/components/messages/account_mfa_reset_v1'
@@ -266,7 +266,8 @@ channels:
   account_deleted:
     address: account.deleted
     title: account.deleted
-    description: The account was closed. Its sessions are revoked, its credentials and factors erased,
+    description: The account was closed; one closed while pending never had an account.registered.
+      Its sessions are revoked, its credentials and factors erased,
       and its identifiers released.
     messages:
       account_deleted_v1:
@@ -318,8 +319,8 @@ operations:
   publish_account_identifier_changed:
     action: send
     title: Publish account.identifier_changed
-    summary: An email or phone change applied, by the account or through support. The previous identifier,
-      if any, is no longer current.
+    summary: An email or phone change applied. The actor is the account or, for an email change that
+      support started, that service. The previous identifier, if any, is no longer current.
     channel:
       $ref: '#/channels/account_identifier_changed'
     messages:
@@ -420,7 +421,7 @@ operations:
     action: send
     title: Publish account.mfa_reset
     summary: A service reset the account's lost second factor. The factor and recovery codes were erased
-      and every session revoked; the next sign-in enrols again.
+      and every session revoked; the next sign-in on a client that requires MFA enrols again.
     channel:
       $ref: '#/channels/account_mfa_reset'
     messages:
@@ -502,7 +503,8 @@ operations:
   publish_account_deleted:
     action: send
     title: Publish account.deleted
-    summary: The account was closed. Its sessions are revoked, its credentials and factors erased, and
+    summary: The account was closed; one closed while pending never had an account.registered. Its
+      sessions are revoked, its credentials and factors erased, and
       its identifiers released.
     channel:
       $ref: '#/channels/account_deleted'
@@ -740,8 +742,8 @@ components:
     account_identifier_changed_v1:
       name: account.identifier_changed
       title: account.identifier_changed v1
-      summary: An email or phone change applied, by the account or through support. The previous identifier,
-        if any, is no longer current.
+      summary: An email or phone change applied. The actor is the account or, for an email change
+        that support started, that service. The previous identifier, if any, is no longer current.
       traits:
       - $ref: '#/components/messageTraits/cloudEvent'
       payload:
@@ -1055,7 +1057,7 @@ components:
       name: account.mfa_reset
       title: account.mfa_reset v1
       summary: A service reset the account's lost second factor. The factor and recovery codes were erased
-        and every session revoked; the next sign-in enrols again.
+        and every session revoked; the next sign-in on a client that requires MFA enrols again.
       traits:
       - $ref: '#/components/messageTraits/cloudEvent'
       payload:
@@ -1350,7 +1352,8 @@ components:
     account_deleted_v1:
       name: account.deleted
       title: account.deleted v1
-      summary: The account was closed. Its sessions are revoked, its credentials and factors erased, and
+      summary: The account was closed; one closed while pending never had an account.registered. Its
+        sessions are revoked, its credentials and factors erased, and
         its identifiers released.
       traits:
       - $ref: '#/components/messageTraits/cloudEvent'

@@ -29,8 +29,7 @@ func newInvitations(p registrationParts, registration *app.Registration) (*app.I
 	if err != nil {
 		return nil, err
 	}
-	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
-	idem, err := app.NewIdempotency(uow, uow, postgres.NewIdempotencyKeys(p.db, fc), cfg.Retention.IdempotencyKeys)
+	idem, err := newIdempotency(p)
 	if err != nil {
 		return nil, err
 	}

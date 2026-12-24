@@ -47,8 +47,10 @@ func TestStateRoundTrip(t *testing.T) {
 			`{"confirm_old":"required","old_confirmed":true,"new_confirmed":true}`},
 		{"email_change notify", EmailChangeState{ConfirmOld: ConfirmOldNotify, NewConfirmed: true},
 			`{"confirm_old":"notify","old_confirmed":false,"new_confirmed":true}`},
-		{"email_change support", EmailChangeState{ConfirmOld: ConfirmOldSupport},
-			`{"confirm_old":"support","old_confirmed":false,"new_confirmed":false}`},
+		{"email_change support", EmailChangeState{ConfirmOld: ConfirmOldSupport, StartedBy: &StartedBy{ID: "backoffice", OnBehalfOf: "staff:1"}},
+			`{"confirm_old":"support","old_confirmed":false,"new_confirmed":false,"started_by":{"id":"backoffice","on_behalf_of":"staff:1"}}`},
+		{"email_change support for nobody named", EmailChangeState{ConfirmOld: ConfirmOldSupport, NewConfirmed: true, StartedBy: &StartedBy{ID: "backoffice"}},
+			`{"confirm_old":"support","old_confirmed":false,"new_confirmed":true,"started_by":{"id":"backoffice"}}`},
 		{"phone_change", PhoneChangeState{}, `{}`},
 		{"totp_replacement", TOTPReplacementState{}, `{}`},
 	}
@@ -116,7 +118,11 @@ func TestMarshalStateRefuses(t *testing.T) {
 		EmailChangeState{},
 		EmailChangeState{ConfirmOld: "optional"},
 		EmailChangeState{ConfirmOld: ConfirmOldNotify, OldConfirmed: true},
-		EmailChangeState{ConfirmOld: ConfirmOldSupport, OldConfirmed: true},
+		EmailChangeState{ConfirmOld: ConfirmOldSupport, OldConfirmed: true, StartedBy: &StartedBy{ID: "backoffice"}},
+		EmailChangeState{ConfirmOld: ConfirmOldSupport},
+		EmailChangeState{ConfirmOld: ConfirmOldSupport, StartedBy: &StartedBy{OnBehalfOf: "staff:1"}},
+		EmailChangeState{ConfirmOld: ConfirmOldNotify, StartedBy: &StartedBy{ID: "backoffice"}},
+		EmailChangeState{ConfirmOld: ConfirmOldRequired, StartedBy: &StartedBy{ID: "backoffice"}},
 	} {
 		if _, err := MarshalState(s); !errors.Is(err, ErrStateInvalid) {
 			t.Errorf("MarshalState(%#v) error = %v, want ErrStateInvalid", s, err)
