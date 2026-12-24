@@ -966,7 +966,8 @@ Support operations (TDD-05 §6, TDD-03 §6, TDD-02 §7.2, SDD D-11, D-14): all t
 ignores `Effects.CancelFlows` and `Effects.RevokeSessions`, so `Close` itself cancels the open flows of
 every `flow.Kinds()` (`account_closed`; a new kind is covered by being listed there), then revokes the
 sessions (`account_deleted`). It emits `account.deleted` alone, for a `pending` account too; an account
-already closed is `204`, audited `changed: false`. Personal data stays until the anonymisation job.
+already closed is `204`, audited `changed: false`. Personal data stays until the anonymisation job; the
+rows of an account closed while `pending` go with the purge (Retention, above; `TestPurgeClosedAccounts`).
 `AccountControl.ResetMFA` uses `eraseMFA` (`mfa_reset`) whatever it finds, so an unconfirmed secret and
 a waiting enrolment or replacement end too; only a confirmed factor makes it revoke every session, send
 `notice_mfa_changed` (`change: reset`) and emit `account.mfa_reset`, else it is `204` with

@@ -182,7 +182,7 @@ func (e *mfaEnv) closeAccount(t *testing.T, id uuid.UUID) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := (&controlEnv{ctl: ctl}).close(t, write("close", id.String()), id); r.err != nil || r.resp.Status != 204 {
+	if r := (&controlEnv{ctl: ctl}).close(t, write("close-"+id.String(), id.String()), id); r.err != nil || r.resp.Status != 204 {
 		t.Fatalf("close: %v, %v; want 204", r.resp, r.err)
 	}
 	e.checkClosed(t, id)

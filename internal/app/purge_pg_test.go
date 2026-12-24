@@ -254,3 +254,25 @@ func TestPurgeKeepsResend(t *testing.T) {
 	e.exec(t, "UPDATE flows SET completed_at = now() WHERE id = ?", r.flowID)
 	challenges(1) // the new one is not old enough
 }
+
+// TestPurgeClosedAccounts: the purge deletes an account that a service closed while pending, whose
+// flow and status AccountControl.Close must therefore end in one transaction, and keeps one closed
+// after it was active.
+func TestPurgeClosedAccounts(t *testing.T) {
+	t.Parallel()
+	e := newInviteEnv(t, false)
+	pending := e.invite(t, "web", inviteEmail)
+	e.closeAccount(t, pending)
+	e.closeAccount(t, e.accountID)
+	short := defaultWindows
+	short.ExpiredRegistrations = time.Nanosecond
+	if err := e.purge(t, short).Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, "SELECT count(*) FROM accounts WHERE id = ?", pending); n != 0 {
+		t.Error("the account closed while pending is left")
+	}
+	if n := e.count(t, "SELECT count(*) FROM accounts WHERE id = ?", e.accountID); n != 1 {
+		t.Error("the account closed while active is gone")
+	}
+}
