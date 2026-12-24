@@ -178,12 +178,12 @@ redis:    { address: redis:6379, prefix: "auth1:", password_file: "" }   # rate-
 amqp:     { url_file: testdata/example/secrets/amqp/url }   # url_file default /secrets/amqp/url
 
 retention:
-  expired_registrations: 168h             # expired registrations are deleted after this
-  closed_challenges: 720h                 # closed challenges are deleted after this
-  revoked_sessions: 2160h                 # revoked sessions are deleted after this
-  idempotency_keys: 24h                   # idempotency keys are kept this long
-  published_outbox: 168h                  # published outbox rows are deleted after this
-  audit_client_details: 2160h             # client details in audit rows are cleared after this
+  expired_registrations: 168h             # accounts that expired or were closed while pending; at least 1h and otp.cooldown
+  closed_challenges: 720h                 # closed challenges and flows; at least 1h, otp.cooldown and reset_account's window
+  revoked_sessions: 2160h                 # revoked or expired sessions; below 90 days, devices are known for less time
+  idempotency_keys: 24h                   # idempotency keys are kept this long; at least 1h
+  published_outbox: 168h                  # published outbox rows; at least 24h and every links and otp ttl
+  audit_client_details: 2160h             # IPs and user agents in the audit, and user agents of unused sessions; at least 24h
 
 telemetry:
   otlp_endpoint: ""                       # OTLP/HTTP collector base URL (spans go to /v1/traces); empty: no trace export

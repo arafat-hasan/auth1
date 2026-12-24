@@ -221,7 +221,7 @@ reference is omitted.
 
 Rules, checked for each reference:
 
-1. **The request was really sent.** The `request_id` must name a delivery outbox row (kept 7 days), and the reference must appear in that row's body. auth1 resolves only what it asked to send. Possessing a challenge id is not enough (I-20).
+1. **The request was really sent.** The `request_id` must name a delivery outbox row (kept 7 days after it is published, `retention.published_outbox`, which start-up keeps above every message's life: TDD-08 §3.1), and the reference must appear in that row's body. auth1 resolves only what it asked to send. Possessing a challenge id is not enough (I-20).
 2. **Secrets and challenge targets:** the challenge is open (`closed_at` null, `expires_at` in the future, `attempts < max_attempts`).
 3. **Identifiers:** current; or, for a notice row, retired less than `delivery.retired_address_window` ago (7 days).
 4. **Display names:** the account exists and is not `deleted`. The value is the current display name, read when resolved, not the one at the time of the request.

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.3 |
+| Version | 0.4 |
 | Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.18: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| SDD | [design.md](../design.md) 0.19: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The
@@ -117,7 +117,9 @@ In steps 2 and 3, a flow or challenge that a request holds locked is skipped and
 run; step 1 waits for the account's lock. A failure of one account is logged and the others go
 on; a failure of the store ends the run, which then records no success.
 
-The purge job deletes those `pending`-then-`deleted` accounts and their rows 7 days later *(cfg)*.
+The purge job deletes those `pending`-then-`deleted` accounts and their rows 7 days later *(cfg)*,
+and likewise a `pending` account that a service closed (§9; TDD-01 §5). Both cancel the flow and set
+the status in one transaction, which is how the purge knows them.
 
 ## 3. Registration
 

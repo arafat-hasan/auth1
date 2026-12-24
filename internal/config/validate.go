@@ -34,6 +34,7 @@ func (c *Config) Validate() error {
 	v.identifiers()
 	v.smsBudget()
 	v.telemetry()
+	v.retention()
 	return joinProblems(v.problems)
 }
 

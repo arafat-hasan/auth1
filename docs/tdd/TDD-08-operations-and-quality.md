@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
+| Version | 0.7 |
 | Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.18: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.19: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -266,6 +266,17 @@ telemetry:
 - zero for `outbox.poll_interval`, `batch_size`, `max_attempts` or `publish_timeout`, or a
   `publish_timeout` above 20 s, which with the outcome write would outlast the event relay's 30 s
   lease (TDD-06 §3.1). This applies in every environment;
+- a `retention` value that would break what reads the rows (TDD-01 §5). These apply in every environment:
+  - zero for any key;
+  - `audit_client_details` below 24 h, or `idempotency_keys` below 1 h. Nothing reads the rows for
+    that long, but what they hold cannot be brought back: `90s` written for 90 days would clear
+    the whole audit at the first run, and forget a key while its caller still retries;
+  - `expired_registrations` or `closed_challenges` below 1 h, the send window of L-7, or below
+    `otp.cooldown` (L-9): the send limits count the rows these purges delete (TDD-07 §5);
+  - `closed_challenges` below `rate_limits.reset_account.window` (L-6);
+  - `published_outbox` below 24 h, a notice's life, or below `links.verification_ttl`,
+    `links.reset_ttl`, `links.invitation_ttl` or `otp.ttl`: the resolver finds a message through its
+    published row (TDD-06 §6);
 - `passwords.min_length` above `passwords.max_length`, which would refuse every password. This
   applies in every environment;
 - `passwords.argon2` beyond what a stored hash may carry (TDD-03 §1.3): `memory` above 1GiB or
@@ -395,6 +406,7 @@ within 500 ms, 300 ms and 200 ms.
 | Signing keyring invalid | the error log `signing keyring invalid` on any replica | §6.1 |
 | Redis down | limiter errors > 0 for 5 min | §6.6 |
 | Expiry job stalled | oldest expired open flow > 1 h | §6.11 |
+| Job stalled | the newest `auth1_job_last_success_timestamp` of a periodic job (§7), over all replicas, is older than 3 of its intervals and 1 h, or absent | §6.14 |
 | Hashing saturated | `auth1_hash_rejected_total` rate > 0 for 5 min | §6.12 |
 | SMS budget | remaining < 10%, or exhausted | §6.7 |
 
@@ -415,6 +427,7 @@ Each is a short procedure kept in `docs/runbooks/`. To be written with the imple
 11. **Expiry job stalled.**
 12. **Hashing saturated.**
 13. **Point-in-time restore.** Restore; run migrations; `auth1 sessions revoke-all`; check `signing_keys` against the keyring; announce that people must sign in again.
+14. **Job stalled.** The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
 
 ## 7. Jobs
 
@@ -424,14 +437,14 @@ Each is a short procedure kept in `docs/runbooks/`. To be written with the imple
 | Flow expiry | 1 min | Yes | TDD-02 §2.5 |
 | Successor erasure | 30 s | Yes | TDD-04 §3 |
 | Purge | 1 h | Yes | TDD-01 §5 |
-| Audit detail clearing | 1 h | Yes | Null `auth_audit.ip`, `user_agent` past 90 days; `sessions.user_agent` 90 days after `last_used_at` (TDD-01 §5) |
-| Audit partitions | 1 day | Yes | Create the next 2 monthly partitions |
+| Audit detail clearing | 1 h | Yes | Null `auth_audit.ip`, `user_agent` past `retention.audit_client_details`; `sessions.user_agent` as long after `last_used_at` (TDD-01 §5) |
+| Audit partitions | 1 h | Yes | Create the partitions of this month and the next 2 that are missing, waiting at most 2 s for the lock (TDD-01 §4.1) |
 | Keyring sync | 30 s poll | No | TDD-04 §5.2 |
 | Bootstrap | Start-up | Yes | TDD-02 §8.1 |
 
 **Leader election.**
 - Each leader-elected job holds a session-level `pg_try_advisory_lock(<class>, <job id>)` on a dedicated connection, one per instance for all its jobs. The class is "jobs" in ASCII, so the two-key lock never meets the migrator's.
-- A lost connection loses the lock, and another replica takes over at its next tick. The leader checks it still holds the lock before each run, and during a run every 5 s, cancelling the run when it does not; a write a run had in flight re-checks under its row locks, so a short overlap with the next leader changes nothing twice.
+- A lost connection loses the lock, and another replica takes over at its next tick: a job's interval is also how long it waits after a failure, or after a start at which the old leader still held the lock. So the partition job runs every hour, though a month passes between two partitions: daily, and with a deployment every day, it might never run. With no partition missing it takes no lock on `auth_audit`. The leader checks it still holds the lock before each run, and during a run every 5 s, cancelling the run when it does not; a write a run had in flight re-checks under its row locks, so a short overlap with the next leader changes nothing twice.
 - A job that runs once, at start-up, is tried again when it fails: after 5 s, then twice as long each time, up to 5 minutes, until it succeeds.
 - A run never overlaps the job's previous run: ticks missed while a run is going are dropped.
 - Every job records `auth1_job_last_success_timestamp`.

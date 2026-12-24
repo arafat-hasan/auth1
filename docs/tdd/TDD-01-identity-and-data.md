@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.1 |
-| Date | 2026-10-26 |
-| SDD | [design.md](../design.md) 0.4: D-2, D-3, D-5, D-18, D-19, §11 |
+| Version | 0.2 |
+| Date | 2026-12-23 |
+| SDD | [design.md](../design.md) 0.19: D-2, D-3, D-5, D-18, D-19, §11 |
 | Owner | Arafat Hasan |
 
 How auth1 identifies records, models accounts and identifiers, protects personal data at rest, and
@@ -363,7 +363,7 @@ What a failure was, and other non-secret facts, go in `details`.
 
 - `auth1_migrator` owns the schema.
 - `auth1_app` gets `SELECT, INSERT, UPDATE, DELETE` on every table except `auth_audit`. On `auth_audit` it gets `INSERT, SELECT`, and `UPDATE (ip, user_agent)` only (I-11).
-- Partitions are created by the job, which runs as `auth1_app` through a `SECURITY DEFINER` function owned by the migrator.
+- Partitions are created by the job, which runs as `auth1_app` through a `SECURITY DEFINER` function owned by the migrator. Creating one takes `ACCESS EXCLUSIVE` on `auth_audit`, so the job sets a `lock_timeout` of 2 s: otherwise one long read of the audit would make the job wait, and every audit write queue behind it.
 
 ### 4.2 Concurrency rules
 
@@ -382,27 +382,46 @@ What a failure was, and other non-secret facts, go in `details`.
 
 ## 5. Retention
 
-| Data | Kept | Then |
+| Data | Kept *(cfg: `retention.<key>`)* | Then |
 |---|---|---|
-| Pending account of an expired flow | Identifiers retired at expiry | Rows purged 7 days later *(cfg)* |
-| Closed challenges | 30 days | Deleted, after their `challenge_sends` rows |
-| Closed flows | 30 days after `completed_at` or `cancelled_at` | Deleted, after their challenges |
-| Revoked or expired sessions and their refresh tokens | 90 days | Deleted |
+| An account deleted while `pending` (expired, or closed by a service) | Identifiers retired at once; rows 7 days (`expired_registrations`) | Deleted, with every row that references it |
+| Closed challenges | 30 days (`closed_challenges`), and until their flow has closed | Deleted, after their `challenge_sends` rows |
+| Closed flows | 30 days after `completed_at` or `cancelled_at` (`closed_challenges`) | Deleted, after their challenges |
+| Revoked or expired sessions and their refresh tokens | 90 days after `revoked_at`, else after the earlier of the two expiries (`revoked_sessions`) | Deleted |
 | Refresh successor | Grace window | `successor_enc` set to null within a minute |
 | Recovery codes, used or not | Until the next regeneration or the removal of MFA | Deleted in that transaction (TDD-03 §5.3, §5.4); no purge |
 | `client_assertions` | Until `expires_at` | Deleted |
-| `sms_budget` | 30 days | Deleted |
-| `sign_in_throttles` | 90 days after `updated_at` | Deleted |
-| Idempotency keys | 24 h | Deleted |
-| Published outbox rows | 7 days | Deleted |
-| `auth_audit` | Kept; monthly partitions | `ip`, `user_agent` set to null after 90 days; a product may drop partitions past its legal horizon |
-| `sessions.user_agent` | 90 days after `last_used_at`, so a live session keeps it | Null |
-| Deleted accounts | Kept encrypted, released from uniqueness | Erasure on request (SDD O-2) |
+| `sms_budget` | 30 days, fixed | Deleted |
+| `sign_in_throttles` | 90 days after `updated_at`, fixed | Deleted |
+| Idempotency keys | 24 h (`idempotency_keys`) | Deleted |
+| Published outbox rows, skipped ones included | 7 days after `published_at` (`published_outbox`) | Deleted. A pending or parked row is never purged |
+| `auth_audit` | Kept; monthly partitions | `ip`, `user_agent` set to null after 90 days (`audit_client_details`); a product may drop partitions past its legal horizon |
+| `sessions.user_agent` | 90 days after `last_used_at` (`audit_client_details`), so a session in use keeps it | Null |
+| Other deleted accounts | Kept encrypted, released from uniqueness | Erasure on request (SDD O-2) |
 
 Each purge by age, and each clearing of IPs and user agents, reads an index on its cut-off column, and every foreign key has an
 index that starts with its column, so a purge scans no table, either to find its rows or to check
-the rows that reference them. Only a pending account's rows are purged from `accounts`; there is no
+the rows that reference them. Only an account deleted while `pending` is purged from `accounts`; there is no
 `ON DELETE CASCADE`, so the purge deletes the referencing rows first.
+
+**Which accounts were `pending`.** An account is purged when it is `deleted` and has a
+`registration` or `invitation` flow whose `cancelled_at` equals the account's `status_changed_at`.
+Both are the `now()` of the transaction that deleted it (TDD-02 §2.5, §9), and that flow was open
+only because nobody had completed it: an account that was ever `active` completed its flow instead.
+The purge of closed flows leaves such a flow to the purge of its account, so the mark is never lost.
+
+**Challenges of an open flow.** A flow still reads its closed challenges: a resend finds the
+identifier to verify by the newest one, expired or not (TDD-02 §2.4), and a password reset finds the
+step-up already passed (TDD-02 §6). So no challenge is purged while its flow is open, however short
+`closed_challenges` is.
+
+**Batches.** Each purge takes at most 500 rows (100 accounts or sessions), and with them the rows that
+reference them, in one short transaction, and repeats until a batch comes back short. It takes rows
+`FOR UPDATE SKIP LOCKED`, so it waits for no request that holds one; a skipped row goes at the next
+run. It locks a parent before it deletes the children, so two overlapping leaders cannot deadlock.
+The children are locked without skipping; the purges of flows and accounts, which hold the most
+locks, wait at most 5 s for one, then fail and run again. Every cut-off is
+the database's `now()`. A kind that fails fails the run, and the other kinds still run.
 
 ## 6. Implementation guidelines *(guideline)*
 

@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.18 (design of auth1 1.0) |
+| Version | 0.19 (design of auth1 1.0) |
 | Date | 2026-12-23 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.18 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.19 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -788,7 +788,7 @@ The full table is in TDD-07. The principles:
 | Scaling | CPU and memory bound on Argon2id. Replicas sized from the load test (O-3) |
 | Database | Its own database and role. Migrations run as a pre-deploy job. Expand and contract only |
 | Health | `/livez` (process); `/readyz` (PostgreSQL reachable, keyrings loaded). Redis and the broker are reported but do not fail readiness |
-| Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. Closed challenges and closed flows: 30 days. Revoked sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days. Deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command (O-2) |
+| Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows, except that of sessions, where a shorter one only makes a device unknown sooner (TDD-07 §4). Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command (O-2) |
 | Backup and restore | The platform's point-in-time recovery (A-7). After any restore to an earlier point, the runbook revokes every session (`auth1 sessions revoke-all`), because the restored rows may bring back revoked sessions or used refresh tokens |
 | Jobs | Outbox relay; flow expiry; erasing grace successors; purges; clearing audit IPs; creating audit partitions; re-encryption on request |
 | Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code and on contract lint errors (vacuum; the AsyncAPI CLI), and runs `oasdiff` against the last release tag, warn-only until `v1.0.0` |
@@ -1132,6 +1132,7 @@ within 500 ms, 300 ms and 200 ms.
 - a key that cannot be promoted
 - Redis down
 - expiry job stalled
+- any other periodic job without a recent success
 - hashing saturation
 - the SMS budget
 
@@ -1258,3 +1259,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.16 | 2026-12-23 | I-16 is about the sessions *created* while TOTP is on: enabling it leaves the existing ones as they signed in (TDD-03 §4.2); before, the two contradicted each other. D-8: removing or resetting MFA also ends the sign-ins waiting for their second step (for the reset, TDD-03 §6 said so already), and removing names the session revocation. §10: `CHALLENGE_CLOSED` also answers a confirmation with nothing to confirm. `api/openapi.yaml` lists `410` on `confirmTotpEnrolment` |
 | 0.17 | 2026-12-23 | D-11, D-4: an invitation is refused when none of its roles is allowed on its client, and with `429` when its message may not be sent; one resumed before acceptance is accepted with its flow and new handle, where before it could not continue without the lost link; until acceptance nothing else moves it. Bootstrap ends when an account past `pending` holds a bootstrap role, so one interrupted between two emails continues; before, the first pending invitation ended it. `api/openapi.yaml`: `acceptInvitation` takes `flow_id` and `handle` instead of `token`, `LinkConfirmed` has `accepted`, `createInvitation` lists `429` and `503` |
 | 0.18 | 2026-12-23 | D-7: a password change or reset also cancels open email and phone changes. D-11: an account may add an email or phone it has none of; a change that loses the value to another account keeps the old identifier. §8.1: a link confirms an email change only for an `active` account. `api/asyncapi.yaml`: `previous_identifier_id` of `account.identifier_changed` is optional, absent when an identifier was added |
+| 0.19 | 2026-12-23 | D-19 retention: a `pending` account that a service closes is purged like an expired registration; before, only expiry was named, and closing one kept its rows for ever. Expired sessions, a session's user agent and the start-up check of short retentions are named |

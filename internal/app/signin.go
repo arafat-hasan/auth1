@@ -41,7 +41,7 @@ type SignInOptions struct {
 	// tokens.refresh_absolute_ttl; each above 0.
 	FlowTTL, IdleTTL, AbsoluteTTL time.Duration
 	// KnownDeviceWindow is how long after its last session ended a device stays known (TDD-07 §4:
-	// 90 days); above 0.
+	// 90 days, or retention.revoked_sessions when the purge removes the session sooner); above 0.
 	KnownDeviceWindow time.Duration
 	// RestrictedSignIn is statuses.restricted_sign_in.
 	RestrictedSignIn bool
