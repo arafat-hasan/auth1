@@ -4,11 +4,11 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.20 (design of auth1 1.0) |
+| Version | 0.21 (design of auth1 1.0) |
 | Date | 2026-12-24 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.20 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.21 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -537,6 +537,7 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - **Phone change.** Reauthentication. An OTP goes to the new number; on success the unique index settles uniqueness and the swap applies. The account's email receives a notice.
 - **Adding an identifier.** An account with no current email, or no current phone (an optional type left out at registration), adds one through the same operations, with the same reauthentication. Only the new address confirms, whatever the policy, and `account.identifier_changed` then names no previous identifier.
 - **A change applies once, under the unique index.** When another account has verified the value meanwhile, the change ends with `IDENTIFIER_TAKEN` and the old identifier stays current.
+- **A change also ends the sign-ins still waiting for a code or a second step.** One of them may have passed a code sent to the old address (D-8), whose holder must not get a session, or enrol a second factor, once the owner has replaced it.
 - **A link needs no session**, so the account's status is checked when it is confirmed: only an `active` account's email changes (§8.1).
 - **Invitation.** A service with `accounts:invite` invites an email with a display name, a client and roles. At least one of the roles must be allowed on the client, or the person could never sign in there. An email that is another account's verified email gets `409 IDENTIFIER_TAKEN`. Otherwise auth1 creates a `pending` account, opens an `invitation` flow and sends `invitation_link`. When the send limits (D-17) refuse the message, the invitation is refused with `429` and nothing is created: an unaccepted invitation cannot be sent again.
 - **Accepting an invitation** takes the link token (which verifies the email) or, after a resume (D-4), the flow and its new handle; a password, and a value for every other identifier the policy requires. The flow then continues exactly like a registration: one challenge per remaining identifier, then `complete`, then, on a client that requires MFA, enrolment (D-8). An invited account is held to the same identifier policy as a registered one.
@@ -758,7 +759,7 @@ The full table is in TDD-07. The principles:
 - **What protects the service per IP lives in Redis** and fails open, with an alert.
 - **No hard lockout.** Failed sign-ins add a delay that doubles from 1 s to 15 min. The delay is counted per account and **per device**: a browser that has signed in to that account before carries a signed device cookie. Its failures are counted on their own, so an attacker's failures from elsewhere do not delay the owner's known device (OWASP device cookies).
 - **Sends are limited per target value** (blind index), whatever the account: at most one per 60 s and 5 per hour *(cfg)*. This stops mail bombing and SMS pumping through many pending accounts.
-- **Second-factor failures per account**: 10 an hour across OTPs, TOTP and recovery codes *(cfg)*; then verification waits for the hour to pass.
+- **Second-factor failures per account**: 10 an hour across TOTP, recovery codes and the OTPs that prove an account already known to the caller *(cfg)*; then verification waits for the hour to pass. A code of an OTP **sign-in** is not among them: anyone can ask for one, so counting it would let a stranger lock the owner's second factor. Its own attempts, the send limits and the pause after them bound it (about 12 guesses an hour per address, with the defaults).
 - **A global SMS budget** per hour *(cfg)*. Above it, SMS sends are refused and an alert fires: protection against toll fraud.
 - **Client IP** comes from `X-Forwarded-For` only through the configured trusted proxies (`http.trusted_proxies`). IPv6 addresses are keyed by their /64 prefix.
 - **Overload.** The Argon2id semaphore (D-7) answers `503 UNAVAILABLE` when full, rather than queueing without bound.
@@ -836,6 +837,7 @@ A refused transition is `409 STATUS_TRANSITION_INVALID`.
 | Flow | `pending` | `active` | `suspended`, `banned` | `deleted` |
 |---|---|---|---|---|
 | Sign in | `REGISTRATION_INCOMPLETE` if the sign-in identifier is verified and the password correct; otherwise `INVALID_CREDENTIALS` | Required factors (D-8) → full session | Required factors → restricted session *(cfg: or `ACCOUNT_RESTRICTED`)* | `INVALID_CREDENTIALS` |
+| Ask for a sign-in code | Nothing sent; 202 | A code, if the account may sign in on the client; 202 | A code *(cfg: or nothing sent)*; 202 | Nothing sent; 202 |
 | Refresh | — | Full tokens | Restricted tokens | Refused; sessions revoked |
 | Password reset | Nothing sent; 202 | Allowed, with the proof of D-10 | Allowed; status unchanged | Nothing sent; 202 |
 | Sensitive operations (D-9) | — | Allowed | `ACCOUNT_RESTRICTED` | — |
@@ -850,7 +852,7 @@ stateDiagram-v2
   state Flow {
     [*] --> open
     open --> completed
-    open --> cancelled: replaced, out of attempts, the password changed, the value taken, the second factor removed or reset, or the account closed
+    open --> cancelled: replaced, out of attempts, the password or an identifier changed, the value taken, the second factor removed or reset, or the account closed
     open --> expired: expires_at passed
   }
   state Challenge {
@@ -1078,7 +1080,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Threat (STRIDE) | Mitigation | Residual |
 |---|---|---|
 | Credential stuffing, password spraying (S) | Per-IP windows; per-account and per-device delays; deny-list; identifier check; optional TOTP, required on `required` clients | Distributed slow attacks find valid passwords; accounts without TOTP are then taken over. Products encourage enrolment and require it on sensitive clients |
-| Brute-forcing an OTP, TOTP or recovery code (S) | 3 attempts per code; 5 per sign-in flow; 10 second-factor failures per account per hour; MACs compared in constant time | — |
+| Brute-forcing an OTP, TOTP or recovery code (S) | 3 attempts per code, then a pause on new codes to that address; 5 per sign-in flow; 10 second-factor failures per account per hour; MACs compared in constant time | — |
 | Real-time phishing of password and TOTP (S) | Origin checks; notices of new sign-ins *(cfg)* | TOTP is phishable. WebAuthn after 1.0 (O-5) |
 | SIM swap (S) | SMS is never a second factor; an SMS sign-in OTP needs TOTP when the account has it; the SMS reset step-up is off by default | For an account without TOTP, SMS sign-in or the SMS step-up rests on the phone line alone |
 | Account takeover through the mailbox (S) | Reset needs TOTP when enrolled (D-10); email change needs reauthentication and, by default, the old address | For an account without TOTP (and without the SMS step-up), the mailbox alone resets the password. Support-driven changes depend on the product's identity proofing |
@@ -1088,7 +1090,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Spoofed workload identity (S) | Identity headers accepted only from the sidecar's address, or from the verified peer certificate | Depends on the mesh |
 | Replayed client assertion (S) | `jti` single use; `exp` at most 5 minutes; `aud` = the token endpoint | — |
 | Over-broad service access (E, I) | Scopes per identity; identifier values behind their own scope; every directory call audited | A compromised caller acts within its scopes |
-| Account enumeration (I) | Reset and resume always answer 202; sign-in failures are uniform; dummy hash for unknown identifiers; per-IP limits | Registration reveals a verified-taken identifier, because products require it |
+| Account enumeration (I) | Reset, resume and a request for a sign-in code always answer 202, and a sign-in code that does not sign in always gets the same answer; sign-in failures are uniform; dummy hash for unknown identifiers; per-IP limits | Registration reveals a verified-taken identifier, because products require it |
 | Mail bombing, SMS pumping (D) | Send limits per target value; calling-code allowlist; global SMS budget | — |
 | Lockout of a victim (D) | Delays, not lockouts; device cookies keep the owner's known device usable | A victim on a new device waits out the delay |
 | Hashing exhaustion (D) | Argon2id semaphore; 503 when full; per-IP limits before hashing | — |
@@ -1264,3 +1266,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.18 | 2026-12-23 | D-7: a password change or reset also cancels open email and phone changes. D-11: an account may add an email or phone it has none of; a change that loses the value to another account keeps the old identifier. §8.1: a link confirms an email change only for an `active` account. `api/asyncapi.yaml`: `previous_identifier_id` of `account.identifier_changed` is optional, absent when an identifier was added |
 | 0.19 | 2026-12-23 | D-19 retention: a `pending` account that a service closes is purged like an expired registration; before, only expiry was named, and closing one kept its rows for ever. Expired sessions, a session's user agent and the start-up check of short retentions are named |
 | 0.20 | 2026-12-24 | D-11: a support identifier change names its client, needs an `active` account, changes only an email, is refused with `429` when its link may not be sent, tells every other verified address of the account by its own channel, and its event names the service; before, no client was known, a phone change had nobody to give its handle to, and the notices could reach the lost mailbox alone. D-8: a reset without a confirmed factor only ends what could still give the account one. D-5: closing a `pending` account emits `account.deleted`. §8.1: closing a closed account answers `204`, as the contract does. `api/openapi.yaml`: `SupportIdentifierChange` requires `client_id` and admits only `email`; `startSupportIdentifierChange` lists `429`; it, `resetAccountMfa` and `deleteAccount` list `503` |
+| 0.21 | 2026-12-24 | OTP sign-in. §8.1: asking for a sign-in code always answers 202, and sends nothing to an account that may not sign in. D-17: a wrong sign-in code does not count in the account's second-factor failures; before, a stranger could lock an owner's second factor with them. D-11, §8.2: an identifier change ends the sign-ins in progress; before, the holder of a replaced number could finish one. `api/openapi.yaml`: `verifySignInOtp` answers `CODE_INVALID` for every handle and code that does not sign in, so it no longer lists `410`, and takes the device cookie and `User-Agent`; `OtpSignInStarted.expires_at` is the code's |

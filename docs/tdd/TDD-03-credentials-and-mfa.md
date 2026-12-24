@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.3 |
+| Version | 0.4 |
 | Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.20: D-7, D-8, D-9, D-10, I-16 … I-19 |
+| SDD | [design.md](../design.md) 0.21: D-7, D-8, D-9, D-10, I-16 … I-19 |
 | Owner | Arafat Hasan |
 
 Passwords, the optional TOTP factor, recovery codes, enrolment (forced and self-service), removal,
@@ -127,6 +127,10 @@ invitation completion (TDD-02 §3, §8), in this order:
 | Has a confirmed TOTP | any | `202 MFA_REQUIRED`; the `sign_in` flow moves to step `second_factor` |
 | Has none | `required` | `202 MFA_ENROLMENT_REQUIRED`; the flow moves to step `enrolment` (§4.1) |
 | Has none | `optional` | Complete the sign-in at once (TDD-02 §5.3); `200` with the tokens |
+
+A password sign-in opens its flow at that step. An OTP sign-in has one already, at `first_factor`: it
+moves to the step under a **new handle**, so the handle given before any factor passed never works
+after one, and keeps its `expires_at`.
 
 **Completing it.** `POST /v1/sessions/mfa` (`handle`, `second_factor`). The flow must be a
 `sign_in` at step `second_factor`. Verify (§3.1, §3.2), then complete the sign-in (TDD-02 §5.3).

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.2 |
-| Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.19: D-2, D-3, D-5, D-18, D-19, §11 |
+| Version | 0.3 |
+| Date | 2026-12-24 |
+| SDD | [design.md](../design.md) 0.21: D-2, D-3, D-5, D-18, D-19, §11 |
 | Owner | Arafat Hasan |
 
 How auth1 identifies records, models accounts and identifiers, protects personal data at rest, and
@@ -187,7 +187,7 @@ CREATE TABLE flows (
     expires_at    timestamptz NOT NULL,
     completed_at  timestamptz,
     cancelled_at  timestamptz,
-    close_reason  text,                                         -- replaced, expired, account_closed, attempts, password_changed, identifier_taken, mfa_removed, mfa_reset
+    close_reason  text,                                         -- replaced, expired, account_closed, attempts, password_changed, identifier_taken, mfa_removed, mfa_reset, identifier_changed
     created_at    timestamptz NOT NULL,
     CHECK ((completed_at IS NULL AND cancelled_at IS NULL) OR pending_secret IS NULL)
 );
