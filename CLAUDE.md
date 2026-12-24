@@ -471,8 +471,8 @@ service audience, `sub` = `client_id`, `scope`), signed before the `jti` is reco
 failure leaves the assertion usable; `tokens.Validator.ValidateService` fills
 `caller.TokenVerifier` (`serviceTokens`) and accepts only that audience and exact claim set, while
 `Validate` refuses a service token, so neither kind passes for the other (`config.Validate` keeps
-the service audience apart from user tokens'). L-15 (per client) is WP-80's and the purge of
-`client_assertions` WP-81's. Tests mint assertions with `internal/testing/assertiontest`
+the service audience apart from user tokens'). L-15 (per client) is WP-80's; the purge job
+deletes expired `client_assertions`. Tests mint assertions with `internal/testing/assertiontest`
 (`NewClient(t, id, "RS256"|"ES256")`, `JWKS`, `Public`, `Mint` with `Claims`, `Header`, `SignedBy`,
 `Unsigned`, `HMAC`); `startCCServer` in `cmd/auth1` runs `serve` with a client.
 
@@ -931,14 +931,18 @@ scheduler retries it with a growing wait, and logs name an email by its line in 
 Retention (TDD-01 §5, TDD-08 §7): three jobs over `postgres.Retention`, wired in
 `cmd/auth1/jobs.go`: `app.Purge` (`purge`, lock 3, hourly), `app.DetailClearing`
 (`audit-detail-clearing`, lock 4, hourly) and `app.AuditPartitions` (`audit-partitions`, lock 5,
-daily: this month and the next 2). Each store method takes one batch, `(ctx, olderThan, limit)`, by
+hourly, since a missed or failed run waits a whole interval: this month and the next 2). Each purge
+and clearing method takes one batch, `(ctx, olderThan, limit)`, by
 the database's `now()`, `FOR UPDATE SKIP LOCKED`; `runRetention` repeats it, a transaction each,
-until a batch is short, logs `kind` and `count`, and lets the other kinds run when one fails. The
+until a batch is short, logs `kind` and `count`, logs a failed kind at once (`retention kind failed`:
+the scheduler drops the error of a cancelled run), and lets the other kinds run when one fails. The
 rules for a new statement: `= ANY(ARRAY(SELECT … LIMIT ? FOR UPDATE SKIP LOCKED))` (a join to a CTE
 scans the table), an index on the cut-off column, parents locked before children are deleted
 (G-5), and an entry in `retentionStatements` (`TestRetentionPlans`). A new table that references
 `accounts`, `flows`, `challenges` or `sessions` must be deleted in `retention.go` (`accountTables`,
-`deleteFlows`, `deleteAccounts`), or the purge fails on its foreign key; `TestPurgeExpiredAccounts`
+`deleteFlows`, `deleteAccounts`, and for a child of `challenges` or `sessions` also the
+`deleteDueWith` statements, which take one child table and which no test checks for a new one), or
+the purge fails on its foreign key; `TestPurgeExpiredAccounts`
 finds the tables from the catalogue and fails until `fill` has a row in it. Only an account deleted while `pending` is ever deleted:
 `pendingMark` finds it by a `registration` or `invitation` flow whose `cancelled_at` equals the
 account's `status_changed_at`, so whatever closes a pending account must cancel its flow and call
@@ -946,7 +950,7 @@ account's `status_changed_at`, so whatever closes a pending account must cancel 
 flow alone. A closed challenge is purged only once its flow has closed, since a resend and a reset
 read it. The purge takes account locks without `GetForUpdate`, so it moves no version, and
 writes no event or audit row. `config.Validate` refuses a retention shorter than what reads the rows
-(`internal/config/retention.go`); a new reader of old rows adds its minimum there. Unpublished
+(`internal/config/retention.go`; `revoked_sessions` has no minimum); a new reader of old rows adds its minimum there. Unpublished
 outbox rows are never purged, and audit rows never deleted: `auth1_app` may update only their `ip`
 and `user_agent` (I-11). Tests: `internal/adapters/postgres/retention_*_test.go` (`retentionDB`),
 `internal/app/purge_pg_test.go` (overlapping leaders, purges beside requests) and

@@ -117,7 +117,9 @@ The query covers every send to that value, whatever account, flow or challenge i
 on the challenge, so each window counts exactly the sends made within it. Counting on `challenges`
 cannot: `sends` and `last_sent_at` do not say when the earlier sends were, and a verification link
 lives 24 h, so counting all of a challenge's sends whenever one was recent would let one send an
-hour hold the value at its limit for every account. The windows are configuration *(cfg)*. The lock makes the check and the send
+hour hold the value at its limit for every account. The short window (`otp.resend_after`) and
+the hourly limit (`otp.max_sends_per_hour`) are configuration *(cfg)*; the long window is fixed at
+1 h, below which no retention of these rows may go (TDD-08 §3.1). The lock makes the check and the send
 exact: two concurrent sends to one value from different accounts cannot both pass. It is taken
 after the account, flow and challenge locks and held until commit; a use case sending to several
 values checks them in one order, by type, then by value: an email change that the old address

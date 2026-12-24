@@ -415,10 +415,12 @@ identifier to verify by the newest one, expired or not (TDD-02 §2.4), and a pas
 step-up already passed (TDD-02 §6). So no challenge is purged while its flow is open, however short
 `closed_challenges` is.
 
-**Batches.** Each purge deletes at most 500 rows (100 accounts or sessions, whose children
-multiply) in one short transaction, and repeats until a batch comes back short. It takes rows `FOR
-UPDATE SKIP LOCKED`, so it waits for no request; a skipped row goes at the next run. It locks a
-parent before it deletes the children, so two overlapping leaders cannot deadlock. Every cut-off is
+**Batches.** Each purge takes at most 500 rows (100 accounts or sessions), and with them the rows that
+reference them, in one short transaction, and repeats until a batch comes back short. It takes rows
+`FOR UPDATE SKIP LOCKED`, so it waits for no request that holds one; a skipped row goes at the next
+run. It locks a parent before it deletes the children, so two overlapping leaders cannot deadlock.
+The children are locked without skipping; the purges of flows and accounts, which hold the most
+locks, wait at most 5 s for one, then fail and run again. Every cut-off is
 the database's `now()`. A kind that fails fails the run, and the other kinds still run.
 
 ## 6. Implementation guidelines *(guideline)*

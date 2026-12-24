@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.3 |
+| Version | 0.4 |
 | Date | 2026-12-23 |
-| SDD | [design.md](../design.md) 0.18: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| SDD | [design.md](../design.md) 0.19: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The

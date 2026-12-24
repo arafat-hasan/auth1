@@ -788,7 +788,7 @@ The full table is in TDD-07. The principles:
 | Scaling | CPU and memory bound on Argon2id. Replicas sized from the load test (O-3) |
 | Database | Its own database and role. Migrations run as a pre-deploy job. Expand and contract only |
 | Health | `/livez` (process); `/readyz` (PostgreSQL reachable, keyrings loaded). Redis and the broker are reported but do not fail readiness |
-| Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows. Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command (O-2) |
+| Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows, except that of sessions, where a shorter one only makes a device unknown sooner (TDD-07 §4). Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command (O-2) |
 | Backup and restore | The platform's point-in-time recovery (A-7). After any restore to an earlier point, the runbook revokes every session (`auth1 sessions revoke-all`), because the restored rows may bring back revoked sessions or used refresh tokens |
 | Jobs | Outbox relay; flow expiry; erasing grace successors; purges; clearing audit IPs; creating audit partitions; re-encryption on request |
 | Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code and on contract lint errors (vacuum; the AsyncAPI CLI), and runs `oasdiff` against the last release tag, warn-only until `v1.0.0` |
@@ -1132,6 +1132,7 @@ within 500 ms, 300 ms and 200 ms.
 - a key that cannot be promoted
 - Redis down
 - expiry job stalled
+- any other periodic job without a recent success
 - hashing saturation
 - the SMS budget
 
