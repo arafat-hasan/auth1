@@ -74,8 +74,8 @@ type IdentifierChangeOptions struct {
 }
 
 // IdentifierChange changes the email or the phone of an account, or adds the one it has none of
-// (TDD-02 §7, SDD D-11). Its holder starts a change with a reauthentication; the change applies
-// once the addresses that must confirm it have, under the index that keeps a verified value to one
+// (TDD-02 §7, SDD D-11). Its holder starts a change with a reauthentication, or support
+// starts an email change for them (SupportChange); it applies once the addresses that must confirm it have, under the index that keeps a verified value to one
 // account (I-1). No address, handle, code or token goes into an error, an event, an audit entry or a
 // log (G-6).
 type IdentifierChange struct {
@@ -175,9 +175,9 @@ func (c *IdentifierChange) newValue(ctx context.Context, cur CurrentSession, cmd
 
 // available decides whether the account a may take value as its identifier of type idType: it must
 // differ from current, the one it has (nil for none), VALIDATION_FAILED on field otherwise, and no
-// other account may hold it verified (IDENTIFIER_TAKEN). It is called only once the
-// reauthentication has passed: earlier, the answer would tell that the password was right. The
-// index decides again when the change applies.
+// other account may hold it verified (IDENTIFIER_TAKEN). A change by the account calls it only once
+// the reauthentication has passed: earlier, the answer would tell that the password was right. One
+// by support has no password to protect. The index decides again when the change applies.
 func (c *IdentifierChange) available(ctx context.Context, idType, value, field string, current *account.Identifier) (answer, err error) {
 	if current != nil && current.Value == value {
 		return invalidField(field, domain.FieldNotAllowed), nil

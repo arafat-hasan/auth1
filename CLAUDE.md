@@ -246,7 +246,9 @@ anything else with `ErrMessageInvalid`; a link goes only by email; never build a
 zero value is none. `Notices.Send` writes a notice in the caller's transaction and returns a
 `NoticeSkip` when it writes none. It chooses the recipient: an explicit `Notice.To` if current or
 retired less than `retired_address_window` ago (no fallback); otherwise the verified email or, only
-when the deployment has no email type, the first verified identifier by type name. With an email type, notices go only by email, but for the two that `Notices.SendEach` may send to every address (`Purpose.ToAll`, below). `internal/adapters/delivery/capture`
+when the deployment has no email type, the first verified identifier by type name. With an email
+type, notices go only by email, but for the two that `Notices.SendEach` may send to every address
+(`Purpose.ToAll`, below). `internal/adapters/delivery/capture`
 keeps the last 1000 messages resolved and serves `GET /dev/messages?to=`; `newDelivery` builds it
 only in `development` and `serve` mounts it through `server.Options.Dev` at the root, outside the
 contract. `test/contract` checks stored delivery bodies against `DeliveryRequest` with
@@ -538,7 +540,10 @@ its context ends (or the connection deadline taken from it) is a retry `smtp: ti
 token and `Idempotency-Key: <request_id>`, follows no redirect; 2xx sent, 408/429/5xx retry, else
 parked. `loadDirect` in `cmd/auth1/direct.go` (for `config check` and `serve`) loads the templates
 and secret files and refuses a channel in use without its transport (a phone type with empty
-`calling_codes` sends nothing); it warns once per type with no default-locale template (notices by email alone when email is in use, the `ToAll` ones by SMS too), which `config check` prints to stderr without failing. `config.Validate` checks `smtp.port`, `smtp.from`,
+`calling_codes` needs none, but uses a configured gateway and is warned of without one, since
+phones verified before are still told of a support change); it warns once per type with no
+default-locale template (notices by email alone when email is in use, the `ToAll` ones by SMS too).
+`config check` prints the warnings to stderr without failing. `config.Validate` checks `smtp.port`, `smtp.from`,
 `username`/`password_file` together and `sms.url` (https outside development).
 `serveDeps.smtpRootCAs` trusts a test server; `internal/testing/smtptest` is an in-process SMTP
 server (STARTTLS, implicit or none, AUTH PLAIN, scripted `Reply`, `Hang`). The example templates
@@ -813,7 +818,8 @@ no guess uncounted, and a wrong password is counted before, not with, its audit.
 Account control (TDD-05 §6, SDD D-14): `app.AccountControl` (`NewAccountControl` refuses a missing
 dependency; `newAccountControl` in `cmd/auth1/accountcontrol.go`, mounted with
 `(*handlers.API).WithAccountControl(c, pw)`, nil: `501`) has `SetStatus`, `SetRoles` and
-`RevokeSessions`, and is the pattern for the other service writes. Each method calls
+`RevokeSessions` (and `Close` and `ResetMFA`: Support operations, below), and is the pattern for the
+other service writes. Each method calls
 `serviceWrites.run(ctx, w, action, accountID, op, render)` (`internal/app/servicewrite.go`), which
 refuses a write whose `Caller` is missing or not its key's, runs `op` through `Idempotency.Run`, so
 the key is the first lock, and audits a refusal (`IDEMPOTENCY_KEY_REUSED` included) after the
@@ -839,7 +845,8 @@ Roles on a `pending` or `deleted` account are `STATUS_TRANSITION_INVALID`; `gran
 `idempotency.Response`. Tests: `internal/app/accountcontrol*_pg_test.go` (`newControlEnv` over
 `newRefreshEnv`, `write(key, same)`), `internal/app/servicewrite_test.go`,
 `internal/http/handlers/accountcontrol_test.go` (`controlRig`) and
-`cmd/auth1/accountcontrol_test.go` (`TestAccountControlAPI`: T-13 and T-25 on one server; closing is T-27, below; `controlServer.write`).
+`cmd/auth1/accountcontrol_test.go` (`TestAccountControlAPI`: T-13, and T-25 for the statuses `PUT` accepts, on one server; closing is
+T-27, below; `controlServer.write`).
 
 Email and phone changes (TDD-02 §7, SDD D-11): `app.IdentifierChange` (`NewIdentifierChange` refuses
 a missing dependency; `newIdentifierChange` in `cmd/auth1/identifierchange.go`, mounted with
@@ -848,13 +855,14 @@ a missing dependency; `newIdentifierChange` in `cmd/auth1/identifierchange.go`, 
 before the password (`newValue`: Origin, the policy, L-8 once per message) must not tell whether it
 was right, so `available` (`IDENTIFIER_TAKEN`; the account's own value is `VALIDATION_FAILED` on
 `new_email` / `new_phone`) runs only in `op`. A session of a client without a `link_base_url` cannot
-start an email change (`422`). `finish` is the one way to apply a change, for WP-76 too: under the
+start an email change (`422`). `finish` is the one way to apply a change, for support's changes too: under the
 account and flow locks it calls `apply` and completes the flow. `apply` takes the event's actor, asks
 nothing about who confirmed, retires the old identifier and adds the new one under a savepoint,
 emits `account.identifier_changed` (`app.IdentifierChanged`, ids only; `previous_identifier_id`
 absent when one was added) and sends `notice_identifier_changed`: an email change's to the old
 address, already retired (`Notice.To`), a phone change's to the account's email, or the old phone in
-a deployment with no email type. `IDENTIFIER_TAKEN` rolls back the savepoint alone, and the caller
+a deployment with no email type (a change by support tells every address: Support operations,
+below). `IDENTIFIER_TAKEN` rolls back the savepoint alone, and the caller
 commits: the proof is used, the flow is cancelled `identifier_taken`, the old identifier stays.
 Email: `POST /v1/verification-links/confirm` stays `Registration.ConfirmLink`, which counts L-12,
 finds the link, checks the Origin and hands an `email_change` flow to

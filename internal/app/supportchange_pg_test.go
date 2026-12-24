@@ -318,6 +318,9 @@ func TestSupportChangeTaken(t *testing.T) {
 	e.exec(t, "UPDATE identifiers SET value_bidx = ? WHERE account_id = ?", e.index(t, "email", newEmail), e.accountID)
 	_, err := e.link(t, token)
 	wantCode(t, err, domain.CodeIdentifierTaken)
+	if a := e.last(t, emailConfirm); a["outcome"] != "failure" || a["code"] != string(domain.CodeIdentifierTaken) || a["confirm_old"] != "support" {
+		t.Errorf("audit %v, want the refusal of a support change", a)
+	}
 	if v := e.value(t, e.plainID, "email"); v != enrolEmail || e.flowEnd(t, s.FlowID) != "identifier_taken" ||
 		e.changedEvents(t, e.plainID) != nil || e.changedNotices(t) != nil {
 		t.Errorf("email %q, flow %s, events %v, notices %v; want the old email and none", v, e.flowEnd(t, s.FlowID),
@@ -335,6 +338,9 @@ func TestSupportChangeStatusAtConfirm(t *testing.T) {
 	wantCode(t, err, domain.CodeChallengeClosed)
 	if v := e.value(t, e.plainID, "email"); v != enrolEmail {
 		t.Errorf("email %q, want the old one", v)
+	}
+	if a := e.last(t, emailConfirm); a["outcome"] != "failure" || a["confirm_old"] != "support" {
+		t.Errorf("audit %v, want the refusal of a support change", a)
 	}
 }
 

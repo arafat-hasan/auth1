@@ -4,6 +4,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -174,6 +175,60 @@ func TestCloseEveryFlowKind(t *testing.T) {
 	}
 }
 
+// closeAccount closes the account of another environment's database.
+func (e *mfaEnv) closeAccount(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	ctl, err := app.NewAccountControl(controlDeps(t, e), app.AccountControlOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := (&controlEnv{ctl: ctl}).close(t, write("close", id.String()), id); r.err != nil || r.resp.Status != 204 {
+		t.Fatalf("close: %v, %v; want 204", r.resp, r.err)
+	}
+	e.checkClosed(t, id)
+	if n := len(e.events(t, id, app.EventDeleted)); n != 1 {
+		t.Errorf("%d account.deleted events, want 1", n)
+	}
+}
+
+// TestCloseInvitation: closing an invited account, before or after it accepted, ends its invitation,
+// and the address can be invited again as another account.
+func TestCloseInvitation(t *testing.T) {
+	t.Parallel()
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted %t", accepted), func(t *testing.T) {
+			t.Parallel()
+			e := newInviteEnv(t, false)
+			id := e.invite(t, "web", inviteEmail)
+			token := e.token(t, id)
+			next := func() error { _, err := e.inv.Accept(t.Context(), acceptCmd(token)); return err }
+			if accepted {
+				r := e.accept(t, id, "")
+				next = func() error { _, err := e.complete(t, r); return err }
+			}
+			e.closeAccount(t, id)
+			checkDomainCode(t, "the next step", next(), domain.CodeChallengeClosed)
+			e.checkClosed(t, id)
+			e.age(t)
+			if again := e.invite(t, "web", inviteEmail); again == id {
+				t.Error("the address was invited as the closed account")
+			}
+		})
+	}
+}
+
+// TestCloseRegistration: closing an account whose registration is verified but not complete ends the
+// registration.
+func TestCloseRegistration(t *testing.T) {
+	t.Parallel()
+	e := newCompleteEnv(t)
+	r := e.verified(t, "web", "grace@example.org")
+	e.closeAccount(t, r.accountID)
+	_, err := e.complete(t, r)
+	checkDomainCode(t, "complete", err, domain.CodeChallengeClosed)
+	e.checkClosed(t, r.accountID)
+}
+
 // TestCloseAgain: closing a closed account, under a new key, answers 204 and emits nothing; a
 // replay does not even audit; a reused key and an unknown account are refused.
 func TestCloseAgain(t *testing.T) {
@@ -244,8 +299,8 @@ func TestCloseRollsBack(t *testing.T) {
 		broken(&e.deps)
 		e.build(t)
 		var r result
-		if _, err := e.ctl.Close(t.Context(), write("k", "x"), e.user.ID, r.empty); err == nil {
-			t.Errorf("%s: no error", name)
+		if _, err := e.ctl.Close(t.Context(), write("k", "x"), e.user.ID, r.empty); !errors.Is(err, errOutbox) {
+			t.Errorf("%s: %v, want the failure", name, err)
 		}
 		a, err := e.repo.Get(t.Context(), e.user.ID)
 		if left := e.remains(t, e.user.ID); err != nil || a.Status != account.StatusActive || left["argon2 hash"] != 1 ||
@@ -389,6 +444,53 @@ func TestCloseRacesLink(t *testing.T) {
 			}
 			return func() error {
 				_, err := reg.ConfirmLink(context.Background(), app.ConfirmLink{Token: token, IP: mfaIP})
+				return err
+			}
+		}
+	})
+}
+
+func TestCloseRacesAcceptance(t *testing.T) {
+	t.Parallel()
+	raceClose(t, domain.CodeChallengeClosed, func(t *testing.T) (*mfaEnv, uuid.UUID, func(app.AuditWriter, app.AccessIssuer) func() error) {
+		e := newInviteEnv(t, false)
+		id := e.invite(t, "web", inviteEmail)
+		cmd := acceptCmd(e.token(t, id))
+		return e.mfaEnv, id, func(audit app.AuditWriter, _ app.AccessIssuer) func() error {
+			rd := e.regDeps
+			rd.Audit = audit
+			reg, err := app.NewRegistration(rd, e.regOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := e.ideps
+			d.Registration = reg
+			inv, err := app.NewInvitations(d, e.iopts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() error {
+				_, err := inv.Accept(context.Background(), cmd)
+				return err
+			}
+		}
+	})
+}
+
+func TestCloseRacesCompletion(t *testing.T) {
+	t.Parallel()
+	raceClose(t, domain.CodeChallengeClosed, func(t *testing.T) (*mfaEnv, uuid.UUID, func(app.AuditWriter, app.AccessIssuer) func() error) {
+		e := newCompleteEnv(t)
+		r := e.verified(t, "web", "grace@example.org")
+		return e.mfaEnv, r.accountID, func(audit app.AuditWriter, _ app.AccessIssuer) func() error {
+			d := e.regDeps
+			d.Audit = audit
+			reg, err := app.NewRegistration(d, e.regOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() error {
+				_, err := reg.Complete(context.Background(), app.CompleteRegistration{FlowID: r.flowID, Handle: r.handle, IP: mfaIP})
 				return err
 			}
 		}

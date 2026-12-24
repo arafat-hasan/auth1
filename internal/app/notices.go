@@ -52,8 +52,9 @@ const (
 // ago, and otherwise the notice is skipped: there is no fallback. With none, the notice goes to the
 // account's current verified email or, only when the deployment has no email type, to the
 // account's first verified identifier by type name. Notices go by email whenever the deployment
-// has an email type, but for the two that SendEach may send to every address. A notice is best-effort: with no recipient, or with the new-sign-in notice
-// off, it writes nothing and says why.
+// has an email type, but for the two that SendEach may send to every address. A notice is
+// best-effort: with no recipient, or with the new-sign-in notice off, it writes nothing and says
+// why.
 type Notices struct {
 	accounts Accounts
 	outbox   OutboxWriter
@@ -90,9 +91,9 @@ func (n *Notices) Send(ctx context.Context, a account.Account, notice Notice) (N
 
 // SendEach writes the notice about account a once to each of to that may receive it, by its own
 // channel, whether or not the deployment has an email type, and returns how many it wrote. It is
-// for the purposes that may go to every address (message.Purpose.ToAll), so that neither a mailbox
-// that support believes lost nor one that is lost alone hears of the change; another purpose, or a
-// notice.To, is ErrMessageInvalid. An identifier that is not a's, unverified, of a type the
+// for the purposes that may go to every address (message.Purpose.ToAll), so that the
+// old mailbox hears of the change, in case it is not lost, and so do the other addresses, in case it
+// is; another purpose, or a notice.To, is ErrMessageInvalid. An identifier that is not a's, unverified, of a type the
 // deployment does not have or retired too long ago is left out. As for Send, to must come from the
 // use case's locked read.
 func (n *Notices) SendEach(ctx context.Context, a account.Account, notice Notice, to []account.Identifier) (int, error) {

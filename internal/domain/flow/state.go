@@ -63,7 +63,8 @@ const (
 var confirmOlds = []ConfirmOld{ConfirmOldRequired, ConfirmOldNotify, ConfirmOldSupport}
 
 // State is the non-secret step state of a flow, stored in flows.state (TDD-02 §2.1). There is one
-// type per kind; no state holds a secret or a personal value.
+// type per kind; no state holds a secret or a person's address or name, but EmailChangeState's
+// StartedBy keeps the Auth1-Actor a service sent, as the audit does.
 type State interface {
 	// Kind returns the flow kind the state belongs to.
 	Kind() Kind

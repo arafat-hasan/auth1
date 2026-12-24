@@ -253,17 +253,20 @@ func TestResetRollsBack(t *testing.T) {
 }
 
 // TestResetRaces: a reset against each step that confirms a factor, in both orders: the first is
-// held with its locks until the other waits. No factor or recovery code is left.
+// held with its locks until the other waits. No factor or recovery code is left. A reset that found a
+// confirmed factor, the step's included, revokes every session, the step's included, and says so
+// once; one that found none does neither.
 func TestResetRaces(t *testing.T) {
 	t.Parallel()
 	type step struct {
 		name string
 		code domain.Code // what the step answers after the reset
+		had  bool        // the account has a confirmed factor before the step
 		// prepare returns the account and the step, built to audit through audit.
 		prepare func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error)
 	}
 	for _, s := range []step{
-		{"forced enrolment", domain.CodeChallengeClosed, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
+		{"forced enrolment", domain.CodeChallengeClosed, false, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
 			in := e.enrolStep(t)
 			raw := secretOf(t, e.start(t, in.Handle))
 			d := e.enrolDep
@@ -277,7 +280,7 @@ func TestResetRaces(t *testing.T) {
 				return err
 			}
 		}},
-		{"self-service enrolment", domain.CodeChallengeClosed, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
+		{"self-service enrolment", domain.CodeChallengeClosed, false, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
 			cur, _ := e.browser(t, e.plainID)
 			_, raw := e.enable(t, cur)
 			return e.plainID, func() error {
@@ -285,7 +288,7 @@ func TestResetRaces(t *testing.T) {
 				return err
 			}
 		}},
-		{"replacement", domain.CodeTokenInvalid, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
+		{"replacement", domain.CodeTokenInvalid, true, func(t *testing.T, e *resetEnv, audit app.AuditWriter) (uuid.UUID, func() error) {
 			cur, _ := e.browser(t, e.accountID)
 			r := e.startReplacement(t, cur)
 			return e.accountID, func() error {
@@ -328,6 +331,21 @@ func TestResetRaces(t *testing.T) {
 				}
 				if n := e.factorRows(t, id); n != 0 {
 					t.Errorf("%d factor rows after the reset, want none", n)
+				}
+				told := 0
+				if s.had || !resetFirst {
+					told = 1
+					live := e.count(t, "SELECT count(*) FROM sessions WHERE account_id = ? AND revoked_at IS NULL", id)
+					revoked := e.count(t, "SELECT count(*) FROM sessions WHERE account_id = ? AND revoke_reason = 'mfa_reset'", id)
+					if live != 0 || revoked == 0 {
+						t.Errorf("%d sessions live and %d revoked by the reset, want none and the step's", live, revoked)
+					}
+				}
+				if n := len(e.events(t, id, app.EventMFAReset)); n != told {
+					t.Errorf("%d account.mfa_reset events, want %d", n, told)
+				}
+				if a := e.audits(t, "account.reset_mfa"); len(a) != 1 || a[0]["changed"] != (told == 1) {
+					t.Errorf("audits %v, want one with changed %t", a, told == 1)
 				}
 			})
 		}

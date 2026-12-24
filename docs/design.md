@@ -735,7 +735,8 @@ A **`MessageDelivery` port** with three adapters, chosen by `delivery.adapter`:
 - optionally, a new sign-in *(cfg)*
 
 Notices go to the account's email or, in a deployment with no email type, to its first verified
-identifier; only those about a change started by support go to every verified identifier (D-11). A notice about an address that was just replaced goes to the **old** address: the resolver resolves a
+identifier; only those about a change started by support go to every verified identifier the account
+had before the change (D-11). A notice about an address that was just replaced goes to the **old** address: the resolver resolves a
 retired identifier for notices only, for 7 days *(cfg)*.
 
 **Locale.** Each account has a locale from `locales.allowed`, set at registration and changeable
@@ -849,7 +850,7 @@ stateDiagram-v2
   state Flow {
     [*] --> open
     open --> completed
-    open --> cancelled: replaced, out of attempts, the password changed, the value taken, or the account closed
+    open --> cancelled: replaced, out of attempts, the password changed, the value taken, the second factor removed or reset, or the account closed
     open --> expired: expires_at passed
   }
   state Challenge {
@@ -886,7 +887,7 @@ restricted at each refresh, from the account's status at that moment.
 | Support identifier change (email) | Service (`accounts:identifiers:write`) | The new address | Identifier replaced | TDD-02 §7 |
 | MFA replace, removal, recovery-code regeneration | Signed-in person | Reauthentication (D-9) | New factor, no factor, or new codes | TDD-03 §5 |
 | MFA reset | Service (`accounts:mfa:reset`) | The product's identity proofing | Factor erased, sessions revoked | TDD-03 §6 |
-| Status change, role change, closing | Service | Scope and idempotency key | §8.1 | TDD-05 §5 |
+| Status change, role change, closing | Service | Scope and idempotency key | §8.1 | TDD-05 §6 |
 
 ### 9.1 Sign-in
 

@@ -301,7 +301,7 @@ and the answer is `IDENTIFIER_TAKEN`. The person starts again with another value
 actor the service in `started_by`, since the request that confirms has no service caller; and the
 `identifier_changed` notice goes to the old address (resolved as retired) and to every other
 verified identifier of the account, each by its own channel. The confirmation's audit entry names
-the account, with `confirm_old: support`.
+the account, with `confirm_old: support`, which a refused confirmation's entry has too.
 
 A password change or reset cancels a support change like any other email change (SDD D-7); support
 starts it again. Support cannot change a phone in 1.0: a code needs the flow's handle and a session,

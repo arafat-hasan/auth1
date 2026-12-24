@@ -143,8 +143,8 @@ const mfaChangeEnrolled = "enrolled"
 // eraseMFA erases the account's second factor (TDD-03 §5.4, §6): the TOTP factor, confirmed or not,
 // and every recovery code; and cancels, with reason, the open sign_in flows, which could no longer
 // pass their second step, and the open totp_replacement flows, so that no factor returns. The
-// caller holds the account lock and has locked no session yet (G-5); it revokes the sessions, sends
-// the notice and emits the event.
+// caller holds the account lock and has locked no session yet (G-5); when the
+// factor was confirmed, it then revokes the sessions, sends the notice and emits the event.
 func eraseMFA(ctx context.Context, accounts Accounts, flows Flows, accountID uuid.UUID, reason flow.CloseReason) error {
 	for _, kind := range []flow.Kind{flow.KindSignIn, flow.KindTOTPReplacement} {
 		if _, err := flows.CancelOpen(ctx, accountID, kind, reason); err != nil {

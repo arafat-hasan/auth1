@@ -137,6 +137,9 @@ func (c *IdentifierChange) ConfirmEmailLink(ctx context.Context, f flow.Flow, fo
 	entry := AuditEntry{AccountID: f.AccountID, ActorKind: ActorAnonymous, Action: op, IP: cmd.IP,
 		Details: map[string]any{"purpose": string(found.Purpose)}}
 	entry.withFlow(f)
+	if s, ok := f.State.(flow.EmailChangeState); ok && s.StartedBy != nil { // set once, when the flow opens
+		entry.Details["confirm_old"] = string(s.ConfirmOld)
+	}
 	out := LinkConfirmed{Purpose: found.Purpose, FlowID: f.ID}
 	var answer error
 	err := c.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
@@ -171,7 +174,6 @@ func (c *IdentifierChange) ConfirmEmailLink(ctx context.Context, f flow.Flow, fo
 			actor := AccountActor(a.ID)
 			if by := state.StartedBy; by != nil {
 				actor = ServiceActor(ServiceCaller{ID: by.ID, Actor: by.OnBehalfOf})
-				details["confirm_old"] = string(state.ConfirmOld)
 			}
 			// A taken value commits: the link is used and the flow ended.
 			if answer, err = c.finish(ctx, a, lf, (identifier.Email{}).Name(), value, actor, details); err != nil || answer != nil {
