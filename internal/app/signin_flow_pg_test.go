@@ -114,6 +114,25 @@ func TestAfterFirstFactorMovesFlow(t *testing.T) {
 	}
 }
 
+// TestAfterFirstFactorRefusesNoFlow: a code without its flow, which would stay open, is a fault.
+func TestAfterFirstFactorRefusesNoFlow(t *testing.T) {
+	t.Parallel()
+	e := newMFAEnv(t)
+	for _, first := range []flow.FirstFactor{flow.FirstFactorSMS, flow.FirstFactorEmail} {
+		err := e.uow.Do(t.Context(), func(ctx context.Context) error {
+			a, err := e.accounts.GetForUpdate(ctx, e.accountID)
+			if err != nil {
+				return err
+			}
+			_, _, err = e.signIn.AfterFirstFactor(ctx, app.FirstFactorPassed{Account: a, ClientID: "web", First: first, IP: mfaIP})
+			return err
+		})
+		if !errors.Is(err, app.ErrCompletionMismatch) {
+			t.Errorf("%s: %v; want ErrCompletionMismatch", first, err)
+		}
+	}
+}
+
 // TestAfterFirstFactorRefusesFlow: a flow that is not the account's sign_in on the client at
 // first_factor, by the factor passed, is a fault in the caller, and nothing is written.
 func TestAfterFirstFactorRefusesFlow(t *testing.T) {

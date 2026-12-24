@@ -455,7 +455,7 @@ func (s *SignIn) secondStep(ctx context.Context, accountID uuid.UUID, c SignInCl
 // FirstFactorPassed is a sign-in whose first factor passed: the account, locked by the caller in
 // this transaction; the client; the first factor; the device of a valid device cookie, or nil. A
 // registration's completion counts as a password first factor (TDD-02 §3). Flow is the sign_in flow
-// at first_factor whose code passed (§5.2), locked, and nil when no flow led here.
+// at first_factor whose code passed (§5.2), locked, and nil for a password.
 type FirstFactorPassed struct {
 	Account   account.Account
 	ClientID  string
@@ -466,11 +466,11 @@ type FirstFactorPassed struct {
 	IP        netip.Addr
 }
 
-// matches reports whether p has no flow, or one that is its account's sign_in on its client at
-// first_factor by its factor.
+// matches reports whether p is a password with no flow, or has a flow that is its account's sign_in
+// on its client at first_factor by its factor: a code always comes with its flow.
 func (p FirstFactorPassed) matches() bool {
 	if p.Flow == nil {
-		return true
+		return p.First == flow.FirstFactorPassword
 	}
 	st, ok := p.Flow.State.(flow.SignInState)
 	return ok && p.Flow.Kind == flow.KindSignIn && p.Flow.AccountID == p.Account.ID && p.Flow.ClientID == p.ClientID &&

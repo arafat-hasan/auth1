@@ -348,8 +348,9 @@ paths:
         the client's `otp_channel`; otherwise `422`. Then always `202` with a handle, whether or not
         the identifier belongs to an account that may sign in. The per-IP limits answer `429`.
 
-        A request repeated too soon for the same identifier sends nothing, and its handle matches no
-        code: keep the first handle until its `expires_at`.
+        A request that the limits on the identifier refuse (repeated too soon, too many in an hour, or
+        in the pause after a code ran out of tries) sends nothing, and its handle matches no code:
+        keep the handle of the last code received until its `expires_at`.
       security: []
       requestBody:
         required: true
@@ -366,6 +367,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions/otp/verify:
     post:
@@ -374,7 +376,11 @@ paths:
       summary: Verify the sign-in code
       description: |
         Every code or handle that does not sign in, whether wrong, expired, used, out of attempts or
-        unknown, answers the same `CODE_INVALID` without `attempts_left`. After it, ask for a new code.
+        unknown, answers the same `CODE_INVALID` without `attempts_left`, so the answer does not say
+        whether tries are left. The person may correct a mistyped code under the same handle until its
+        `expires_at`, for a few tries in all. A new code is sent only once the limits on the
+        identifier allow one (see `requestSignInOtp`).
+
         `ACCOUNT_RESTRICTED` and `ROLE_NOT_PERMITTED` answer only the right code. A second step has a
         handle of its own; this one no longer works.
       security: []
@@ -398,6 +404,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions/mfa:
     post:
@@ -777,7 +784,7 @@ paths:
       tags: [Me]
       operationId: removeTotp
       summary: Turn TOTP off
-      description: 'Sensitive: needs the current password and a second factor. Erases the factor and the recovery codes, ends the open sign-ins waiting for a second step, revokes every other session, sends a notice and emits `account.mfa_removed`. Idempotent: `204` when TOTP is already off. A client that requires MFA asks for enrolment at the next sign-in.'
+      description: 'Sensitive: needs the current password and a second factor. Erases the factor and the recovery codes, ends the open sign-ins waiting for a code or a second step, revokes every other session, sends a notice and emits `account.mfa_removed`. Idempotent: `204` when TOTP is already off. A client that requires MFA asks for enrolment at the next sign-in.'
       security:
         - bearer: []
       requestBody:

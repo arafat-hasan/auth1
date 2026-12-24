@@ -63,7 +63,7 @@ CPU, with `max_concurrent × memory` within the pod's memory limit plus headroom
 3. `[tx]`:
    - verify the second factor (§5.1), then answer a rejected policy, rolling back;
    - store the hash and `changed_at`;
-   - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
+   - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): one may have passed the old password;
    - revoke every session except the current one;
    - send the `notice_password_changed` notice with `how: changed`;
    - emit `account.password_changed`.
@@ -113,8 +113,9 @@ One component verifies a `second_factor` value for an account. Sign-in (TDD-02 �
 
 ### 3.3 Failures
 
-- Every wrong code increments the flow's `attempts` when there is a flow (sign-in, reset, forced enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
+- Every wrong code increments the flow's `attempts` when there is a flow (a sign-in's second step, reset, forced enrolment, TOTP replacement, phone change). At 5 *(cfg)*, the flow closes (`attempts`) and the answer is `CHALLENGE_CLOSED`.
 - Every wrong code also counts in `accounts.factor_failures` (TDD-07 §3). While that is at its limit, verification is refused with `RATE_LIMITED` before any code is checked.
+- The code of an OTP sign-in's **first** step counts in neither (TDD-02 §2.2 step 4).
 - A correct code never resets `factor_failures`. The counter's window does that.
 
 ### 3.4 The second step of sign-in
@@ -233,7 +234,7 @@ increments (TDD-06 §2).
 2. Reauthenticate.
 3. `[tx]`:
    - delete the `totp_factors` row and every recovery code;
-   - cancel open `sign_in` and `totp_replacement` flows (`mfa_removed`): a sign-in waiting for the second factor could no longer pass, and the next one is decided afresh (§3.4);
+   - cancel open `sign_in` and `totp_replacement` flows (`mfa_removed`): a sign-in waiting for the second factor could no longer pass, one waiting for its code ends too, and the next one is decided afresh (§3.4);
    - revoke every session except the current one (`mfa_removed`);
    - send the `notice_mfa_changed` notice (`change: removed`);
    - emit `account.mfa_removed`.

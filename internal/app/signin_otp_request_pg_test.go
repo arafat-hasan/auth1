@@ -1,16 +1,21 @@
 package app_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
+	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
@@ -63,7 +68,7 @@ func TestRequestOTPSilent(t *testing.T) {
 		skipped string
 		setup   func(t *testing.T, e *otpEnv)
 	}{
-		"unknown":   {"+447400900999", "identifier", nil},
+		"unknown":   {unknownPhone, "identifier", nil},
 		"malformed": {"not a number", "identifier", nil},
 		"unverified": {phone, "identifier", func(t *testing.T, e *otpEnv) {
 			e.exec(t, "UPDATE identifiers SET verified_at = NULL WHERE account_id = ? AND type = 'phone'", e.plainID)
@@ -146,8 +151,14 @@ func TestRequestOTPRefused(t *testing.T) {
 		"another channel": {askEmail("sms-optional", enrolEmail), "", domain.CodeValidationFailed, field("identifier.type", domain.FieldNotAllowed)},
 		"unknown type": {app.RequestSignInOTP{ClientID: "sms-optional", Type: "username", Value: "x", IP: mfaIP}, "",
 			domain.CodeValidationFailed, field("identifier.type", domain.FieldNotAllowed)},
-		"L-2": {ask("sms-optional", plainPhone), app.RuleSignInIP, domain.CodeRateLimited, nil},
-		"L-8": {ask("sms-optional", plainPhone), app.RuleSendIP, domain.CodeRateLimited, nil},
+		// The per-IP limits refuse a number without an account, and what is no number, as they do a known
+		// one: a limit checked after the lookup would tell them apart (I-20).
+		"L-2":            {ask("sms-optional", plainPhone), app.RuleSignInIP, domain.CodeRateLimited, nil},
+		"L-2, unknown":   {ask("sms-optional", unknownPhone), app.RuleSignInIP, domain.CodeRateLimited, nil},
+		"L-2, malformed": {ask("sms-optional", "no number"), app.RuleSignInIP, domain.CodeRateLimited, nil},
+		"L-8":            {ask("sms-optional", plainPhone), app.RuleSendIP, domain.CodeRateLimited, nil},
+		"L-8, unknown":   {ask("sms-optional", unknownPhone), app.RuleSendIP, domain.CodeRateLimited, nil},
+		"L-8, malformed": {ask("sms-optional", "no number"), app.RuleSendIP, domain.CodeRateLimited, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -197,7 +208,7 @@ func TestRequestOTPOrigin(t *testing.T) {
 func TestRequestOTPMissTakesAddressLock(t *testing.T) {
 	t.Parallel()
 	e := newOTPEnv(t)
-	const value = "+447400900999"
+	const value = unknownPhone
 	tx, err := e.su.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +265,7 @@ func TestRequestOTPUnavailable(t *testing.T) {
 			e := newOTPEnv(t)
 			e.exec(t, "DELETE FROM account_roles WHERE account_id = ?", e.accountID) // skipped: roles
 			e.exec(t, "ALTER TABLE "+table+" RENAME TO gone")
-			for what, v := range map[string]string{"hit": plainPhone, "skipped": mfaPhone, "unknown": "+447400900999", "malformed": "x"} {
+			for what, v := range map[string]string{"hit": plainPhone, "skipped": mfaPhone, "unknown": unknownPhone, "malformed": "x"} {
 				if what == "malformed" && table == "challenge_sends" {
 					continue // reads no table: it names no address
 				}
@@ -270,12 +281,71 @@ func TestRequestOTPUnavailable(t *testing.T) {
 func TestOTPCommandsPrintNothing(t *testing.T) {
 	t.Parallel()
 	s := app.OTPStarted{Handle: flow.Secret("the-handle"), ExpiresAt: now}
-	for _, v := range []any{ask("web", plainPhone), s} {
+	v := app.VerifySignInOTP{Handle: flow.Secret("the-handle"), Code: flow.Secret("the-code"), DeviceCookie: "the-cookie"}
+	for _, v := range []any{ask("web", plainPhone), s, v} {
+		var log bytes.Buffer
+		slog.New(slog.NewJSONHandler(&log, nil)).Info("test", "value", v)
+		out := map[string]string{"slog": log.String()}
 		for _, f := range []string{"%v", "%+v", "%#v", "%s"} {
-			if got := fmt.Sprintf(f, v); strings.Contains(got, plainPhone) || strings.Contains(got, "the-handle") {
-				t.Errorf("%s prints %q", f, got)
+			out[f] = fmt.Sprintf(f, v)
+		}
+		for how, got := range out {
+			for _, secret := range []string{plainPhone, "the-handle", "the-code", "the-cookie"} {
+				if strings.Contains(got, secret) {
+					t.Errorf("%s prints %q", how, got)
+				}
 			}
 		}
+	}
+}
+
+// goneAccounts finds no account to lock, as when it is purged after the lookup.
+type goneAccounts struct{ app.Accounts }
+
+func (goneAccounts) GetForUpdate(context.Context, uuid.UUID) (account.Account, error) {
+	return account.Account{}, notFound()
+}
+
+// TestRequestOTPAccountGone: an account purged between the lookup and the lock is a miss, not a
+// failure.
+func TestRequestOTPAccountGone(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	e.deps.Accounts = goneAccounts{e.deps.Accounts}
+	e.rebuild(t)
+	if s, err := e.signIn.RequestOTP(t.Context(), ask("sms-optional", plainPhone)); err != nil || len(s.Handle) != 43 {
+		t.Fatalf("RequestOTP = %v, %v; want the usual answer", s, err)
+	}
+	if a := e.last(t, otpRequested); a["skipped"] != "identifier" || len(e.codes(t)) != 0 {
+		t.Errorf("audit %v, %d codes; want none sent", a, len(e.codes(t)))
+	}
+}
+
+// hangUpUoW ends the request as its transaction ends.
+type hangUpUoW struct {
+	app.UnitOfWork
+	hangUp context.CancelFunc
+}
+
+func (u hangUpUoW) Do(ctx context.Context, fn func(context.Context) error) error {
+	defer u.hangUp()
+	return u.UnitOfWork.Do(ctx, fn)
+}
+
+// TestRequestOTPAuditOutlivesCaller: a caller that hangs up after a request that sent nothing does
+// not lose its audit entry.
+func TestRequestOTPAuditOutlivesCaller(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.deps.UnitOfWork = hangUpUoW{e.deps.UnitOfWork, cancel}
+	e.rebuild(t)
+	if _, err := e.signIn.RequestOTP(ctx, ask("sms-optional", unknownPhone)); err != nil {
+		t.Fatal(err)
+	}
+	if a := e.last(t, otpRequested); a["skipped"] != "identifier" {
+		t.Errorf("audit %v", a)
 	}
 }
 

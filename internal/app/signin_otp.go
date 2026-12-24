@@ -16,10 +16,11 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
-// The audit actions of the sign-in by code. A completed sign-in is audited as sign_in too.
+// The audit actions of the sign-in by code. A code that completes the sign-in at once is audited as
+// sign_in alone.
 const (
 	auditSignInOTPRequest = "sign_in.otp_request" // a request for a code
-	auditSignInOTP        = "sign_in.otp"         // the first factor, a code
+	auditSignInOTP        = "sign_in.otp"         // a code refused, or one that leads to a second step
 )
 
 // RequestSignInOTP is a request for a sign-in code (POST /v1/sessions/otp). It formats and logs as
@@ -134,7 +135,10 @@ func (s *SignIn) RequestOTP(ctx context.Context, cmd RequestSignInOTP) (OTPStart
 	if skipped != "" {
 		entry.Outcome, entry.Details = OutcomeSuccess, map[string]any{"sent": false, "skipped": skipped}
 		// It fails the request, as it does one that sends: otherwise a 503 would tell a hit from a miss.
-		if err := s.d.Audit.Write(ctx, entry); err != nil {
+		// A caller that hung up does not lose the entry: a hit's is written with its send.
+		actx, cancel := outlive(ctx)
+		defer cancel()
+		if err := s.d.Audit.Write(actx, entry); err != nil {
 			return OTPStarted{}, fmt.Errorf("%s: %w", op, err)
 		}
 	}
@@ -215,6 +219,18 @@ func (s *SignIn) sendOTP(ctx context.Context, c SignInClient, idType, value stri
 	return skipped, err
 }
 
+// Why a sign-in code did not sign in, for the audit's failed alone: the answer is one CODE_INVALID.
+const (
+	otpFailHandle     = "handle"     // it matches no open flow
+	otpFailClient     = "client"     // the client is gone or no longer signs in by code
+	otpFailStep       = "step"       // the handle is of another kind of flow or step
+	otpFailOrigin     = "origin"     // the client does not admit the Origin
+	otpFailCode       = "code"       // a wrong code
+	otpFailClosed     = "closed"     // the code or flow is used, expired or out of tries
+	otpFailIdentifier = "identifier" // the account no longer has the identifier
+	otpFailAccount    = "account"    // the account is gone or closed
+)
+
 // VerifySignInOTP is a sign-in code to verify (POST /v1/sessions/otp/verify). It formats and logs
 // without its handle, code or device cookie.
 type VerifySignInOTP struct {
@@ -262,8 +278,20 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 	}
 	st, ok := f.State.(flow.SignInState)
 	c := s.o.Clients[f.ClientID]
-	if err != nil || !ok || st.Step != flow.StepFirstFactor || c.OTP == "" || s.o.Origins.Check(f.ClientID, cmd.Origin) != nil {
-		if err == nil { // for the operator: the answer does not say that the handle is real
+	var failed string // for the operator, as is the flow: the answer does not say that the handle is real
+	switch {
+	case err != nil:
+		failed = otpFailHandle
+	case !ok || st.Step != flow.StepFirstFactor:
+		failed = otpFailStep
+	case c.OTP == "":
+		failed = otpFailClient
+	case s.o.Origins.Check(f.ClientID, cmd.Origin) != nil:
+		failed = otpFailOrigin
+	}
+	if failed != "" {
+		entry.Details = map[string]any{"failed": failed}
+		if err == nil {
 			entry.AccountID = f.AccountID
 			entry.withFlow(f)
 		}
@@ -277,17 +305,22 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 		res    SignInResult
 		answer error
 	)
+	// miss is the one answer of a code that does not sign in; the audit alone says why.
+	miss := func(failed string) error {
+		entry.Details["failed"] = failed
+		return codeInvalid()
+	}
 	err = s.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		a, err := s.d.Accounts.GetForUpdate(ctx, f.AccountID)
 		if hasCode(err, domain.CodeNotFound) {
-			answer = codeInvalid()
+			answer = miss(otpFailAccount)
 			return nil
 		} else if err != nil {
 			return err
 		}
 		lf, err := s.d.Flows.LockFlow(ctx, f)
 		if hasCode(err, domain.CodeChallengeClosed) {
-			answer = codeInvalid() // closed, expired or moved on since it was found
+			answer = miss(otpFailClosed) // closed, expired or moved on since it was found
 			return nil
 		} else if err != nil {
 			return err
@@ -304,14 +337,17 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 		if err != nil {
 			return err
 		}
-		if try.closed || try.wrong {
-			answer = codeInvalid()
+		if try.closed {
+			answer = miss(otpFailClosed)
+			return nil
+		} else if try.wrong {
+			answer = miss(otpFailCode)
 			return nil // commits the try (I-4)
 		}
 		if _, ok, err := currentVerified(ctx, s.d.Accounts, a.ID, *chs[i].IdentifierID); err != nil {
 			return err
 		} else if !ok {
-			answer = codeInvalid()
+			answer = miss(otpFailIdentifier)
 			return nil // commits the use: the code proves an address the account no longer has
 		}
 		if res, answer, err = s.AfterFirstFactor(ctx, FirstFactorPassed{Account: a, ClientID: f.ClientID, Flow: &lf,
@@ -319,7 +355,7 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 			return err
 		} else if answer != nil {
 			if !hasCode(answer, domain.CodeAccountRestricted, domain.CodeRoleNotPermitted) {
-				answer = codeInvalid() // the account closed since the code was sent
+				answer = miss(otpFailAccount) // the account closed since the code was sent
 			}
 			return errRefused
 		}

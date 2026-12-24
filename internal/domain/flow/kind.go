@@ -88,7 +88,7 @@ const (
 	CloseExpired           CloseReason = "expired"            // expires_at passed
 	CloseAccountClosed     CloseReason = "account_closed"     // the account was deleted
 	CloseAttempts          CloseReason = "attempts"           // too many wrong second-factor codes (TDD-03 §3.3)
-	ClosePasswordChanged   CloseReason = "password_changed"   // the password it was opened with changed (TDD-03 §1.5)
+	ClosePasswordChanged   CloseReason = "password_changed"   // the account's password changed or was reset (TDD-03 §1.5)
 	CloseIdentifierTaken   CloseReason = "identifier_taken"   // another account verified the new value first (TDD-02 §7.1)
 	CloseMFARemoved        CloseReason = "mfa_removed"        // the account turned TOTP off (TDD-03 §5.4)
 	CloseMFAReset          CloseReason = "mfa_reset"          // a service reset the second factor (TDD-03 §6)

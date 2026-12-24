@@ -20,9 +20,10 @@ const (
 	otpRequested = "sign_in.otp_request"
 	otpVerified  = "sign_in.otp"
 
-	mfaPhone   = "+447400900111"
-	plainPhone = "+447400900222"
-	smsOrigin  = "https://sms.example.com"
+	mfaPhone     = "+447400900111"
+	plainPhone   = "+447400900222"
+	unknownPhone = "+447400900999" // no account's
+	smsOrigin    = "https://sms.example.com"
 )
 
 type otpEnv struct{ *identifierEnv }

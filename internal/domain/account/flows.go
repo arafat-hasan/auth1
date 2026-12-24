@@ -14,11 +14,11 @@ import (
 // SignInFacts are what the sign-in cell of a status needs, besides the status.
 type SignInFacts struct {
 	IdentifierVerified bool // the identifier signed in with is verified
-	PasswordCorrect    bool // the password matches the account's hash
+	PasswordCorrect    bool // the password matches the account's hash; true for a sign-in by code, which has none
 	RestrictedSignIn   bool // statuses.restricted_sign_in
 }
 
-// SignInOutcome is what a sign-in with a password gives (SDD §8.1, TDD-02 §5.1).
+// SignInOutcome is what a sign-in, by password or by code, gives (SDD §8.1, TDD-02 §5).
 type SignInOutcome int
 
 // The sign-in outcomes.
@@ -30,7 +30,7 @@ const (
 	SignInRestricted                                      // go on with the required factors to a restricted session
 )
 
-// SignIn decides a password sign-in to an account in status s. A wrong password is
+// SignIn decides a sign-in, by password or by code, to an account in status s. A wrong password is
 // INVALID_CREDENTIALS in every status, as TDD-02 §5.1 checks it before the status.
 func SignIn(s Status, f SignInFacts) SignInOutcome {
 	switch s {

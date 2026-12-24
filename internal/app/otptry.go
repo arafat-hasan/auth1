@@ -10,7 +10,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
-// otpTry is one try at an OTP challenge that counts in L-11 (TDD-02 §2.2 step 4). At most one of
+// otpTry is one try at an OTP challenge (TDD-02 §2.2). At most one of
 // closed and wrong is set; neither is the right code, which consumed the challenge.
 type otpTry struct {
 	closed bool // nothing was counted: the challenge took no more tries
@@ -20,7 +20,8 @@ type otpTry struct {
 
 // tryOTP verifies code against the locked challenge ch (TDD-02 §2.2): it counts the try, whatever
 // its outcome, consumes the challenge on the right code and closes it on the last wrong one. The
-// caller commits a wrong try (I-4), then counts it with SecondFactor.wrongOTP.
+// caller commits a wrong try (I-4), then counts one that TDD-02 §2.2 step 4 puts in L-11 with
+// SecondFactor.wrongOTP; a sign-in code's is not.
 func tryOTP(ctx context.Context, flows Flows, mac MAC, ch flow.ChallengeRecord, code flow.Secret, now time.Time) (otpTry, error) {
 	matched := subtle.ConstantTimeCompare(mac.OTP(ch.ID, code), ch.SecretMAC) == 1
 	v := flow.Verify(ch.Challenge, matched, now)

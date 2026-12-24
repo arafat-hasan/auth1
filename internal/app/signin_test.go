@@ -1153,6 +1153,30 @@ func TestNewSignInRefusesThrottlePolicy(t *testing.T) {
 	}
 }
 
+// TestNewSignInFlowOutlivesCode: with a client that signs in by code, a flow that would end before
+// its code is refused.
+func TestNewSignInFlowOutlivesCode(t *testing.T) {
+	t.Parallel()
+	e := newSignInEnv(t, false)
+	ttl := e.deps.Challenges.OTPTTL()
+	for name, tt := range map[string]struct {
+		otp     message.Channel
+		flowTTL time.Duration
+		refused bool
+	}{
+		"below":           {message.SMS, ttl - time.Second, true},
+		"equal":           {message.SMS, ttl, false},
+		"below, no codes": {"", ttl - time.Second, false},
+	} {
+		o := e.opts
+		o.FlowTTL = tt.flowTTL
+		o.Clients = map[string]app.SignInClient{"web": {ID: "web", Password: true, OTP: tt.otp}}
+		if _, err := app.NewSignIn(e.deps, o); (err != nil) != tt.refused {
+			t.Errorf("%s: NewSignIn = %v; want refused %t", name, err, tt.refused)
+		}
+	}
+}
+
 // TestSignedInLogsWithoutSecrets checks a SignedIn logged as a value, under the JSON handler the
 // service uses, holds none of its tokens or cookie.
 func TestSignedInLogsWithoutSecrets(t *testing.T) {

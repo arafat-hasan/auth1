@@ -213,16 +213,16 @@ Only for clients with `otp` in `first_factors`, and identifier types with `sign_
    2. Check the per-IP sign-in window (L-2), then the per-IP send window (L-8). Both answer `RATE_LIMITED`: they are checked before any lookup, so they say nothing about the account.
    3. From here the answer is always `202` with a `handle` and `expires_at`, when the code stops working (`otp.ttl` from now). Both are made before the lookup.
    4. If a verified, current identifier matches an account that may sign in on the client (its status and roles, §5.1 steps 6–7), `[tx]`: open a `sign_in` flow (`first_factor` = `sms` or `email`, `step = first_factor`) with one `sign_in` challenge by `sms_otp` or `email_code`, sent.
-   5. Otherwise, or when L-7 or L-9 refuses the send, nothing is opened or sent, and the handle matches nothing. A sign-in already in progress stays as it was, whoever asked again. So a client that repeats a request within the send limits keeps the **first** handle until its `expires_at`: only that one goes with the code the person received.
+   5. Otherwise, or when L-7 or L-9 refuses the send, nothing is opened or sent, and the handle matches nothing. A sign-in already in progress stays as it was, whoever asked again. The client cannot tell that its request was refused, so it keeps the handle of the last code the person received until that handle's `expires_at`: only that one goes with the code.
 2. **Verify.** `POST /v1/sessions/otp/verify` (`handle`, `code`), after L-12.
    - The flow must be a `sign_in` at `first_factor`, whose client admits the `Origin`. `[tx]` Lock the account, the flow and the challenge, and try the code (§2.2); a wrong try commits. The challenge's identifier must still be the account's, verified and current; otherwise the code is spent.
-   - **Every miss gives one answer**, `CODE_INVALID` without `attempts_left`: a wrong, exhausted, expired or used code, an unknown handle, one of another step or kind, an `Origin` the flow's client does not admit, an identifier or an account no longer there.
+   - **Every miss gives one answer**, `CODE_INVALID` without `attempts_left`: a wrong, exhausted, expired or used code, an unknown handle, one of another step or kind, an `Origin` the flow's client does not admit, an identifier or an account no longer there. The audit's `failed` says which: `handle`, `client`, `step`, `origin`, `code`, `closed`, `identifier` or `account`.
    - On the right code, in the same transaction, the status and the roles are decided again (§5.1 steps 6–7): `ACCOUNT_RESTRICTED` or `ROLE_NOT_PERMITTED` rolls back, and only somebody with the code sees it. Then the second step is decided as in §5.1 step 9. The flow moves to it **under a new handle**, keeping its `expires_at`: `202 MFA_REQUIRED` or `202 MFA_ENROLMENT_REQUIRED`. With no second step the sign-in completes (§5.3) and answers `200` with the tokens.
    - The device cookie goes on the flow or the session, as in §5.1. A code sign-in neither waits for the password throttle (L-3) nor resets it.
 
-**Telling accounts apart.** A request takes the per-address lock, counts the address's sends (I-21) and
-is audited, whether or not it sends; a verification computes one MAC, whether or not the handle is
-known. *(guideline)* A hit still does more work than a miss: it writes the flow, the challenge and
+**Telling accounts apart.** Whether or not it sends, a request for a value that normalises takes the
+per-address lock and counts the address's sends (I-21), and every request past the per-IP limits is
+audited; a verification computes one MAC, whether or not the handle is known. *(guideline)* A hit still does more work than a miss: it writes the flow, the challenge and
 the delivery row. The answers are kept the same, not the timing. Registration already reveals
 verified identifiers, and the per-IP limits bound the number of samples.
 
@@ -261,7 +261,7 @@ after the first factor alone or after the second:
       - decide the proof again; a different one is `CHALLENGE_CLOSED`;
       - store the hash;
       - consume the challenge and complete the flow;
-      - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): each passed the old password;
+      - cancel the account's open `sign_in`, `email_change` and `phone_change` flows (`password_changed`): one may have passed the old password;
       - revoke every session and clear the sign-in throttles (TDD-07 §4);
       - leave the status and the TOTP factor unchanged;
       - send the `notice_password_changed` notice with `how: reset` (TDD-06 §7);

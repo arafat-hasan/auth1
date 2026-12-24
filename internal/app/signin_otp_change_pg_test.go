@@ -68,6 +68,31 @@ func TestEmailChangeEndsSignIns(t *testing.T) {
 	e.wantEnds(t, theirs, "open")
 }
 
+// TestSupportChangeEndsSignIns: the same for a change by support, which takes back an account whose
+// old address somebody else reads: they must not enrol a factor of their own after it.
+func TestSupportChangeEndsSignIns(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	support, err := app.NewSupportChange(e.change, controlDeps(t, e.mfaEnv).Idempotency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs, enrolling := e.signIns(t)
+	s, _, err := (&supportEnv{identifierEnv: e.identifierEnv, support: support}).begin(t, "k",
+		app.StartSupportChange{AccountID: e.plainID, ClientID: "web", Type: "email", Value: newEmail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.wantEnds(t, mine, "open")
+	if got, err := e.link(t, e.secret(t, s.FlowID, flow.PurposeEmailChangeNew)); err != nil || !got.Complete {
+		t.Fatalf("the link: %v, %v; want the change complete", got, err)
+	}
+	e.wantEnds(t, mine, "identifier_changed")
+	e.wantEnds(t, theirs, "open")
+	_, err = e.enrol.Start(t.Context(), app.StartEnrolment{Handle: enrolling.Handle, IP: mfaIP})
+	checkDomainCode(t, "enrolling after the change", err, domain.CodeChallengeClosed)
+}
+
 // TestTakenChangeKeepsSignIns: a change that another account's value refuses ends no sign-in.
 func TestTakenChangeKeepsSignIns(t *testing.T) {
 	t.Parallel()

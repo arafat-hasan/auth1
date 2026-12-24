@@ -388,13 +388,15 @@ OTP sign-in (TDD-02 §5.2, SDD D-17): `app.SignIn` also has `RequestOTP` (`POST 
 others are `VALIDATION_FAILED` before any lookup. After L-2 and L-8 (both `429`; WP-80's SMS budget and
 bot defence belong there, before the lookup) `RequestOTP` always answers a handle and now +
 `otp.ttl`: what sends nothing (no such identifier, status, roles, L-7 or L-9) takes the address lock
-all the same (`SendBatch` with none), writes nothing but its audit (`sign_in.otp_request`, `skipped`;
+all the same (`SendBatch` with none; a value that does not normalise takes no lock), writes nothing
+but its audit (`sign_in.otp_request`, `skipped`;
 one that cannot be written fails the request, as it does a hit)
 and gives a handle that matches nothing. A new request ends no sign-in in progress. A hit opens a
 `sign_in` flow at `StepFirstFactor` and `Challenges.OpenSignIn` in one transaction.
 `VerifyOTP` answers one `CODE_INVALID` without `attempts_left` for whatever does not sign in, a foreign
 `Origin` and a handle of another step included (never add a second answer there); the audit
-(`sign_in.otp`) keeps the account and flow. Its tries count per challenge alone, never in L-10 or
+(`sign_in.otp`) keeps the account and flow, and why in `failed` (`handle`, `client`, `step`, `origin`,
+`code`, `closed`, `identifier`, `account`). Its tries count per challenge alone, never in L-10 or
 L-11 (anyone can ask for a code), and the password throttle is neither read nor reset. A right code
 passes the locked flow to `AfterFirstFactor` (`FirstFactorPassed.Flow`), which completes that flow or
 moves it to `second_factor` or `enrolment` under a **new** handle with its `expires_at` kept; a
@@ -822,7 +824,7 @@ Every failed part, a missing factor included (it counts in `factor_failures`), i
 a failed one so that both take as long. `app.PasswordChange` (`(*handlers.API).WithPasswordChange`)
 answers `PASSWORD_REJECTED` only from `op`, cancels the open `sign_in`,
 `email_change` and `phone_change` flows (`cancelPasswordFlows`, `password_changed`: the old password
-began them; the password reset does the same), revokes every other session (`password_changed`), sends
+may have begun them; the password reset does the same), revokes every other session (`password_changed`), sends
 `notice_password_changed` (`how: changed`) and emits `account.password_changed`
 (`app.PasswordChanged`). `app.MyTOTP` (`WithMyTOTP`) has `StartReplacement` (a `totp_replacement`
 flow with `pending_secret`, for `mfa.replacement_flow_ttl`), `ConfirmReplacement` (any live session
@@ -899,7 +901,7 @@ still be the account's; otherwise `CHALLENGE_CLOSED`, nothing written. The flow 
 account's flow is `CHALLENGE_CLOSED` and counts nothing) through `Reauthentication.lockCaller`. An
 OTP whose wrong tries count in L-11 is tried with `tryOTP` in the transaction, which commits a wrong
 try, then `SecondFactor.wrongOTP` after it (`internal/app/otptry.go`, shared with the reset's
-step-up). `Challenges.OpenEmailChangeOld` / `OpenEmailChangeNew` / `OpenPhoneChange` open the
+step-up; the sign-in code uses `tryOTP` alone). `Challenges.OpenEmailChangeOld` / `OpenEmailChangeNew` / `OpenPhoneChange` open the
 challenges and `SendAll` sends to several addresses all or none, taking the address locks by type,
 then value (two crossed changes must not deadlock). `cancelPasswordFlows` is what a password change
 or reset cancels: open `sign_in`, `email_change` and `phone_change` flows. Tests:

@@ -222,6 +222,12 @@ func TestOTPSignInAnswersAlike(t *testing.T) {
 	s.withPhone(t, "ada@example.org", known)
 	madeUp := strings.Repeat("A", 43)
 
+	// The union of the clients' origins admits secure's; sms does not, known number or not.
+	for _, phone := range []string{known, unknown} {
+		s.postFrom(t, secureOrigin, "/v1/sessions/otp", fmt.Sprintf(`{"client_id":"sms","identifier":{"type":"phone","value":%q}}`, phone)).
+			want(t, http.StatusForbidden, "ORIGIN_NOT_ALLOWED")
+	}
+
 	hit, miss := s.requestOTP(t, "sms", "phone", known), s.requestOTP(t, "sms", "phone", unknown)
 	hit.want(t, http.StatusAccepted, "")
 	if a, b := shape(t, hit), shape(t, miss); a != b {

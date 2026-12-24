@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
@@ -47,95 +48,107 @@ func wantCodeInvalid(t *testing.T, what string, err error) {
 // every field to a made-up handle's (I-20), and opens no session.
 func TestVerifyOTPUniform(t *testing.T) {
 	t.Parallel()
-	for name, try := range map[string]func(t *testing.T, e *otpEnv, c code) error{
-		"unknown handle": func(t *testing.T, e *otpEnv, c code) error {
+	for name, tt := range map[string]struct {
+		failed string // the audit's reason
+		try    func(t *testing.T, e *otpEnv, c code) error
+	}{
+		"unknown handle": {"handle", func(t *testing.T, e *otpEnv, c code) error {
 			_, err := e.verify(t, flow.Secret("made-up"), c.code)
 			return err
-		},
-		"wrong code": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"wrong code": {"code", func(t *testing.T, e *otpEnv, c code) error {
 			_, err := e.verify(t, c.Handle, notCode(c.code))
 			return err
-		},
-		"last wrong code": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"last wrong code": {"code", func(t *testing.T, e *otpEnv, c code) error {
 			for range 2 {
 				_, err := e.verify(t, c.Handle, notCode(c.code))
 				wantCodeInvalid(t, "wrong", err)
 			}
 			_, err := e.verify(t, c.Handle, notCode(c.code))
 			return err
-		},
-		"exhausted, right code": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"exhausted, right code": {"closed", func(t *testing.T, e *otpEnv, c code) error {
 			for range 3 {
 				_, err := e.verify(t, c.Handle, notCode(c.code))
 				wantCodeInvalid(t, "wrong", err)
 			}
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"expired code": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"expired code": {"closed", func(t *testing.T, e *otpEnv, c code) error {
 			e.expireCode(t)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"expired flow": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"expired flow": {"handle", func(t *testing.T, e *otpEnv, c code) error {
 			e.exec(t, "UPDATE flows SET created_at = created_at - interval '1 hour', expires_at = now() - interval '1 second' WHERE id = ?", c.flowID)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"foreign origin": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"foreign origin": {"origin", func(t *testing.T, e *otpEnv, c code) error {
 			_, err := e.signIn.VerifyOTP(t.Context(), app.VerifySignInOTP{Handle: c.Handle, Code: c.code, Origin: otherOrigin, IP: mfaIP})
 			if ch := e.challenge(t, c.flowID, flow.PurposeSignIn); ch.Closed {
 				t.Error("a foreign origin used the code")
 			}
 			return err
-		},
-		"client without codes now": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"client without codes now": {"client", func(t *testing.T, e *otpEnv, c code) error {
 			cl := e.opts.Clients["sms-optional"]
 			cl.OTP = ""
 			e.opts.Clients["sms-optional"] = cl
 			e.rebuild(t)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"client gone": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"client gone": {"client", func(t *testing.T, e *otpEnv, c code) error {
 			delete(e.opts.Clients, "sms-optional")
 			e.rebuild(t)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"another kind's handle": func(t *testing.T, e *otpEnv, _ code) error {
+		}},
+		"another kind's handle": {"step", func(t *testing.T, e *otpEnv, _ code) error {
 			f := e.startPhone(t, e.newAccount(t, "third@example.org", false))
 			_, err := e.verify(t, f.Handle, e.phoneCode(t, f))
 			return err
-		},
-		"account closed": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"account closed": {"account", func(t *testing.T, e *otpEnv, c code) error {
 			e.exec(t, "UPDATE accounts SET status = 'deleted' WHERE id = ?", e.plainID)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"phone replaced": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"phone replaced": {"identifier", func(t *testing.T, e *otpEnv, c code) error {
 			e.exec(t, "UPDATE identifiers SET retired_at = now() WHERE account_id = ? AND type = 'phone'", e.plainID)
 			e.givePhone(t, e.plainID, newPhone)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
-		"phone unverified": func(t *testing.T, e *otpEnv, c code) error {
+		}},
+		"phone unverified": {"identifier", func(t *testing.T, e *otpEnv, c code) error {
 			e.exec(t, "UPDATE identifiers SET verified_at = NULL WHERE account_id = ? AND type = 'phone'", e.plainID)
 			_, err := e.verify(t, c.Handle, c.code)
 			return err
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := newOTPEnv(t)
 			c := e.sent(t, ask("sms-optional", plainPhone))
-			err := try(t, e, c)
+			err := tt.try(t, e, c)
 			wantCodeInvalid(t, name, err)
 			if n := e.mfaEnv.sessions(t, e.plainID); n != 0 {
 				t.Errorf("%d sessions", n)
 			}
-			if a := e.last(t, otpVerified); a["outcome"] != "failure" || a["code"] != "CODE_INVALID" {
-				t.Errorf("audit %v", a)
+			// The audit tells the operator what the answer does not: why, and on which account and flow.
+			a := e.last(t, otpVerified)
+			if a["outcome"] != "failure" || a["code"] != "CODE_INVALID" || a["failed"] != tt.failed {
+				t.Errorf("audit %v; want CODE_INVALID, failed %q", a, tt.failed)
+			}
+			onAccount := e.count(t, "SELECT count(*) FROM auth_audit WHERE action = ? AND details->>'failed' = ? AND account_id IS NOT NULL", otpVerified, tt.failed)
+			if known := tt.failed != "handle"; (a["flow_id"] != nil) != known || (onAccount > 0) != known {
+				t.Errorf("audit %v, %d rows with the account; want the flow and account: %t", a, onAccount, known)
+			}
+			if tt.failed != "handle" && tt.failed != "step" && a["flow_id"] != c.flowID.String() {
+				t.Errorf("audit flow %v; want %v", a["flow_id"], c.flowID)
 			}
 			if n := e.failures(t, e.plainID); n != 0 {
 				t.Errorf("%d factor failures; want none (L-11 does not count sign-in codes)", n)
@@ -319,6 +332,35 @@ func TestVerifyOTPOnce(t *testing.T) {
 		wantCodeInvalid(t, "the second", errs[0])
 		if n := e.mfaEnv.sessions(t, e.plainID); n != i+1 {
 			t.Fatalf("%d sessions after %d codes", n, i+1)
+		}
+		e.exec(t, "DELETE FROM challenge_sends")
+	}
+}
+
+// TestVerifyOTPOnceSecondStep: the same right code sent twice at once gives one handle for the
+// second step, and that one works.
+func TestVerifyOTPOnceSecondStep(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	for range 5 {
+		c := e.sent(t, ask("sms-optional", mfaPhone))
+		res, errs := make([]app.SignInResult, 2), make([]error, 2)
+		var wg sync.WaitGroup
+		for j := range errs {
+			wg.Go(func() { res[j], errs[j] = e.verify(t, c.Handle, c.code) })
+		}
+		wg.Wait()
+		if (errs[0] == nil) == (errs[1] == nil) {
+			t.Fatalf("answers %v; want one second step", errs)
+		}
+		won := 0
+		if errs[0] != nil {
+			won = 1
+		}
+		wantCodeInvalid(t, "the second", errs[1-won])
+		h := sha256.Sum256(res[won].Step.Handle)
+		if f, err := e.flows.FindByHandle(t.Context(), h[:]); err != nil || f.ID != c.flowID {
+			t.Fatalf("the winner's handle finds %v, %v; want %v", f.ID, err, c.flowID)
 		}
 		e.exec(t, "DELETE FROM challenge_sends")
 	}
@@ -539,6 +581,47 @@ func TestVerifyOTPFailure(t *testing.T) {
 	}
 	e.exec(t, "ALTER TABLE sessions_gone RENAME TO sessions")
 	e.passes(t, c)
+}
+
+// TestVerifyOTPStepAuditFailure: a second step whose audit cannot be written fails and rolls back,
+// so no first factor passes unrecorded and the code stays usable.
+func TestVerifyOTPStepAuditFailure(t *testing.T) {
+	t.Parallel()
+	for name, cmd := range map[string]app.RequestSignInOTP{"second factor": ask("sms-optional", mfaPhone), "enrolment": ask("sms-required", plainPhone)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newOTPEnv(t)
+			c := e.sent(t, cmd)
+			e.breakAudit(t, "success")
+			before := tables(t, e.su)
+			res, err := e.verify(t, c.Handle, c.code)
+			var de *domain.Error
+			if err == nil || (errors.As(err, &de) && de.Code != domain.CodeUnavailable) || res.Step != nil {
+				t.Fatalf("VerifyOTP = %v, %v; want a failure", res, err)
+			}
+			if diff := cmp.Diff(before, tables(t, e.su)); diff != "" {
+				t.Errorf("the failure wrote (-before +after):\n%s", diff)
+			}
+			e.exec(t, "ALTER TABLE auth_audit DROP CONSTRAINT broken")
+			if res := e.passes(t, c); res.Step == nil {
+				t.Errorf("result %v; want the second step", res)
+			}
+		})
+	}
+}
+
+// TestVerifyOTPAccountGone: an account purged between the lookup and the lock gets the one answer.
+func TestVerifyOTPAccountGone(t *testing.T) {
+	t.Parallel()
+	e := newOTPEnv(t)
+	c := e.sent(t, ask("sms-optional", plainPhone))
+	e.deps.Accounts = goneAccounts{e.deps.Accounts}
+	e.rebuild(t)
+	_, err := e.verify(t, c.Handle, c.code)
+	wantCodeInvalid(t, "a purged account", err)
+	if a := e.last(t, otpVerified); a["failed"] != "account" {
+		t.Errorf("audit %v; want failed account", a)
+	}
 }
 
 // countingMAC counts the codes it computes.
