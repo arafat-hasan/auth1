@@ -102,6 +102,7 @@ type mfaEnv struct {
 	uow       *postgres.UnitOfWork
 	clock     *fakes.Clock
 	limiter   *fakes.RateLimiter
+	sms       *testBudget
 	audit     *postgres.Audit
 	deps      app.SignInDeps
 	opts      app.SignInOptions
@@ -150,7 +151,8 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	}
 	e := &mfaEnv{db: db, su: openDB(t, dsn), fc: fc, bidx: bidx, mac: mac, repo: postgres.NewAccounts(db, fc, bidx),
 		flows: postgres.NewFlows(db, fc, bidx), uow: postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
-		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{}}
+		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{},
+		sms: &testBudget{SMSBudget: postgres.NewSMSBudget(db, smsLimit)}}
 	e.accounts = &lockCounter{Accounts: e.repo}
 	rules := map[app.Rule]app.RateLimit{}
 	for _, r := range app.Rules() {
@@ -165,8 +167,11 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notices := app.NewNotices(e.repo, postgres.NewOutbox(db, ids), app.NewMessages(types), registry, e.clock,
-		app.NoticeOptions{RetiredAddressWindow: window})
+	notices, err := app.NewNotices(e.repo, postgres.NewOutbox(db, ids), app.NewMessages(types), registry, e.clock,
+		e.sms, app.NoticeOptions{RetiredAddressWindow: window})
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.sfDeps = app.SecondFactorDeps{UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, MAC: mac,
 		Notices: notices, Clock: e.clock}
 	e.sfOpts = app.SecondFactorOptions{SkewSteps: 1, AttemptsPerFlow: 5,
@@ -177,7 +182,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	e.deps = app.SignInDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Sessions: postgres.NewSessions(db, fc),
 		Throttles: postgres.NewSignInThrottles(db), Notices: notices, Audit: e.audit, Hasher: mfaHasher{},
-		Registry: registry, Limits: limits, Access: &syncAccess{}, Devices: devices, IDs: ids, Clock: e.clock,
+		Registry: registry, Limits: limits, Bots: &fakes.BotDefence{}, Access: &syncAccess{}, Devices: devices, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Factors: e.factors,
 		Challenges: challengesOn(t, e, e.flows, challengeRules), MAC: mac,
 	}
@@ -299,7 +304,12 @@ func (e *mfaEnv) verify(t *testing.T, id uuid.UUID, v app.SecondFactorValue) (fl
 		if err != nil {
 			return err
 		}
-		kind, ok, err = e.factors.Verify(ctx, a, v)
+		var p app.FactorPassed
+		if p, ok, err = e.factors.Verify(ctx, a, v); err != nil || !ok {
+			return err
+		}
+		kind = p.Kind
+		_, err = e.factors.NotifyUsed(ctx, a, p)
 		return err
 	})
 	return kind, ok

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -56,25 +57,25 @@ func (c RequestResume) LogValue() slog.Value { return slog.StringValue(c.String(
 
 // RequestResume sends a resume message to the value for each open registration or invitation flow
 // holding it, at most 3, newest first (TDD-02 §4). It answers nil whatever it finds, so it does not
-// tell whether a flow holds the value: an unknown client is the only refusal (VALIDATION_FAILED),
-// and a store failure the only other error. After the client check, L-14 and then L-8 count the
-// request, and refuse it silently. A value that does not normalise, or of a type not configured, sends nothing. In one
-// transaction, the flows' accounts are locked by id, then the flows, then their challenges (G-5);
-// each flow reuses its open resume challenge on the identifier, or opens one, closing an expired
-// one, so a flow has at most one open resume code; then the messages share one check of the send
-// limits (Challenges.SendBatch), which takes the address lock last. A challenge this request
-// opened and could not send is closed again: a resume code alone resumes a flow, so one nobody
-// received must not stay open to be guessed. Each flow is audited with its id, its kind and
-// whether its message went.
+// tell whether a flow holds the value: the only refusals, all before any lookup, are an unknown
+// client (VALIDATION_FAILED), another client's Origin, bot defence (RATE_LIMITED) and, by SMS, the
+// hour's budget spent (UNAVAILABLE, L-13), and a store failure is the only other error. After the
+// client check, L-14 and then L-8 count the request, and refuse it silently. A value that does not
+// normalise, or of a type not configured, sends nothing. In one transaction, the flows' accounts
+// are locked by id, then the flows, then their challenges (G-5); each flow reuses its open resume
+// challenge on the identifier, or opens one, closing an expired one, so a flow has at most one open
+// resume code; then the messages share one check of the send limits (Challenges.SendBatch), which
+// takes the address lock last. A challenge this request opened and could not send is closed again:
+// a resume code alone resumes a flow, so one nobody received must not stay open to be guessed. Each
+// flow is audited with its id, its kind and whether its message went.
 func (r *Registration) RequestResume(ctx context.Context, cmd RequestResume) error {
 	const op = "request resume"
+	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditResumeRequest, ClientID: cmd.ClientID, IP: cmd.IP}
 	if _, ok := r.o.Clients[cmd.ClientID]; !ok {
-		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResumeRequest, ClientID: cmd.ClientID, IP: cmd.IP},
-			op, invalidField("client_id", domain.FieldUnknown))
+		return r.fail(ctx, entry, op, invalidField("client_id", domain.FieldUnknown))
 	}
 	if err := r.o.Origins.Check(cmd.ClientID, cmd.Origin); err != nil {
-		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResumeRequest, ClientID: cmd.ClientID, IP: cmd.IP},
-			op, err)
+		return r.fail(ctx, entry, op, err)
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleResumeIP, cmd.IP); err != nil {
 		return nil //nolint:nilerr // always 202: the per-IP limit refuses silently (L-14)
@@ -82,10 +83,16 @@ func (r *Registration) RequestResume(ctx context.Context, cmd RequestResume) err
 	if err := r.d.Limits.CheckIP(ctx, RuleSendIP, cmd.IP); err != nil {
 		return nil //nolint:nilerr // as L-14 (L-8)
 	}
+	if err := checkBot(ctx, r.d.Bots, BotCheck{Action: BotResume, ClientID: cmd.ClientID, Origin: cmd.Origin, IP: cmd.IP}); err != nil {
+		return r.fail(ctx, entry, op, err)
+	}
 	t, tok := r.d.Registry.Type(cmd.IdentifierType)
 	p, pok := r.d.Registry.Policy(cmd.IdentifierType)
 	if !tok || !pok {
 		return nil
+	}
+	if err := r.d.Challenges.SMSAvailable(ctx, t.Channel()); err != nil {
+		return r.fail(ctx, entry, op, err)
 	}
 	value, err := r.d.Registry.Normalise(cmd.IdentifierType, cmd.Value)
 	if err != nil {
@@ -125,7 +132,8 @@ func (r *Registration) RequestResume(ctx context.Context, cmd RequestResume) err
 			opened = append(opened, isNew)
 		}
 		sent, err := r.d.Challenges.SendBatch(ctx, cmd.IdentifierType, value, t.Channel(), out)
-		if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+		spent := errors.Is(err, ErrSMSBudgetSpent)
+		if refusedSend(err) {
 			sent, err = 0, nil
 		}
 		if err != nil {
@@ -144,6 +152,9 @@ func (r *Registration) RequestResume(ctx context.Context, cmd RequestResume) err
 				AccountID: o.Account.ID, Outcome: OutcomeSuccess}
 			e.withFlow(ls[o.Challenge.FlowID].flow)
 			e.Details["sent"] = i < sent
+			if spent {
+				e.Details["skipped"] = "sms_budget"
+			}
 			if err := r.d.Audit.Write(ctx, e); err != nil {
 				return err
 			}

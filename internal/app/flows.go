@@ -95,7 +95,7 @@ type Flows interface {
 	// SendCounts counts the sends to the address value of type targetType over every challenge,
 	// whatever account or flow opened it (I-21, TDD-07 §5). It first takes a transaction-scoped
 	// lock on the address, so a check followed by RecordSend in the same transaction is exact.
-	// It runs inside UnitOfWork.Do.
+	// It runs inside UnitOfWork.Do, and refuses once the transaction has locked the SMS budget (G-5).
 	SendCounts(ctx context.Context, targetType, value string, w SendWindows) (SendCounts, error)
 	// ExhaustedSince returns when the latest challenge to the address closed exhausted, unconsumed
 	// with its attempts used up, within the last within; nil when none did (L-9). within must be

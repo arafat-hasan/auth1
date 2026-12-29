@@ -158,6 +158,28 @@ func TestContractOriginRefusal(t *testing.T) {
 	}
 }
 
+// TestContractUnavailable checks that every operation documents the 503 of an exhausted database
+// pool (R-5, TDD-07 §7), but the server metadata, which reads nothing.
+func TestContractUnavailable(t *testing.T) {
+	t.Parallel()
+
+	n := 0
+	for path, ops := range loadOpenAPI(t).Paths {
+		for method, op := range ops {
+			if op.OperationID == "getServerMetadata" {
+				continue
+			}
+			n++
+			if r, ok := op.Responses["503"]; !ok || r.Ref != "#/components/responses/Unavailable" {
+				t.Errorf("%s %s does not list 503 Unavailable", method, path)
+			}
+		}
+	}
+	if n == 0 {
+		t.Error("found no operation")
+	}
+}
+
 // isService reports whether op is a service operation: one whose security is workload or
 // serviceToken.
 func isService(op operation) bool {

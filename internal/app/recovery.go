@@ -45,6 +45,7 @@ type RecoveryDeps struct {
 	Hasher     PasswordHasher
 	Registry   *identifier.Registry
 	Limits     *RateLimits
+	Bots       BotDefence
 	IDs        IDGenerator
 	Clock      Clock
 	MAC        MAC
@@ -91,7 +92,7 @@ func NewRecovery(d RecoveryDeps, o RecoveryOptions) (*Recovery, error) {
 		{"Challenges", d.Challenges == nil}, {"Factors", d.Factors == nil}, {"Sessions", d.Sessions == nil},
 		{"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil}, {"Outbox", d.Outbox == nil},
 		{"Audit", d.Audit == nil}, {"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil},
-		{"Limits", d.Limits == nil}, {"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"MAC", d.MAC == nil},
+		{"Limits", d.Limits == nil}, {"Bots", d.Bots == nil}, {"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"MAC", d.MAC == nil},
 		{"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	} {
 		if f.nil {
@@ -147,7 +148,7 @@ var errResetSkip = errors.New("recovery: nothing sent")
 
 // Request serves POST /v1/password-resets (TDD-02 §6 step 1). Its answer is the same whatever the
 // account state (SDD §8.1): nil, except VALIDATION_FAILED for an unknown client (or one with no
-// link_base_url) and an error for a store failure. After L-5 and L-8 (silent), a value of the
+// link_base_url), RATE_LIMITED from bot defence, before any lookup, and an error for a store failure. After L-5 and L-8 (silent), a value of the
 // recovery type that is a verified, current identifier of an active, suspended or banned account
 // gets, in one transaction under the account lock, a password_reset flow with a reset_link
 // challenge, sent; opening it replaces the account's open reset. The transaction rolls back,
@@ -172,6 +173,10 @@ func (r *Recovery) Request(ctx context.Context, cmd RequestReset) error {
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleSendIP, cmd.IP); err != nil {
 		return nil //nolint:nilerr // as L-5 (L-8)
+	}
+	if err := checkBot(ctx, r.d.Bots, BotCheck{Action: BotPasswordReset, ClientID: cmd.ClientID, Origin: cmd.Origin, IP: cmd.IP}); err != nil {
+		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResetRequest, ClientID: cmd.ClientID,
+			IP: cmd.IP}, op, err)
 	}
 	value, err := r.d.Registry.Normalise(r.o.Via, cmd.Value)
 	if err != nil {
@@ -241,7 +246,7 @@ func (r *Recovery) Request(ctx context.Context, cmd RequestReset) error {
 			return err
 		}
 		err = r.d.Challenges.Send(ctx, a, ch, cur, r.via.Channel())
-		if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+		if refusedSend(err) {
 			skipped = "send_limit"
 			return errResetSkip
 		} else if err != nil {
@@ -283,10 +288,10 @@ func currentVerified(ctx context.Context, accounts Accounts, accountID, idID uui
 }
 
 // fail audits the refusal err with its code, outside any transaction, and returns it; an error
-// that is not a *domain.Error is wrapped with op and not audited.
+// that is a failure (refusal) is wrapped with op and not audited.
 func (r *Recovery) fail(ctx context.Context, e AuditEntry, op string, err error) error {
-	var de *domain.Error
-	if !errors.As(err, &de) {
+	de := refusal(err)
+	if de == nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	e.Outcome = OutcomeFailure
@@ -340,7 +345,7 @@ func (c StartReset) LogValue() slog.Value { return slog.StringValue(c.String()) 
 // (G-5), re-checks that the link's identifier is still a current, verified identifier of the
 // account, decides the proof and stores it, started. For sms it reuses the flow's open step-up
 // challenge to the phone, sending nothing; with none it checks L-8, opens one and sends it, and a
-// refusal (L-8, L-7, L-9) rolls everything back and is the answer. Start may be called again: it
+// refusal (L-8, L-7, L-9, L-13) rolls everything back and is the answer. Start may be called again: it
 // decides the proof afresh each time.
 func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, error) {
 	const op = "start password reset"
@@ -380,7 +385,7 @@ func (r *Recovery) Start(ctx context.Context, cmd StartReset) (ResetStarted, err
 					return err
 				}
 				err = r.d.Challenges.Send(ctx, l.account, ch, phone, message.SMS)
-				if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+				if refusedSend(err) {
 					answer = err
 					return errResetSkip
 				} else if err != nil {
@@ -642,6 +647,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 			return errResetSkip
 		}
 		passed := resetFactor(proof, flow.SecondNone)
+		var used FactorPassed
 		switch proof {
 		case flow.ProofTOTP:
 			if answer = r.d.Factors.Limited(l.account); answer != nil {
@@ -654,7 +660,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 			if !ok {
 				return errResetWrongCode
 			}
-			passed = resetFactor(proof, second)
+			passed, used = resetFactor(proof, second.Kind), second
 		case flow.ProofSMS:
 			if !l.consumedStepUp(phone.ID) {
 				answer = challengeClosed()
@@ -695,6 +701,11 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 			"sessions_revoked": revoked}
 		if skip != "" {
 			e.Details["notice_skipped"] = string(skip)
+		}
+		if skip, err = r.d.Factors.NotifyUsed(ctx, l.account, used); err != nil {
+			return err
+		} else if skip != "" {
+			e.Details["recovery_code_notice_skipped"] = string(skip)
 		}
 		return r.d.Audit.Write(ctx, e)
 	})

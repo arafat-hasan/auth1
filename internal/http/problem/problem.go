@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/http/requestid"
 	"github.com/arafat-hasan/auth1/internal/telemetry"
@@ -77,7 +78,8 @@ type fieldError struct {
 	Code  string `json:"code"`
 }
 
-// Writer writes problem responses. Errors that are not domain errors are logged with logger.
+// Writer writes problem responses. Errors that are not domain errors, and app.ErrStoreUnavailable,
+// are logged with logger.
 type Writer struct {
 	logger *slog.Logger
 }
@@ -88,7 +90,8 @@ func New(logger *slog.Logger) *Writer {
 }
 
 // Write renders err as application/problem+json. A *domain.Error renders with its code's status
-// and its optional members; retry_after also sets Retry-After. An *http.MaxBytesError renders as
+// and its optional members; retry_after also sets Retry-After. One that is app.ErrStoreUnavailable,
+// a failure, is also logged with its cause. An *http.MaxBytesError renders as
 // 413 VALIDATION_FAILED (SDD §10). Any other error renders as 503 UNAVAILABLE with a generic
 // detail and no retry hint, and is logged with its cause.
 func (pw *Writer) Write(w http.ResponseWriter, r *http.Request, err error) {
@@ -110,6 +113,9 @@ func (pw *Writer) Write(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		for _, f := range de.Fields {
 			b.Errors = append(b.Errors, fieldError(f))
+		}
+		if errors.Is(err, app.ErrStoreUnavailable) {
+			pw.logFailure(r, err)
 		}
 	case errors.As(err, &me):
 		b = body{
@@ -182,7 +188,12 @@ func (pw *Writer) WriteNotImplemented(w http.ResponseWriter, _ *http.Request) {
 // unexpected logs err with the request id and returns the generic UNAVAILABLE body, which carries
 // no retry hint because the cause is unknown.
 func (pw *Writer) unexpected(r *http.Request, err error) body {
+	pw.logFailure(r, err)
+	return body{Status: http.StatusServiceUnavailable, Code: domain.CodeUnavailable, Detail: unavailableDetail}
+}
+
+// logFailure logs the cause of a failure with the request id.
+func (pw *Writer) logFailure(r *http.Request, err error) {
 	pw.logger.LogAttrs(r.Context(), slog.LevelError, "request failed",
 		telemetry.RequestID(requestid.From(r.Context())), telemetry.Err(err))
-	return body{Status: http.StatusServiceUnavailable, Code: domain.CodeUnavailable, Detail: unavailableDetail}
 }

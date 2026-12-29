@@ -149,7 +149,9 @@ paths:
       operationId: requestRegistrationResume
       summary: Resume a registration or invitation whose handle was lost
       description: |
-        Always 202. For each open registration or invitation holding this value (at most three),
+        Always 202, whatever is found. The limits on this operation per address send nothing and also
+        answer 202. Only a refusal made before any lookup is told: `429` for the request limit or bot
+        defence, `503` when a code would go by SMS and the SMS budget is spent. For each open registration or invitation holding this value (at most three),
         auth1 sends a resume message to that address, by the identifier type's verification
         method. Following it proves possession, verifies the identifier and gives a new handle
         (docs/tdd/TDD-02 §4).
@@ -165,6 +167,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/registrations/resume/verify:
     post:
@@ -191,6 +194,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/registrations/{flowId}/verify:
     post:
@@ -219,6 +223,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/registrations/{flowId}/resend:
     post:
@@ -274,6 +279,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/verification-links/confirm:
     post:
@@ -299,6 +305,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions:
     post:
@@ -346,7 +353,9 @@ paths:
       description: |
         Only for clients with `otp` in `first_factors`, and for a sign-in identifier type reached by
         the client's `otp_channel`; otherwise `422`. Then always `202` with a handle, whether or not
-        the identifier belongs to an account that may sign in. The per-IP limits answer `429`.
+        the identifier belongs to an account that may sign in. Refusals made
+        before any lookup are told: `429` for the per-IP limits and bot defence, `503` when the code
+        would go by SMS and the SMS budget is spent.
 
         A request that the limits on the identifier refuse (repeated too soon, too many in an hour, or
         in the pause after a code ran out of tries) sends nothing, and its handle matches no code:
@@ -428,6 +437,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions/mfa/enrolment:
     post:
@@ -455,6 +465,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions/mfa/enrolment/confirm:
     post:
@@ -484,6 +495,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions/refresh:
     post:
@@ -510,6 +522,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/sessions/current:
     delete:
@@ -548,6 +561,7 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     patch:
       tags: [Me]
       operationId: updateMe
@@ -571,6 +585,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/sessions:
     get:
@@ -589,6 +604,7 @@ paths:
               schema: { $ref: '#/components/schemas/SessionList' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     delete:
       tags: [Me]
       operationId: signOutOtherSessions
@@ -601,6 +617,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/sessions/{sessionId}:
     delete:
@@ -620,6 +637,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/password:
     post:
@@ -727,6 +745,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/phone-changes/{flowId}/resend:
     post:
@@ -750,6 +769,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/totp:
     post:
@@ -831,6 +851,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/totp/replacement:
     post:
@@ -886,6 +907,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/recovery-codes:
     post:
@@ -922,7 +944,7 @@ paths:
       tags: [Recovery]
       operationId: requestPasswordReset
       summary: Request a reset link
-      description: 'Always 202, whether or not an account has the value. The value is of the deployment''s `recovery.via` type (default email).'
+      description: 'Always 202, whether or not an account has the value; bot defence, asked before any lookup, may answer `429`. The value is of the deployment''s `recovery.via` type (default email).'
       security: []
       requestBody:
         required: true
@@ -935,6 +957,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/password-resets/start:
     post:
@@ -959,6 +982,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/password-resets/{flowId}/complete:
     post:
@@ -1076,6 +1100,7 @@ paths:
         '403': { $ref: '#/components/responses/CallerNotAllowed' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/directory/accounts/search:
     post:
@@ -1104,6 +1129,7 @@ paths:
         '403': { $ref: '#/components/responses/CallerNotAllowed' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/directory/accounts/list:
     post:
@@ -1132,6 +1158,7 @@ paths:
         '403': { $ref: '#/components/responses/CallerNotAllowed' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/accounts/{accountId}:
     delete:
@@ -1190,6 +1217,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/accounts/{accountId}/roles:
     put:
@@ -1222,6 +1250,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/accounts/{accountId}/sessions/revoke:
     post:
@@ -1243,6 +1272,7 @@ paths:
         '403': { $ref: '#/components/responses/CallerNotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/accounts/{accountId}/identifier-changes:
     post:
@@ -1429,7 +1459,15 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '429':
+          description: 'Past the client''s limit, the OAuth error `invalid_client`; past the per-IP limit, `RATE_LIMITED`'
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
 webhooks:
@@ -1635,7 +1673,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Unavailable:
-      description: '`UNAVAILABLE`: a dependency is down, the hashing capacity is full, or the SMS budget is spent'
+      description: '`UNAVAILABLE`: a dependency is down, no database connection is free, the hashing capacity is full, or the SMS budget is spent'
       headers:
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:

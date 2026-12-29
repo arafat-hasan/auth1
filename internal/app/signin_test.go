@@ -341,14 +341,17 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 	if e.devices, err = app.NewDeviceCookies(hmacDevice("device key"), clock, ids); err != nil {
 		t.Fatal(err)
 	}
-	notices := app.NewNotices(e.accounts, e.outbox, app.NewMessages(types), registry, clock,
+	notices, err := app.NewNotices(e.accounts, e.outbox, app.NewMessages(types), registry, clock, fakes.NewSMSBudget(smsLimit),
 		app.NoticeOptions{RetiredAddressWindow: window, NewSignIn: newSignIn})
+	if err != nil {
+		t.Fatal(err)
+	}
 	factors, err := app.NewSecondFactor(app.SecondFactorDeps{UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows,
 		MAC: fakeMAC{}, Notices: notices, Clock: clock}, secondFactorOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	challenges, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), fakeMAC{}, ids, clock, bytes.NewReader(nil), challengeRules)
+	challenges, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), fakeMAC{}, ids, clock, fakes.NewSMSBudget(smsLimit), bytes.NewReader(nil), challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +359,7 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 		Challenges: challenges, MAC: fakeMAC{},
 		Factors:    factors,
 		UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Throttles: e.throttles,
-		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30),
+		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30), Bots: &fakes.BotDefence{},
 		Access: e.access, Devices: e.devices, IDs: ids, Clock: clock,
 		Rand: bytes.NewReader(bytes.Repeat([]byte{9}, 1<<16)), Logger: slog.New(slog.NewTextHandler(e.logs, nil)),
 	}
@@ -972,7 +975,7 @@ func TestCompleteRefusesWithoutMFA(t *testing.T) {
 					return err
 				}
 				_, err = e.signIn.Complete(ctx, app.Completion{Account: a, ClientID: tt.client,
-					First: flow.FirstFactorPassword, Second: flow.SecondNone})
+					First: flow.FirstFactorPassword})
 				return err
 			})
 			if !errors.Is(err, app.ErrMFANotPassed) {
@@ -999,7 +1002,7 @@ func TestCompleteWithFlow(t *testing.T) {
 			return err
 		}
 		got, err = e.signIn.Complete(ctx, app.Completion{Account: a, ClientID: "web", Flow: f,
-			First: flow.FirstFactorPassword, Second: flow.SecondTOTP, DeviceID: &device})
+			First: flow.FirstFactorPassword, Second: app.FactorPassed{Kind: flow.SecondTOTP}, DeviceID: &device})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1220,7 +1223,7 @@ func TestCompleteRefusesOtherFlow(t *testing.T) {
 		f := &flow.Flow{ID: fakes.ID(50), Kind: flow.KindSignIn, AccountID: e.accountID, ClientID: "web",
 			State: flow.SignInState{FirstFactor: flow.FirstFactorPassword, Step: flow.StepSecondFactor}}
 		change(f)
-		err := e.completeIn(t, app.Completion{ClientID: "web", Flow: f, First: flow.FirstFactorPassword, Second: flow.SecondTOTP})
+		err := e.completeIn(t, app.Completion{ClientID: "web", Flow: f, First: flow.FirstFactorPassword, Second: app.FactorPassed{Kind: flow.SecondTOTP}})
 		if !errors.Is(err, app.ErrCompletionMismatch) {
 			t.Errorf("%s: Complete = %v, want ErrCompletionMismatch", name, err)
 		}
@@ -1248,7 +1251,7 @@ func TestCompleteDecidesStatus(t *testing.T) {
 		e.setStatus(tt.status)
 		f := &flow.Flow{ID: fakes.ID(50), Kind: flow.KindSignIn, AccountID: e.accountID, ClientID: "web",
 			State: flow.SignInState{FirstFactor: flow.FirstFactorPassword, Step: flow.StepSecondFactor}}
-		err := e.completeIn(t, app.Completion{ClientID: "web", Flow: f, First: flow.FirstFactorPassword, Second: flow.SecondTOTP})
+		err := e.completeIn(t, app.Completion{ClientID: "web", Flow: f, First: flow.FirstFactorPassword, Second: app.FactorPassed{Kind: flow.SecondTOTP}})
 		wantCode(t, err, tt.code)
 		if len(e.sessions.created)+len(e.flows.completed) != 0 {
 			t.Errorf("%s: a session or a completed flow", tt.status)

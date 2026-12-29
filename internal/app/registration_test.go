@@ -301,6 +301,7 @@ type regEnv struct {
 	audit    *recordingAudit
 	hasher   *fakeHasher
 	limiter  *fakes.RateLimiter
+	sms      *fakes.SMSBudget
 	clock    *fakes.Clock
 	logs     *syncBuffer
 	deps     app.RegistrationDeps
@@ -340,6 +341,7 @@ func newRegEnvEmail(t *testing.T, email identifier.Policy) *regEnv {
 		uow: &fakeUoW{}, accounts: &regAccounts{clock: clock, verified: map[string]bool{}},
 		flows: &regFlows{sendFlows: &sendFlows{}, clock: clock}, outbox: &eventOutbox{recordingOutbox: &recordingOutbox{}},
 		audit: &recordingAudit{}, limiter: fakes.NewRateLimiter(), clock: clock,
+		sms: fakes.NewSMSBudget(smsLimit),
 	}
 	e.hasher = &fakeHasher{t: t, uow: e.uow}
 	limits, err := app.NewRateLimits(e.limiter, map[app.Rule]app.RateLimit{
@@ -353,14 +355,14 @@ func newRegEnvEmail(t *testing.T, email identifier.Policy) *regEnv {
 	}
 	ids := fakes.NewIDs()
 	rnd := bytes.NewReader(bytes.Repeat([]byte{7}, 1<<16))
-	ch, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), testMAC{}, ids, e.clock, rnd, challengeRules)
+	ch, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), testMAC{}, ids, e.clock, e.sms, rnd, challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.logs = &syncBuffer{}
 	e.deps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: e.outbox,
-		Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: limits, IDs: ids, Clock: e.clock,
+		Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: e.clock,
 		Rand: rnd, MAC: testMAC{}, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), SignIn: noSignIn{}, EmailChange: noEmailChange{},
 	}
 	e.opts = app.RegistrationOptions{

@@ -211,10 +211,10 @@ func ofType(ids []account.Identifier, idType string) *account.Identifier {
 	return nil
 }
 
-// sendRefusal separates a send the per-address limits refused, which rolls the step back, from a
+// sendRefusal separates a send that the per-address limits or the SMS budget refused, which rolls the step back, from a
 // failure.
 func sendRefusal(err error) (answer, failure error) {
-	if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+	if refusedSend(err) {
 		return err, nil
 	}
 	return nil, err
@@ -280,7 +280,11 @@ func (c *IdentifierChange) apply(ctx context.Context, a account.Account, idType,
 	if actor.Kind == ActorService {
 		// Support's word stands behind the change, so every address the account had is told: the old
 		// one, now retired, and the others (TDD-02 §7.2).
-		details["notices"], err = c.d.Notices.SendEach(ctx, a, c.changedNotice(idType), held)
+		told, skip, err := c.d.Notices.SendEach(ctx, a, c.changedNotice(idType), held)
+		details["notices"] = told
+		if skip != "" {
+			details["notice_skipped"] = string(skip)
+		}
 		return nil, err
 	}
 	skip, err := c.notifyChanged(ctx, a, idType, old)

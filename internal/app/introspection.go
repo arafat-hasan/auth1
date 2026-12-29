@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
@@ -66,7 +67,7 @@ func NewIntrospection(d IntrospectionDeps) (*Introspection, error) {
 // errIntrospectionUnavailable answers a store failure, a key that cannot verify or a key set not
 // known yet: an outage is not a revocation, so it is never an inactive answer.
 var errIntrospectionUnavailable = &domain.Error{Code: domain.CodeUnavailable,
-	Detail: "The service is temporarily unavailable."}
+	Detail: "The service is temporarily unavailable.", RetryAfter: time.Second}
 
 // Introspect answers token for caller c. A token that fails TDD-04 §6 steps 1–2 or is of a client
 // no longer configured, a session that is unknown, revoked or expired or is not the token's account

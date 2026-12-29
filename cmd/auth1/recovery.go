@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/botdefence"
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
@@ -55,12 +56,15 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
 	messages := app.NewMessages(p.types)
-	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.ResetTTL))
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), rand.Reader,
+		challengeRules(cfg, cfg.Links.ResetTTL))
 	if err != nil {
 		return nil, err
 	}
-	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock,
-		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
+	notices, err := newNotices(p, accounts, outbox)
+	if err != nil {
+		return nil, err
+	}
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,
@@ -78,7 +82,7 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	return app.NewRecovery(app.RecoveryDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Challenges: challenges, Factors: factors,
 		Sessions: postgres.NewSessions(p.db, fc), Throttles: postgres.NewSignInThrottles(p.db), Notices: notices,
-		Outbox: outbox, Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
+		Outbox: outbox, Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{},
 		IDs: ids, Clock: clock, MAC: mac, Rand: rand.Reader, Logger: p.logger,
 	}, app.RecoveryOptions{
 		Clients: clients, Origins: clientOrigins(cfg), Via: cfg.Recovery.Via, SMSStepUp: cfg.Recovery.SMSStepUp, FlowTTL: cfg.Links.ResetTTL,

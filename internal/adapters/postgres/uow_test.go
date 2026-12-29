@@ -117,20 +117,24 @@ func TestDoRollsBackOnPanic(t *testing.T) {
 }
 
 func TestDoReadCommitted(t *testing.T) {
-	db := itemsDB(t, 2)
+	dsn := pgtest.DSN(t)
+	old := itemsDBAt(t, dsn, 2)
 	var name string
-	if err := db.QueryRowContext(t.Context(), "SELECT current_database()").Scan(&name); err != nil {
+	if err := old.QueryRowContext(t.Context(), "SELECT current_database()").Scan(&name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), "ALTER DATABASE "+name+" SET default_transaction_isolation = 'serializable'"); err != nil {
+	if _, err := old.ExecContext(t.Context(), "ALTER DATABASE "+name+" SET default_transaction_isolation = 'serializable'"); err != nil {
 		t.Fatal(err)
 	}
-	// The setting applies to new sessions; drop the pooled ones.
-	db.SetMaxIdleConns(0)
-	db.SetMaxIdleConns(2)
+	// The setting applies to new sessions, so to those of a new pool.
+	db, err := postgres.Open(dbConfig(dsnFile(t, dsn)), config.EnvDevelopment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	var level string
-	err := newUoW(db).Do(t.Context(), func(ctx context.Context) error {
+	err = newUoW(db).Do(t.Context(), func(ctx context.Context) error {
 		return postgres.Conn(ctx, db).QueryRowContext(ctx, "SHOW transaction_isolation").Scan(&level)
 	})
 	if err != nil {

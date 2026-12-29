@@ -168,7 +168,16 @@ type Reauthenticated struct {
 	Current CurrentSession
 	Second  flow.SecondFactor
 	Details map[string]any
+	passed  FactorPassed // Second, for its notice
+	// notifyUsed sends that notice, once.
+	notifyUsed func(ctx context.Context) error
 }
+
+// NotifyUsed sends the notice of a recovery code used to reauthenticate, if one was, which Do
+// otherwise sends after op. An op that replaces or erases the recovery codes calls it before its own
+// notice, so that the last message is not of codes that are gone. The notice may lock the SMS budget:
+// call it after every other lock (G-5).
+func (in Reauthenticated) NotifyUsed(ctx context.Context) error { return in.notifyUsed(ctx) }
 
 // The part of a reauthentication that failed, in the audit's failed detail.
 const (
@@ -352,7 +361,8 @@ func (r *Reauthentication) session(ctx context.Context, cur CurrentSession) (Int
 //
 // op refuses with its answer and fails with its err. Either rolls everything back: a code the
 // request carried was not accepted, and may be used again. Only an answer is audited, so a refusal
-// op got from a port, such as RESEND_TOO_SOON, must be returned as answer; UNAVAILABLE is an err. A
+// op got from a port, such as RESEND_TOO_SOON, must be returned as answer, and so must a spent SMS
+// budget (sendRefusal), though its code is UNAVAILABLE; any other UNAVAILABLE is an err. A
 // wrong code, once rolled back, counts in factor_failures and answers REAUTHENTICATION_REQUIRED even
 // when it is the failure that passes L-11, as RATE_LIMITED would tell that the password was right.
 // Only when other requests reached L-11 since Password is the answer RATE_LIMITED.
@@ -386,10 +396,26 @@ func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ct
 			return err
 		}
 		in.Details["second_factor"] = secondFactorName(in.Second)
+		notified := false
+		in.notifyUsed = func(ctx context.Context) error {
+			if notified {
+				return nil
+			}
+			notified = true
+			skip, err := r.d.Factors.NotifyUsed(ctx, a, in.passed)
+			if skip != "" {
+				e.Details["recovery_code_notice_skipped"] = string(skip)
+			}
+			return err
+		}
 		if answer, err = op(ctx, in); err != nil {
 			return err
 		} else if answer != nil {
 			return errRefused
+		}
+		// After op's own messages: the notice may lock the SMS budget, the last lock (G-5).
+		if err := in.NotifyUsed(ctx); err != nil {
+			return err
 		}
 		return r.d.Audit.Write(ctx, e)
 	})
@@ -439,14 +465,14 @@ func (r *Reauthentication) recheck(ctx context.Context, p *PasswordPassed, a acc
 	if p.req.Proof.SecondFactor == nil {
 		return failedFactorMissing, reauthenticationRequired(), nil // confirmed since Password
 	}
-	kind, ok, err := r.d.Factors.Verify(ctx, a, *p.req.Proof.SecondFactor)
+	passed, ok, err := r.d.Factors.Verify(ctx, a, *p.req.Proof.SecondFactor)
 	if err != nil {
 		return "", nil, err
 	}
 	if !ok {
 		return failedFactor, reauthenticationRequired(), nil
 	}
-	in.Second = kind
+	in.Second, in.passed = passed.Kind, passed
 	return "", nil, nil
 }
 

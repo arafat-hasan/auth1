@@ -73,19 +73,31 @@ type Challenges struct {
 	mac   MAC
 	ids   IDGenerator
 	clock Clock
+	sms   SMSBudget
 	rand  io.Reader
 	rules ChallengeRules
 }
 
-// NewChallenges returns the component, or an error when rules are not usable. rand is
+// NewChallenges returns the component, or an error when a dependency is missing or rules are not usable. rand is
 // crypto/rand.Reader outside tests.
 func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids IDGenerator, clock Clock,
-	rand io.Reader, rules ChallengeRules,
+	sms SMSBudget, rand io.Reader, rules ChallengeRules,
 ) (*Challenges, error) {
 	if err := rules.check(); err != nil {
 		return nil, err
 	}
-	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, rand: rand, rules: rules}, nil
+	for _, f := range []struct {
+		name string
+		nil  bool
+	}{
+		{"Flows", flows == nil}, {"OutboxWriter", out == nil}, {"Messages", msgs == nil}, {"MAC", mac == nil},
+		{"IDGenerator", ids == nil}, {"Clock", clock == nil}, {"SMSBudget", sms == nil}, {"rand", rand == nil},
+	} {
+		if f.nil {
+			return nil, fmt.Errorf("challenges: missing %s", f.name)
+		}
+	}
+	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, sms: sms, rand: rand, rules: rules}, nil
 }
 
 // LinkTTL returns how long a link challenge stays open (ChallengeRules.LinkTTL).
@@ -210,6 +222,23 @@ func (c *Challenges) Send(ctx context.Context, a account.Account, ch flow.Challe
 	return err
 }
 
+// SMSAvailable refuses, as SendBatch does, a message by channel SMS when the hour's budget is spent;
+// any other channel is nil. A step whose answer must not depend on what it finds calls it before any
+// lookup (I-20). It locks and takes nothing, so SendBatch decides again.
+func (c *Challenges) SMSAvailable(ctx context.Context, channel message.Channel) error {
+	if channel != message.SMS {
+		return nil
+	}
+	l, err := c.sms.Left(ctx)
+	if err != nil {
+		return err
+	}
+	if l.Left < 1 {
+		return smsBudgetSpent(l.Reset)
+	}
+	return nil
+}
+
 // Outgoing is one message of a batch to an address: the open challenge, the account it is for and
 // that account's identifier holding the address, the recipient; IdentifierID is not used for a
 // challenge on a value under change, which goes to the challenge's own target. The caller guarantees, under the
@@ -223,11 +252,12 @@ type Outgoing struct {
 // SendBatch sends the open challenges of out, each to its account's identifier holding the address
 // value of type idType, or for a value under change to the challenge's own target, by channel (TDD-02 §2.4, §4): it checks the per-address limits once for the
 // batch, then counts each send and writes its delivery request, in order, while the long window
-// has room. It returns how many, from the first, it sent. Under the address lock SendCounts takes,
+// and, by SMS, the hour's budget have room. It returns how many, from the first, it sent. Under the address lock SendCounts takes,
 // it refuses a non-empty batch whole with RESEND_TOO_SOON while a challenge to the address, of any account
 // or flow, closed exhausted less than the cooldown ago (L-9), with the rest of the cooldown as the
 // retry time; then with RESEND_TOO_SOON, the short window as the retry time, when the short window
-// is full, and RATE_LIMITED, the long one, when the long window is (L-7, I-21, TDD-07 §5). A
+// is full, and RATE_LIMITED, the long one, when the long window is (L-7, I-21, TDD-07 §5). By
+// SMS, it then refuses with ErrSMSBudgetSpent when the budget is spent (L-13, TDD-07 §6). A
 // refusal counts and writes nothing. An empty batch takes the address lock and runs the same
 // queries, so it takes the same time, but is never refused and sends nothing. The challenges must be locked or opened in the transaction.
 func (c *Challenges) SendBatch(ctx context.Context, idType, value string, channel message.Channel, out []Outgoing) (int, error) {
@@ -258,6 +288,16 @@ func (c *Challenges) SendBatch(ctx context.Context, idType, value string, channe
 			RetryAfter: c.rules.Windows.Long}
 	}
 	n := min(len(out), c.rules.MaxLong-counts.Long)
+	if channel == message.SMS { // the transaction's last lock (G-5)
+		g, err := c.sms.Take(ctx, n)
+		if err != nil {
+			return 0, fmt.Errorf("send challenge: %w", err)
+		}
+		if g.Granted < 1 {
+			return 0, smsBudgetSpent(g.Reset)
+		}
+		n = g.Granted
+	}
 	for _, o := range out[:n] {
 		if err := c.send(ctx, o, channel); err != nil {
 			return 0, err
@@ -291,7 +331,8 @@ func (a Addressed) LogValue() slog.Value { return slog.StringValue(a.String()) }
 
 // SendAll sends messages to several addresses, each as SendBatch sends one. It takes the address
 // locks in order of type, then value, so that two transactions sending to the same addresses do
-// not deadlock (TDD-07 §5). The first refusal (RESEND_TOO_SOON, RATE_LIMITED) is returned, and may
+// not deadlock (TDD-07 §5). At most one address may be by SMS, and it must sort last: an address
+// lock is refused after the SMS budget's (G-5). The first refusal (refusedSend) is returned, and may
 // follow messages already written: the caller rolls back, so that all are sent or none.
 func (c *Challenges) SendAll(ctx context.Context, out []Addressed) error {
 	sorted := slices.SortedFunc(slices.Values(out), func(a, b Addressed) int {

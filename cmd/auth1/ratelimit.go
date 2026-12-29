@@ -3,6 +3,7 @@ package main
 import (
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/redis"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
 	"github.com/arafat-hasan/auth1/internal/app"
@@ -45,4 +46,10 @@ func newRateLimits(cfg *config.Config, metrics *telemetry.Metrics) (*app.RateLim
 		return nil, nil, err
 	}
 	return limits, client, nil
+}
+
+// newSMSBudget returns the hour's SMS budget (L-13), which every writer of messages shares through
+// its row in the database.
+func newSMSBudget(p registrationParts) *postgres.SMSBudget {
+	return postgres.NewSMSBudget(p.db, p.cfg.RateLimits.SMSBudgetPerHour)
 }

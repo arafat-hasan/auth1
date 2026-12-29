@@ -377,7 +377,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	api.WithSupportChange(supportChange, pw)
 	api.WithInvitations(invitations, pw)
 	if clientKeys != nil {
-		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
+		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, limits, tel.TracerProvider(), logger)
 		if err != nil {
 			return err
 		}
@@ -519,11 +519,23 @@ func newDeliveryRelay(cfg *config.Config, db *bun.DB, delivery app.MessageDelive
 	if err != nil {
 		return nil, nil, err
 	}
+	smsSent, err := metrics.Counter("auth1_sms_sent_total")
+	if err != nil {
+		return nil, nil, err
+	}
+	smsLeft, err := metrics.Gauge("auth1_sms_budget_remaining")
+	if err != nil {
+		return nil, nil, err
+	}
+	var budget app.SMSBudget
+	if n := cfg.RateLimits.SMSBudgetPerHour; n > 0 {
+		budget = postgres.NewSMSBudget(db, n)
+	}
 	uow := postgres.NewUnitOfWork(db, cfg.Database.AcquireTimeout, tp)
 	deliveries, err := relay.NewDeliveries(relay.Options{
 		Outbox: postgres.NewDeliveryOutbox(db, uow), Delivery: delivery, Wake: listener.Wake("delivery"),
 		PollInterval: cfg.Outbox.PollInterval, BatchSize: cfg.Outbox.BatchSize, MaxAttempts: cfg.Outbox.MaxAttempts,
-		Logger: logger, Age: age, Parked: parked,
+		Logger: logger, Age: age, Parked: parked, SMSSent: smsSent, SMSLeft: smsLeft, SMSBudget: budget,
 	})
 	if err != nil {
 		return nil, nil, err

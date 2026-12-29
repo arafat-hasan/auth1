@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 	"github.com/arafat-hasan/auth1/internal/worker/relay"
 )
 
@@ -399,6 +400,76 @@ func TestDeliveriesRecordsMetrics(t *testing.T) {
 		}
 	}
 	t.Errorf("gauges = %v, want %v", got, want)
+}
+
+// smsMetrics collects the relay's SMS metrics: the messages sent, and the budget left, -1 when it
+// was not recorded.
+func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left float64) {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	left = -1
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch d := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, dp := range d.DataPoints {
+					sent += dp.Value
+				}
+			case metricdata.Gauge[float64]:
+				for _, dp := range d.DataPoints {
+					left = dp.Value
+				}
+			}
+		}
+	}
+	return sent, left
+}
+
+// TestDeliveriesSMSMetrics (TDD-08 §5.2): an SMS counts once the adapter has accepted it, an email or
+// any other outcome does not; what is left of the budget is read with the backlog, and a deployment
+// without a budget records none.
+func TestDeliveriesSMSMetrics(t *testing.T) {
+	t.Parallel()
+	for _, budget := range []*fakes.SMSBudget{fakes.NewSMSBudget(17), nil} {
+		var rows []app.ClaimedDelivery
+		for i, c := range []struct{ channel, result string }{
+			{"sms", "sent"}, {"sms", "sent"}, {"email", "sent"}, {"sms", "retry"}, {"sms", "dropped"}, {"sms", "parked"},
+		} {
+			r := claimed(i+1, 1)
+			r.Row.Request.Channel, r.Row.Request.Type = c.channel, c.result
+			rows = append(rows, r)
+		}
+		o := newFakeOutbox(rows...)
+		results := map[string]app.DeliveryResult{"sent": app.DeliverySent, "retry": app.DeliveryRetry,
+			"dropped": app.DeliveryDropped, "parked": app.DeliveryParked}
+		opt := options(o, fakeDelivery{fn: func(_ context.Context, row app.DeliveryRow) app.DeliveryOutcome {
+			return app.DeliveryOutcome{Result: results[row.Request.Type]}
+		}})
+		reader := sdkmetric.NewManualReader()
+		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+		var err error
+		if opt.SMSSent, err = meter.Int64Counter("auth1_sms_sent_total"); err != nil {
+			t.Fatal(err)
+		}
+		if opt.SMSLeft, err = meter.Float64Gauge("auth1_sms_budget_remaining"); err != nil {
+			t.Fatal(err)
+		}
+		want := -1.0
+		if budget != nil {
+			opt.SMSBudget, want = budget, 17
+		}
+		stop := start(t, opt)
+		o.waitCalls(t, len(rows))
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if sent, left := smsMetrics(t, reader); sent != 2 || left != want {
+			t.Errorf("budget %v: %d sent, %v left; want 2 and %v", budget != nil, sent, left, want)
+		}
+	}
 }
 
 // syncBuffer is a bytes.Buffer safe for the relay's goroutines.

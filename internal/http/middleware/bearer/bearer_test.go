@@ -339,8 +339,9 @@ func TestBearerSessionState(t *testing.T) {
 		rg := newRig(t, nil)
 		s := rg.session(t, account.StatusActive)
 		rg.states.err = errors.New("connection refused")
-		if c := problemCode(t, rg.call(t, http.MethodGet, "/v1/me", "Authorization: Bearer "+s.token), http.StatusServiceUnavailable); c != "UNAVAILABLE" {
-			t.Errorf("code %q", c)
+		resp := rg.call(t, http.MethodGet, "/v1/me", "Authorization: Bearer "+s.token)
+		if c := problemCode(t, resp, http.StatusServiceUnavailable); c != "UNAVAILABLE" || resp.Header().Get("Retry-After") != "1" {
+			t.Errorf("code %q, Retry-After %q; want UNAVAILABLE, retry after 1", c, resp.Header().Get("Retry-After"))
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -83,11 +84,15 @@ const (
 )
 
 const (
-	missingDetail     = "No access token was sent."
-	invalidDetail     = "The access token is invalid."
-	restrictedDetail  = "Not available to a suspended or banned account."
-	unavailableDetail = "The access token cannot be checked now."
+	missingDetail    = "No access token was sent."
+	invalidDetail    = "The access token is invalid."
+	restrictedDetail = "Not available to a suspended or banned account."
 )
+
+// errUnavailable answers a token that cannot be checked: a store failure, an exhausted pool (R-5)
+// or an unusable key.
+var errUnavailable = &domain.Error{Code: domain.CodeUnavailable, Detail: "The access token cannot be checked now.",
+	RetryAfter: time.Second}
 
 // Handler checks a bearer operation's access token before next runs, and passes every other
 // request through untouched. On an operation that also accepts the refresh cookie (signOut), a
@@ -150,12 +155,12 @@ func (m *Middleware) authenticate(ctx context.Context, values []string) (Princip
 		return Principal{}, decisionInvalid, invalid
 	case err != nil:
 		m.o.Logger.LogAttrs(ctx, slog.LevelError, "access token not checked", telemetry.RequestID(requestid.From(ctx)), telemetry.Err(err))
-		return Principal{}, decisionUnavailable, &domain.Error{Code: domain.CodeUnavailable, Detail: unavailableDetail}
+		return Principal{}, decisionUnavailable, errUnavailable
 	}
 	st, found, err := m.o.Sessions.IntrospectSession(ctx, c.SessionID)
 	if err != nil {
 		m.o.Logger.LogAttrs(ctx, slog.LevelError, "session state not read", telemetry.RequestID(requestid.From(ctx)), telemetry.Err(err))
-		return Principal{}, decisionUnavailable, &domain.Error{Code: domain.CodeUnavailable, Detail: unavailableDetail}
+		return Principal{}, decisionUnavailable, errUnavailable
 	}
 	if app.TokenSession(st, found, c.Subject, c.ClientID) != "" {
 		return Principal{}, decisionSession, invalid

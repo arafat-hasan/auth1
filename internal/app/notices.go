@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/arafat-hasan/auth1/internal/domain/account"
@@ -45,6 +46,8 @@ const (
 	NoticeRetired NoticeSkip = "recipient retired"
 	// NoticeNotOwned: the explicit recipient is not the account's.
 	NoticeNotOwned NoticeSkip = "recipient not the account's"
+	// NoticeOverBudget: the notice goes by SMS and the hour's budget is spent (L-13).
+	NoticeOverBudget NoticeSkip = "sms budget spent"
 )
 
 // Notices writes security notices as delivery rows, in the caller's transaction (TDD-06 §7). It
@@ -53,22 +56,39 @@ const (
 // account's current verified email or, only when the deployment has no email type, to the
 // account's first verified identifier by type name. Notices go by email whenever the deployment
 // has an email type, but for the two that SendEach may send to every address. A notice is
-// best-effort: with no recipient, or with the new-sign-in notice off, it writes nothing and says
-// why.
+// best-effort: with no recipient, with the new-sign-in notice off or, by SMS, over the hour's budget
+// (L-13), it writes nothing and says why. One by SMS locks that budget, the last lock of a
+// transaction (G-5): send notices after any message of a challenge.
 type Notices struct {
 	accounts Accounts
 	outbox   OutboxWriter
 	messages *Messages
 	registry *identifier.Registry
 	clock    Clock
+	sms      SMSBudget
 	opts     NoticeOptions
 }
 
-// NewNotices returns the notices writer.
+// NewNotices returns the notices writer, or an error naming what is missing.
 func NewNotices(accounts Accounts, outbox OutboxWriter, messages *Messages, registry *identifier.Registry,
-	clock Clock, opts NoticeOptions,
-) *Notices {
-	return &Notices{accounts: accounts, outbox: outbox, messages: messages, registry: registry, clock: clock, opts: opts}
+	clock Clock, sms SMSBudget, opts NoticeOptions,
+) (*Notices, error) {
+	var missing []string
+	for _, f := range []struct {
+		name string
+		nil  bool
+	}{
+		{"Accounts", accounts == nil}, {"OutboxWriter", outbox == nil}, {"Messages", messages == nil},
+		{"Registry", registry == nil}, {"Clock", clock == nil}, {"SMSBudget", sms == nil},
+	} {
+		if f.nil {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("notices: missing %s", strings.Join(missing, ", "))
+	}
+	return &Notices{accounts: accounts, outbox: outbox, messages: messages, registry: registry, clock: clock, sms: sms, opts: opts}, nil
 }
 
 // Send writes notice n about account a. It runs inside UnitOfWork.Do, the use case's transaction;
@@ -86,44 +106,59 @@ func (n *Notices) Send(ctx context.Context, a account.Account, notice Notice) (N
 	if err != nil || skip != "" {
 		return skip, err
 	}
-	return "", n.write(ctx, a, notice, to)
+	return n.write(ctx, a, notice, to)
 }
 
 // SendEach writes the notice about account a once to each of to that may receive it, by its own
-// channel, whether or not the deployment has an email type, and returns how many it wrote. It is
+// channel, whether or not the deployment has an email type, and returns how many it wrote, with over
+// NoticeOverBudget when the SMS budget left some out. It is
 // for the purposes that may go to every address (message.Purpose.ToAll), so that the
 // old mailbox hears of the change, in case it is not lost, and so do the other addresses, in case it
 // is; another purpose, or a notice.To, is ErrMessageInvalid. An identifier that is not a's, unverified, of a type the
 // deployment does not have or retired too long ago is left out. As for Send, to must come from the
 // use case's locked read.
-func (n *Notices) SendEach(ctx context.Context, a account.Account, notice Notice, to []account.Identifier) (int, error) {
+func (n *Notices) SendEach(ctx context.Context, a account.Account, notice Notice, to []account.Identifier) (sent int, over NoticeSkip, err error) {
 	if !notice.Purpose.ToAll() || notice.To != nil {
-		return 0, fmt.Errorf("%w: %s to every address", ErrMessageInvalid, notice.Purpose)
+		return 0, "", fmt.Errorf("%w: %s to every address", ErrMessageInvalid, notice.Purpose)
 	}
-	sent := 0
 	for _, id := range to {
 		r, skip := n.reach(id, a)
 		if skip != "" {
 			continue
 		}
-		if err := n.write(ctx, a, notice, r); err != nil {
-			return sent, err
+		skip, err := n.write(ctx, a, notice, r)
+		switch {
+		case err != nil:
+			return sent, "", err
+		case skip != "":
+			over = skip
+		default:
+			sent++
 		}
-		sent++
 	}
-	return sent, nil
+	return sent, over, nil
 }
 
-// write writes the notice to r in a's locale.
-func (n *Notices) write(ctx context.Context, a account.Account, notice Notice, r Recipient) error {
+// write writes the notice to r in a's locale. One by SMS takes a message from the hour's budget
+// first, and is NoticeOverBudget when there is none.
+func (n *Notices) write(ctx context.Context, a account.Account, notice Notice, r Recipient) (NoticeSkip, error) {
 	req, err := n.messages.Notice(notice.Purpose, a.Locale, r, notice.Variables)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if r.Channel == message.SMS {
+		g, err := n.sms.Take(ctx, 1)
+		if err != nil {
+			return "", fmt.Errorf("write notice: %w", err)
+		}
+		if g.Granted < 1 {
+			return NoticeOverBudget, nil
+		}
 	}
 	if err := n.outbox.Delivery(ctx, a.ID, req); err != nil {
-		return fmt.Errorf("write notice: %w", err)
+		return "", fmt.Errorf("write notice: %w", err)
 	}
-	return nil
+	return "", nil
 }
 
 // recipient returns the notice's recipient, or why there is none.

@@ -52,8 +52,10 @@ const (
 type Error struct {
 	Code OAuthCode
 	// Reason says which check failed, for logs and tests. It is fixed text and never sent: every
-	// invalid_client answers alike.
+	// refused assertion answers alike.
 	Reason string
+	// RetryAfter is above 0 only for a client past its limit (L-15), answered 429.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return "client credentials: " + string(e.Code) + ": " + e.Reason }
@@ -103,6 +105,7 @@ type Options struct {
 	UnitOfWork app.UnitOfWork
 	Issuer     ServiceIssuer
 	Clock      app.Clock
+	Limits     *app.RateLimits
 	// Audiences are what an assertion's aud must contain one of: the token endpoint URL and the
 	// issuer.
 	Audiences []string
@@ -120,7 +123,7 @@ func New(o Options) (*Service, error) {
 	var missing []string
 	for name, nilDep := range map[string]bool{
 		"keys": o.Keys == nil, "assertions": o.Assertions == nil, "unit of work": o.UnitOfWork == nil,
-		"issuer": o.Issuer == nil, "clock": o.Clock == nil, "logger": o.Logger == nil,
+		"issuer": o.Issuer == nil, "clock": o.Clock == nil, "limits": o.Limits == nil, "logger": o.Logger == nil,
 		"audiences": len(o.Audiences) == 0,
 	} {
 		if nilDep {
@@ -153,9 +156,10 @@ type claims struct {
 
 // Issue checks r and returns a service token, in the order of TDD-05 §2: the form; the
 // assertion's form and header; iss = sub = a configured client; its key, fetched outside any
-// transaction; the signature with that key's alg; aud; the times; jti; the scope; the token,
-// signed; and last the jti record, so a refused or failed request never uses up an assertion.
-// Every assertion failure is the same invalid_client. Keys that cannot be had or no signing key
+// transaction; the signature with that key's alg; aud; the times; jti; the client's limit (L-15);
+// the scope; the token, signed; and last the jti record, so a refused or failed request never uses up
+// an assertion. Every assertion failure is the same invalid_client; one past the limit also carries
+// RetryAfter. Keys that cannot be had or no signing key
 // are a *domain.Error UNAVAILABLE; a store failure is returned wrapped, which the problem writer
 // also answers 503.
 func (s *Service) Issue(ctx context.Context, r Request) (tokens.Service, error) {
@@ -173,6 +177,9 @@ func (s *Service) Issue(ctx context.Context, r Request) (tokens.Service, error) 
 	client, c, err := s.verify(ctx, r.Assertion)
 	if err != nil {
 		return tokens.Service{}, s.refused(ctx, client, err)
+	}
+	if err := s.limited(ctx, client); err != nil {
+		return tokens.Service{}, err
 	}
 	scopes := grant(s.o.Clients[client], r.Scope)
 	if len(scopes) == 0 {
@@ -197,6 +204,21 @@ func (s *Service) Issue(ctx context.Context, r Request) (tokens.Service, error) 
 		return tokens.Service{}, s.refused(ctx, client, refusal("jti replayed"))
 	}
 	return tok, nil
+}
+
+// limited counts a verified assertion against its client (L-15), and past the limit returns
+// invalid_client with the time to retry after.
+func (s *Service) limited(ctx context.Context, client string) error {
+	err := s.o.Limits.Check(ctx, app.RuleTokenClient, client)
+	if err == nil {
+		return nil
+	}
+	var de *domain.Error
+	if !errors.As(err, &de) {
+		return fmt.Errorf("client credentials: %w", err) // no such rule: a failure, not the client's
+	}
+	s.o.Logger.LogAttrs(ctx, slog.LevelDebug, "service client limited", slog.String("client", client))
+	return &Error{Code: InvalidClient, Reason: "the client is past its limit", RetryAfter: max(time.Second, de.RetryAfter)}
 }
 
 // refusal is the reason an assertion is refused.

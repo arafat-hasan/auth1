@@ -65,6 +65,7 @@ type SignInDeps struct {
 	Hasher     PasswordHasher
 	Registry   *identifier.Registry
 	Limits     *RateLimits
+	Bots       BotDefence // of the requests for a code
 	Access     AccessIssuer
 	Devices    *DeviceCookies
 	Factors    *SecondFactor
@@ -84,7 +85,7 @@ func (d SignInDeps) missing() []string {
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
 		{"Challenges", d.Challenges == nil}, {"Sessions", d.Sessions == nil}, {"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil},
 		{"Audit", d.Audit == nil}, {"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil},
-		{"Limits", d.Limits == nil}, {"Access", d.Access == nil}, {"Devices", d.Devices == nil}, {"Factors", d.Factors == nil},
+		{"Limits", d.Limits == nil}, {"Bots", d.Bots == nil}, {"Access", d.Access == nil}, {"Devices", d.Devices == nil}, {"Factors", d.Factors == nil},
 		{"MAC", d.MAC == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	}
@@ -503,7 +504,7 @@ func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res
 	}
 	if code == "" {
 		signed, err := s.Complete(ctx, Completion{Account: p.Account, ClientID: c.ID, Flow: p.Flow, First: p.First,
-			Second: flow.SecondNone, DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
+			DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
 		if err != nil {
 			return SignInResult{}, nil, err
 		}
@@ -561,16 +562,13 @@ func (s *SignIn) fail(ctx context.Context, e AuditEntry, op string, err error) e
 	return refuse(ctx, s.d.Audit, s.d.Logger, e, op, err)
 }
 
-// refuse answers an operation that did not go through: a domain error is audited outside any
-// transaction with its code and returned alone, but for ErrOverloaded, which is returned
-// unaudited; any other error is returned wrapped with op, unaudited. The entry is written even when
+// refuse answers an operation that did not go through: a refusal (refusal) is audited outside any
+// transaction with its code and returned alone; a failure, ErrOverloaded and ErrStoreUnavailable
+// included, is returned wrapped with op, unaudited. The entry is written even when
 // the request has ended; one that cannot be written is logged, and the refusal stands.
 func refuse(ctx context.Context, audit AuditWriter, logger *slog.Logger, e AuditEntry, op string, err error) error {
-	if errors.Is(err, ErrOverloaded) {
-		return err // a server condition, not a refusal: no audit rows while overloaded
-	}
-	var de *domain.Error
-	if !errors.As(err, &de) {
+	de := refusal(err)
+	if de == nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	e.Outcome = OutcomeFailure

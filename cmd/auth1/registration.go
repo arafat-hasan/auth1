@@ -8,6 +8,7 @@ import (
 	"github.com/uptrace/bun"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/botdefence"
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
@@ -67,7 +68,8 @@ func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.I
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	flows := postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
-	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.VerificationTTL))
+	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, newSMSBudget(p), rand.Reader,
+		challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +80,7 @@ func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.I
 	return app.NewRegistration(app.RegistrationDeps{
 		UnitOfWork: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		Accounts:   postgres.NewAccounts(p.db, fc, bidx), Flows: flows, Challenges: challenges, Outbox: outbox,
-		Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
+		Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{},
 		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn, EmailChange: emailChange,
 	}, app.RegistrationOptions{
 		Clients: clients, Origins: clientOrigins(cfg), Locales: cfg.Locales.Allowed, FlowTTL: cfg.Flows.PendingRegistrationTTL, Password: p.policy,

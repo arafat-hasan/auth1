@@ -120,11 +120,15 @@ func (s *SupportChange) start(ctx context.Context, w ServiceWrite, cmd StartSupp
 	if err := c.openEmailChange(ctx, out, handle, a, cmd.ClientID, state, current, value); err != nil {
 		return ChangeStarted{}, err
 	}
-	told, err := c.d.Notices.SendEach(ctx, a, Notice{Purpose: message.NoticeEmailChangeRequested,
+	told, skip, err := c.d.Notices.SendEach(ctx, a, Notice{Purpose: message.NoticeEmailChangeRequested,
 		Variables: map[string]any{"occurred_at": c.d.Clock.Now().Format(time.RFC3339)}}, held)
 	if err != nil {
 		return ChangeStarted{}, err
 	}
-	return out, c.d.Audit.Write(ctx, w.entry(auditSupportChange, a.ID, map[string]any{"flow_id": out.FlowID.String(),
-		"kind": string(flow.KindEmailChange), "confirm_old": string(state.ConfirmOld), "client_id": cmd.ClientID, "notices": told}))
+	details := map[string]any{"flow_id": out.FlowID.String(), "kind": string(flow.KindEmailChange),
+		"confirm_old": string(state.ConfirmOld), "client_id": cmd.ClientID, "notices": told}
+	if skip != "" {
+		details["notice_skipped"] = string(skip)
+	}
+	return out, c.d.Audit.Write(ctx, w.entry(auditSupportChange, a.ID, details))
 }

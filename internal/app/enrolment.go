@@ -364,7 +364,7 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 			return err
 		}
 		out.SignedIn, err = e.d.SignIn.Complete(ctx, Completion{Account: la, ClientID: c.ID, Flow: &lf,
-			First: st.FirstFactor, Second: flow.SecondTOTP, DeviceID: st.DeviceID, IP: cmd.IP})
+			First: st.FirstFactor, Second: FactorPassed{Kind: flow.SecondTOTP}, DeviceID: st.DeviceID, IP: cmd.IP})
 		return err
 	})
 	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure

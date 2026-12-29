@@ -22,6 +22,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/password"
 	"github.com/arafat-hasan/auth1/internal/testing/eventtest"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 )
 
 // The identifier-change tests run on the reauthentication environment: accountID holds mfaEmail
@@ -76,8 +77,11 @@ func withTypes(t *testing.T, types ...string) identifierOption {
 		if errs != nil {
 			t.Fatal(errs)
 		}
-		e.ideps.Notices = app.NewNotices(e.repo, e.ideps.Outbox, app.NewMessages(names), e.ideps.Registry, e.clock,
-			app.NoticeOptions{RetiredAddressWindow: window})
+		var err error
+		if e.ideps.Notices, err = app.NewNotices(e.repo, e.ideps.Outbox, app.NewMessages(names), e.ideps.Registry, e.clock,
+			e.sms, app.NoticeOptions{RetiredAddressWindow: window}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -103,7 +107,7 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	}
 	e.regDeps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: e.ideps.Challenges, Outbox: e.ideps.Outbox,
-		Audit: e.audit, Hasher: e.hasher, Registry: e.ideps.Registry, Limits: e.deps.Limits, IDs: ids, Clock: e.clock,
+		Audit: e.audit, Hasher: e.hasher, Registry: e.ideps.Registry, Limits: e.deps.Limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, MAC: e.mac, Logger: e.ideps.Logger, SignIn: noSignIn{}, EmailChange: e.change,
 	}
 	e.regOpts = app.RegistrationOptions{

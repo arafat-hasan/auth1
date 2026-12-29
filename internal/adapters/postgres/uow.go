@@ -17,7 +17,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/arafat-hasan/auth1/internal/app"
-	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
@@ -25,7 +24,7 @@ import (
 type txKey struct{}
 
 // txn is the transaction Do opened and the rows locked in it: accounts, and the flows,
-// challenges and sessions whose methods check the lock order (G-5). A use case runs on one
+// challenges, sessions and SMS budget whose methods check the lock order (G-5). A use case runs on one
 // goroutine, so txn has no lock of its own, as bun.Tx has none.
 type txn struct {
 	tx         bun.Tx
@@ -33,7 +32,8 @@ type txn struct {
 	flows      map[uuid.UUID]flow.Kind
 	challenges []uuid.UUID
 	sessions   []uuid.UUID
-	savepoints int // savepoints taken so far, which names the next one
+	smsBudget  bool // the hour's SMS budget is locked, after which no account and no address may be
+	savepoints int  // savepoints taken so far, which names the next one
 }
 
 // txnRecords is what a txn has recorded at a savepoint, restored when the savepoint rolls back.
@@ -42,11 +42,12 @@ type txnRecords struct {
 	flows      map[uuid.UUID]flow.Kind
 	challenges int
 	sessions   int
+	smsBudget  bool
 }
 
 // records returns a copy of what the transaction has recorded so far.
 func (t *txn) records() txnRecords {
-	r := txnRecords{flows: maps.Clone(t.flows), challenges: len(t.challenges), sessions: len(t.sessions)}
+	r := txnRecords{flows: maps.Clone(t.flows), challenges: len(t.challenges), sessions: len(t.sessions), smsBudget: t.smsBudget}
 	for _, a := range t.locked {
 		r.locked = append(r.locked, *a)
 	}
@@ -63,6 +64,7 @@ func (t *txn) restore(r txnRecords) {
 	t.flows = r.flows
 	t.challenges = t.challenges[:r.challenges]
 	t.sessions = t.sessions[:r.sessions]
+	t.smsBudget = r.smsBudget
 }
 
 // lockedAccount is an account locked in the transaction: the version read under the lock and the
@@ -136,9 +138,6 @@ func (t *txn) finish(ctx context.Context) error {
 	return nil
 }
 
-// unavailable is the domain failure for a pool that hands out no connection in time.
-var unavailable = &domain.Error{Code: domain.CodeUnavailable, Detail: "The service is temporarily unavailable."}
-
 // UnitOfWork implements app.UnitOfWork with one READ COMMITTED transaction (TDD-01 §4.2, §6).
 type UnitOfWork struct {
 	db             *bun.DB
@@ -147,7 +146,7 @@ type UnitOfWork struct {
 }
 
 // NewUnitOfWork returns a UnitOfWork on db. acquireTimeout (database.acquire_timeout) bounds the
-// wait for a connection, which database/sql does not bound itself.
+// wait for a connection, whatever pool db is on; Open bounds its own pool's too.
 func NewUnitOfWork(db *bun.DB, acquireTimeout time.Duration, tp trace.TracerProvider) *UnitOfWork {
 	return &UnitOfWork{db: db, acquireTimeout: acquireTimeout, tracer: tp.Tracer("github.com/arafat-hasan/auth1/internal/adapters/postgres")}
 }
@@ -258,12 +257,12 @@ func (u *UnitOfWork) acquire(ctx context.Context) (bun.Conn, error) {
 }
 
 // failure is the error of op failing with err for want of the database: ctx's error when ctx has
-// ended, otherwise UNAVAILABLE wrapping err.
+// ended, otherwise app.ErrStoreUnavailable wrapping err.
 func failure(ctx context.Context, op string, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%s: %w", op, ctx.Err())
 	}
-	return fmt.Errorf("%s: %w: %w", op, unavailable, err)
+	return fmt.Errorf("%s: %w: %w", op, app.ErrStoreUnavailable, err)
 }
 
 // Conn returns the executor for a repository: the transaction Do opened, when ctx carries one,

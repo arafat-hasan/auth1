@@ -172,3 +172,20 @@ func TestTokenHandlerOff(t *testing.T) {
 		t.Errorf("status %d: %s", resp.status, resp.body)
 	}
 }
+
+// TestTokenHandlerLimited: past the client's limit (L-15) the answer is 429 with Retry-After in whole
+// seconds, rounded up, and still an RFC 6749 error.
+func TestTokenHandlerLimited(t *testing.T) {
+	t.Parallel()
+	g := &fakeGrant{err: &clientcreds.Error{Code: clientcreds.InvalidClient, Reason: "past its limit", RetryAfter: 1200 * time.Millisecond}}
+	r := tokenPost(t, tokenRouter(t, g), tokenForm)
+	if r.status != http.StatusTooManyRequests || r.header.Get("Retry-After") != "2" {
+		t.Errorf("status %d, Retry-After %q; want 429 and 2", r.status, r.header.Get("Retry-After"))
+	}
+	if ct := r.header.Get("Content-Type"); ct != "application/json" || strings.TrimSpace(string(r.body)) != `{"error":"invalid_client"}` {
+		t.Errorf("%s %s; want the OAuth error alone", ct, r.body)
+	}
+	if r.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control %q", r.header.Get("Cache-Control"))
+	}
+}

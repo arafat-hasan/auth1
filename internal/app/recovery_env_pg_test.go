@@ -66,7 +66,7 @@ func newRecoveryEnv(t *testing.T, opts ...recoveryOption) *recoveryEnv {
 	}
 	ids := system.UUIDv7{}
 	outbox := postgres.NewOutbox(m.db, ids)
-	challenges, err := app.NewChallenges(m.flows, outbox, app.NewMessages(types), m.mac, ids, m.clock, rand.Reader,
+	challenges, err := app.NewChallenges(m.flows, outbox, app.NewMessages(types), m.mac, ids, m.clock, m.sms, rand.Reader,
 		app.ChallengeRules{
 			OTPLength: 6, MaxAttempts: 3, OTPTTL: 5 * time.Minute, LinkTTL: recoveryTTL,
 			Windows: app.SendWindows{Short: time.Minute, Long: time.Hour}, MaxShort: 1, MaxLong: 5, Cooldown: 15 * time.Minute,
@@ -95,7 +95,7 @@ func newRecoveryEnv(t *testing.T, opts ...recoveryOption) *recoveryEnv {
 		UnitOfWork: m.uow, Accounts: m.accounts, Flows: m.flows, Challenges: challenges, Factors: m.factors,
 		Sessions: postgres.NewSessions(m.db, m.fc), Throttles: postgres.NewSignInThrottles(m.db),
 		Notices: m.deps.Notices, Outbox: outbox, Audit: m.audit, Hasher: &recoveryHasher{}, Registry: registry,
-		Limits: limits, IDs: ids, Clock: m.clock, MAC: m.mac, Rand: rand.Reader,
+		Limits: limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: m.clock, MAC: m.mac, Rand: rand.Reader,
 		Logger: slog.New(slog.NewTextHandler(m.logs, nil)),
 	}
 	if e.rec, err = app.NewRecovery(e.deps, e.opts); err != nil {

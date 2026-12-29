@@ -38,7 +38,7 @@ type Completion struct {
 	ClientID  string
 	Flow      *flow.Flow
 	First     flow.FirstFactor
-	Second    flow.SecondFactor
+	Second    FactorPassed
 	DeviceID  *uuid.UUID
 	UserAgent string
 	IP        netip.Addr
@@ -79,8 +79,8 @@ func (s SignedIn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.Strin
 // account's sign_in on the client (ErrCompletionMismatch), decides SDD §8.1 again on the locked
 // account and re-reads its roles and TOTP factor, refuses a session without mfa where I-16 needs
 // one, completes the flow, creates the session (full or restricted at each token, from the status)
-// with its first refresh token, issues the access token, audits sign_in and writes the optional
-// new-sign-in notice. A refusal is a *domain.Error. WP-53 and WP-54 call it after the second
+// with its first refresh token, issues the access token, writes the optional new-sign-in notice and that
+// of a recovery code used, and audits sign_in. A refusal is a *domain.Error. WP-53 and WP-54 call it after the second
 // factor.
 func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 	cl, ok := s.o.Clients[c.ClientID]
@@ -97,7 +97,7 @@ func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 		}
 		return SignedIn{}, err
 	}
-	amr, err := flow.AMR(c.First, c.Second)
+	amr, err := flow.AMR(c.First, c.Second.Kind)
 	if err != nil {
 		return SignedIn{}, err
 	}
@@ -152,13 +152,23 @@ func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 	if c.Flow != nil {
 		details["flow_id"], details["kind"] = c.Flow.ID.String(), string(c.Flow.Kind)
 	}
-	if err := s.d.Audit.Write(ctx, AuditEntry{AccountID: a.ID, ActorKind: ActorAccount, ActorID: a.ID.String(),
-		Action: auditSignIn, Outcome: OutcomeSuccess, ClientID: cl.ID, IP: c.IP, UserAgent: ua, Details: details}); err != nil {
+	skip, err := s.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeNewSignIn, Variables: map[string]any{
+		"client_id": cl.ID, "user_agent": ua, "occurred_at": now.Format(time.RFC3339),
+	}})
+	if err != nil {
 		return SignedIn{}, err
 	}
-	if _, err := s.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeNewSignIn, Variables: map[string]any{
-		"client_id": cl.ID, "user_agent": ua, "occurred_at": now.Format(time.RFC3339),
-	}}); err != nil {
+	if skip != "" && skip != NoticeOff {
+		details["notice_skipped"] = string(skip)
+	}
+	if skip, err = s.d.Factors.NotifyUsed(ctx, a, c.Second); err != nil {
+		return SignedIn{}, err
+	}
+	if skip != "" {
+		details["recovery_code_notice_skipped"] = string(skip)
+	}
+	if err := s.d.Audit.Write(ctx, AuditEntry{AccountID: a.ID, ActorKind: ActorAccount, ActorID: a.ID.String(),
+		Action: auditSignIn, Outcome: OutcomeSuccess, ClientID: cl.ID, IP: c.IP, UserAgent: ua, Details: details}); err != nil {
 		return SignedIn{}, err
 	}
 	return out, nil

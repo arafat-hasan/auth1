@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/botdefence"
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
@@ -66,8 +67,10 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 	}
 	accounts := postgres.NewAccounts(p.db, fc, bidx)
 	outbox, messages := postgres.NewOutbox(p.db, ids), app.NewMessages(p.types)
-	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock,
-		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
+	notices, err := newNotices(p, accounts, outbox)
+	if err != nil {
+		return nil, err
+	}
 	clients := make(map[string]app.SignInClient, len(cfg.Clients))
 	for _, c := range cfg.Clients {
 		clients[c.ID] = app.SignInClient{
@@ -94,14 +97,15 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		return nil, err
 	}
 	// Its challenges are codes alone: the link lifetime is not used.
-	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.VerificationTTL))
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), rand.Reader,
+		challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}
 	return app.NewSignIn(app.SignInDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Challenges: challenges, MAC: mac, Sessions: postgres.NewSessions(p.db, fc),
 		Throttles: postgres.NewSignInThrottles(p.db), Notices: notices, Audit: postgres.NewAudit(p.db),
-		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Access: issuer, Devices: devices,
+		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{}, Access: issuer, Devices: devices,
 		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,
 	}, app.SignInOptions{
 		Clients: clients, Origins: clientOrigins(cfg), FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,

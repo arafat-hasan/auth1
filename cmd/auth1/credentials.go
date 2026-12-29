@@ -20,6 +20,7 @@ type credentialPorts struct {
 	outbox   *postgres.Outbox
 	audit    *postgres.Audit
 	mac      *crypto.MAC
+	sms      *postgres.SMSBudget
 	notices  *app.Notices
 	factors  *app.SecondFactor
 }
@@ -40,8 +41,10 @@ func newCredentialPorts(p registrationParts) (*credentialPorts, error) {
 		sessions: postgres.NewSessions(p.db, fc), uow: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		outbox: postgres.NewOutbox(p.db, system.UUIDv7{}), audit: postgres.NewAudit(p.db), mac: mac,
 	}
-	c.notices = app.NewNotices(c.accounts, c.outbox, app.NewMessages(p.types), p.registry, system.Clock{},
-		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
+	c.sms = newSMSBudget(p)
+	if c.notices, err = newNotices(p, c.accounts, c.outbox); err != nil {
+		return nil, err
+	}
 	c.factors, err = newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
 		UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Notices: c.notices, Clock: system.Clock{},
 	})

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.4 |
-| Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.20: D-13, D-14, I-9 |
+| Version | 0.5 |
+| Date | 2026-12-29 |
+| SDD | [design.md](../design.md) 0.22: D-13, D-14, I-9 |
 | Owner | Arafat Hasan |
 
 How backend services authenticate to auth1, how scopes are enforced, how idempotency works, and the
@@ -45,7 +45,7 @@ They run in this order:
    the issuer's origin, `http.base_path`, `/v1/oauth/token`) or the issuer.
 6. `exp` is in the future, with no leeway. `iat` is present, not more than 30 s in the future, and
    `exp` is at most 5 minutes after it. `nbf`, if present, is not more than 30 s in the future.
-7. `jti` is 1–256 characters.
+7. `jti` is 1–256 characters. The assertion has then verified, and counts in the client's window (L-15, TDD-07 §2).
 8. The scope is granted (see *Response*); an empty grant answers `invalid_scope` and records no
    `jti`.
 9. `jti` is new: `INSERT INTO client_assertions (client_id, jti, expires_at) VALUES (…)
@@ -81,7 +81,8 @@ that parse, is refused.
 - Errors on this endpoint follow RFC 6749 §5.2, not problem details, so OAuth client libraries
   work: `invalid_client` is `401`, without `WWW-Authenticate` (the client authenticates in the
   body, not the `Authorization` header) and without `error_description`; `invalid_request`,
-  `unsupported_grant_type` and `invalid_scope` are `400`. A body that cannot be decoded at all is
+  `unsupported_grant_type` and `invalid_scope` are `400`; past L-15, `invalid_client` is `429` with
+  `Retry-After`. A body that cannot be decoded at all is
   `422 VALIDATION_FAILED`, and so is a query string, which the form binder would read (an assertion
 in the URL is logged by proxies); a store or keyring failure is `503 UNAVAILABLE`.
 - When `service_auth.mode` does not include client credentials, the endpoint answers `404`.
