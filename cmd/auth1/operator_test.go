@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/keyring"
+	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/ops"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 )
 
@@ -22,7 +29,7 @@ func runOperator(t *testing.T, environ []string, args ...string) (string, error)
 	t.Helper()
 	env := func() []string { return environ }
 	root := &cobra.Command{Use: "auth1", SilenceUsage: true, SilenceErrors: true}
-	root.AddCommand(newKeysCmd(env), newSessionsCmd(env))
+	root.AddCommand(newKeysCmd(env), newSessionsCmd(env), newCryptoCmd(env))
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -144,6 +151,68 @@ func TestSessionsCmd(t *testing.T) {
 	}
 }
 
+// fieldKeyring writes a field keyring of the example's key 1 and a new key 2, one of them active, to
+// path.
+func fieldKeyring(t *testing.T, path string, active int) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/example/secrets/fields/keyring.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var one string
+	for line := range strings.Lines(string(data)) {
+		if _, key, ok := strings.Cut(line, "key:"); ok {
+			one = strings.TrimSpace(key)
+			break
+		}
+	}
+	state := map[bool]string{true: "active", false: "decrypt"}
+	writeFile(t, path, fmt.Sprintf("keys:\n  - {id: 1, key: %s, state: %s}\n  - {id: 2, key: %q, state: %s}\n",
+		one, state[active == 1], base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), state[active == 2]))
+}
+
+func TestReencryptCmd(t *testing.T) {
+	env, su := operatorDB(t)
+	ring := filepath.Join(t.TempDir(), "fields.yaml")
+	fieldKeyring(t, ring, 1)
+	keys, err := crypto.LoadKeyring(ring, crypto.StateDecrypt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	name, err := crypto.NewFieldCrypto(keys).Seal(app.NewPlace("accounts", "display_name", id), []byte("Ada Lovelace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := su.ExecContext(t.Context(), `
+		INSERT INTO accounts (id, status, status_changed_at, display_name, locale, registered_via, version, created_at, updated_at)
+		VALUES ($1, 'active', now(), $2, 'en', 'web', 1, now(), now())`, id, name); err != nil {
+		t.Fatal(err)
+	}
+	env = append(env, "AUTH1_ENCRYPTION_KEYRING_FILE="+ring)
+	fieldKeyring(t, ring, 2)
+	run := func(want string) {
+		t.Helper()
+		out, err := runOperator(t, env, append([]string{"crypto", "reencrypt"}, asAlice...)...)
+		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "Ada") {
+			t.Errorf("reencrypt = %v, want %q\n%s", err, want, out)
+		}
+	}
+	run("moved 1 value to key 2")
+	run("moved 0 values to key 2")
+	if _, err := su.ExecContext(t.Context(), "UPDATE accounts SET display_name = '\\x0100' WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runOperator(t, env, append([]string{"crypto", "reencrypt"}, asAlice...)...)
+	if !errors.Is(err, ops.ErrUnreadable) || !strings.Contains(out, "accounts.display_name "+id.String()) {
+		t.Errorf("with an unreadable value: %v\n%s", err, out)
+	}
+	want := []string{"crypto.reencrypt success", "crypto.reencrypt success", "crypto.reencrypt failure"}
+	if diff := cmp.Diff(want, operatorAudits(t, su)); diff != "" {
+		t.Errorf("audit (-want +got):\n%s", diff)
+	}
+}
+
 // TestOperatorCmdsRefuse checks the refusals that need no configuration: they come before it is
 // read, with one that could not open a database.
 func TestOperatorCmdsRefuse(t *testing.T) {
@@ -158,6 +227,7 @@ func TestOperatorCmdsRefuse(t *testing.T) {
 		"revoke-all of one and of all":     {"sessions", "revoke-all", "--account", id, "--confirm", "all-accounts", "--actor", "alice"},
 		"revoke-all with a stray argument": {"sessions", "revoke-all", id, "--confirm", "all-accounts", "--actor", "alice"},
 		"revoke-all without an actor":      {"sessions", "revoke-all", "--confirm", "all-accounts"},
+		"reencrypt without an actor":       {"crypto", "reencrypt"},
 		"keys list without actor":          {"keys", "list"},
 		"keys list with an empty actor":    {"keys", "list", "--actor", ""},
 		"force-activate without a kid":     {"keys", "force-activate", "--actor", "alice"},

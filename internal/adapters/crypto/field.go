@@ -46,6 +46,16 @@ func NewFieldCrypto(keys KeyringSource) *FieldCrypto {
 	return &FieldCrypto{keys: keys}
 }
 
+// ActiveKey returns the id of the active key and the header of every ciphertext sealed under it: it
+// implements app.FieldResealer.
+func (f *FieldCrypto) ActiveKey() (id uint16, header []byte) {
+	id, _ = f.keys.Current().Active()
+	header = make([]byte, headerSize)
+	header[0] = formatVersion
+	binary.BigEndian.PutUint16(header[1:], id)
+	return id, header
+}
+
 // Seal encrypts plaintext under the active key, with a random nonce, bound to place.
 func (f *FieldCrypto) Seal(place app.Place, plaintext []byte) ([]byte, error) {
 	ad, err := associatedData(place)

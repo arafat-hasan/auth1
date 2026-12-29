@@ -1,0 +1,82 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"slices"
+
+	"github.com/spf13/cobra"
+
+	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
+	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
+	"github.com/arafat-hasan/auth1/internal/ops"
+)
+
+// newCryptoCmd builds "auth1 crypto": the operator commands that finish a rotation of the field
+// key or of the blind-index key (TDD-01 §3).
+func newCryptoCmd(environ func() []string) *cobra.Command {
+	cmd := &cobra.Command{Use: "crypto", Short: "Re-encrypt the stored values, or rebuild the blind indexes, after a key change"}
+	// withKeys is operatorCmd with the configured keys.
+	withKeys := func(c *cobra.Command, run func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error) *cobra.Command {
+		return operatorCmd(environ, c, noCheck, func(c *cobra.Command, _ []string, e operatorEnv) error {
+			keys, problems := loadCryptoKeys(e.cfg, slog.New(slog.NewTextHandler(c.ErrOrStderr(), nil)))
+			if len(problems) > 0 {
+				return printProblems(c.ErrOrStderr(), problems)
+			}
+			return run(c, keys, e)
+		})
+	}
+	reencrypt := withKeys(&cobra.Command{
+		Use:   "reencrypt",
+		Short: "Move every encrypted value to the active field key",
+		Long: "Run it beside the running service once every replica has loaded the keyring with the new " +
+			"active key (each logs \"keyring reloaded\" within 30 s of the change). An interrupted run keeps " +
+			"what it did, and running it again does the rest. Remove the old key from the keyring only " +
+			"after a run that moved 0 values.",
+		Args: cobra.NoArgs,
+	}, func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error {
+		fc := crypto.NewFieldCrypto(keys.fields)
+		f, err := ops.NewFields(postgres.NewOperatorFields(e.db, fc), fc, e.audit, ops.ResealWait)
+		if err != nil {
+			return err
+		}
+		got, err := f.Reencrypt(c.Context(), e.actor)
+		if perr := printReencrypted(c.OutOrStdout(), got); err == nil {
+			err = perr
+		}
+		return err
+	})
+	cmd.AddCommand(reencrypt)
+	return cmd
+}
+
+// printReencrypted writes what a run did: columns, counts and row ids, never a value.
+func printReencrypted(out io.Writer, r ops.Reencrypted) error {
+	if _, err := fmt.Fprintf(out, "moved %s to key %d\n", plural(r.Resealed, "value"), r.Key); err != nil {
+		return err
+	}
+	for _, column := range slices.Sorted(maps.Keys(r.Columns)) {
+		if _, err := fmt.Fprintf(out, "  %s: %d\n", column, r.Columns[column]); err != nil {
+			return err
+		}
+	}
+	if r.UnreadableCount == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(out, "%s could not be opened:\n", plural(r.UnreadableCount, "value")); err != nil {
+		return err
+	}
+	for _, row := range r.Unreadable {
+		if _, err := fmt.Fprintf(out, "  %s\n", row); err != nil {
+			return err
+		}
+	}
+	if more := r.UnreadableCount - len(r.Unreadable); more > 0 {
+		if _, err := fmt.Fprintf(out, "  and %d more\n", more); err != nil {
+			return err
+		}
+	}
+	return nil
+}

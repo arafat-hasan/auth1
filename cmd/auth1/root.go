@@ -18,6 +18,6 @@ func newRootCmd(info buildInfo) *cobra.Command {
 	}
 	root.AddCommand(newVersionCmd(info), newConfigCmd(os.Environ), newServeCmd(os.Environ, info, defaultServeDeps()),
 		newMigrateCmd(os.Environ, migrations.FS), newOutboxCmd(os.Environ), newKeysCmd(os.Environ),
-		newSessionsCmd(os.Environ))
+		newSessionsCmd(os.Environ), newCryptoCmd(os.Environ))
 	return root
 }

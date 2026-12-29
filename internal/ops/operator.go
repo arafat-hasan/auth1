@@ -75,6 +75,8 @@ func reason(ctx context.Context, err error) string {
 	}{
 		{ErrKeyNotUsable, "key not active or next"},
 		{app.ErrAccountUnknown, "no such account"},
+		{ErrStillSealing, "values left under another key"},
+		{ErrUnreadable, "values that cannot be opened"},
 	} {
 		if errors.Is(err, r.err) {
 			return r.text

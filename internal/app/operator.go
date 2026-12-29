@@ -66,7 +66,7 @@ type FieldResealer interface {
 
 // ResealedPage is one step of a re-encryption.
 type ResealedPage struct {
-	Resealed int // values now under the active key
+	Resealed int // values this step moved to the active key
 	// Left are values to look at again: locked, or changed since they were read.
 	Left int
 	// Unreadable are the rows whose value cannot be opened, as "<table>.<column> <row id>"; the row

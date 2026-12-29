@@ -28,9 +28,9 @@ import (
 )
 
 // rings are the field keyrings of a rotation, under two random keys: before has key 1 alone,
-// during has key 2 active and key 1 to decrypt, after has key 2 alone.
+// prepared has key 1 active and key 2 to decrypt, during the reverse, after has key 2 alone.
 type rings struct {
-	before, during, after *crypto.FieldCrypto
+	before, prepared, during, after *crypto.FieldCrypto
 }
 
 // replica is what one running auth1 has: its repositories under its keys, on the service's pool.
@@ -80,8 +80,9 @@ func newRings(t *testing.T) rings {
 	key := func(id int, key, state string) string {
 		return fmt.Sprintf("  - {id: %d, key: %q, state: %s}\n", id, key, state)
 	}
-	return rings{before: parse(key(1, one, "active")), during: parse(key(1, one, "decrypt"), key(2, two, "active")),
-		after: parse(key(2, two, "active"))}
+	return rings{before: parse(key(1, one, "active")), prepared: parse(key(1, one, "active"), key(2, two, "decrypt")),
+		during: parse(key(1, one, "decrypt"), key(2, two, "active")),
+		after:  parse(key(2, two, "active"))}
 }
 
 func newIndex(t *testing.T) *crypto.BlindIndex {
