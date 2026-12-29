@@ -290,12 +290,9 @@ func TestReencryptKeepsConcurrentChange(t *testing.T) {
 	live := e.withKeys(e.rings.during, e.oldIndex)
 	fc := &hookCrypto{FieldResealer: e.rings.during, opened: func(n int) {
 		if n == 1 { // the first column is accounts.display_name
-			e.do(t, func(ctx context.Context) error {
-				if _, err := live.accounts.GetForUpdate(ctx, id); err != nil {
-					return err
-				}
-				return live.accounts.SetProfile(ctx, id, account.ProfileChange{DisplayName: &name})
-			})
+			if err := e.rename(t.Context(), live, id, name); err != nil {
+				t.Error(err)
+			}
 		}
 	}}
 	page, err := postgres.NewOperatorFields(e.db, fc).Reseal(t.Context(), "accounts.display_name", nil, 10)
@@ -305,6 +302,16 @@ func TestReencryptKeepsConcurrentChange(t *testing.T) {
 	if got := e.plaintexts(t, e.rings.during)["accounts.display_name "+id.String()]; got != name {
 		t.Errorf("display name = %q, want the concurrent %q", got, name)
 	}
+}
+
+// rename changes the account's display name as the replica r does.
+func (e *opsEnv) rename(ctx context.Context, r replica, id uuid.UUID, name string) error {
+	return e.uow.Do(ctx, func(ctx context.Context) error {
+		if _, err := r.accounts.GetForUpdate(ctx, id); err != nil {
+			return err
+		}
+		return r.accounts.SetProfile(ctx, id, account.ProfileChange{DisplayName: &name})
+	})
 }
 
 func TestReencryptLockedRow(t *testing.T) {
@@ -371,13 +378,7 @@ func TestReencryptLive(t *testing.T) {
 		wg.Go(func() {
 			for i := 0; ctx.Err() == nil; i++ {
 				id, name := ids[i%len(ids)], fmt.Sprintf("Name %d", i)
-				err := e.uow.Do(t.Context(), func(ctx context.Context) error {
-					if _, err := r.accounts.GetForUpdate(ctx, id); err != nil {
-						return err
-					}
-					return r.accounts.SetProfile(ctx, id, account.ProfileChange{DisplayName: &name})
-				})
-				if err != nil {
+				if err := e.rename(t.Context(), r, id, name); err != nil {
 					t.Errorf("a profile change failed beside the run: %v", err)
 					return
 				}
@@ -427,12 +428,9 @@ func TestReencryptLive(t *testing.T) {
 	// what it wrote before the run.
 	old := e.withKeys(e.rings.prepared, e.oldIndex)
 	name := "Written under the old key"
-	e.do(t, func(ctx context.Context) error {
-		if _, err := old.accounts.GetForUpdate(ctx, ids[0]); err != nil {
-			return err
-		}
-		return old.accounts.SetProfile(ctx, ids[0], account.ProfileChange{DisplayName: &name})
-	})
+	if err := e.rename(t.Context(), old, ids[0], name); err != nil {
+		t.Fatal(err)
+	}
 	was = versions()
 	names, writes = beside(old, func() {
 		if _, err := newReencryptWait(t, e, e.rings.during, 200*time.Millisecond).Reencrypt(t.Context(), "alice"); !errors.Is(err, ops.ErrStillSealing) {
