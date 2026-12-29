@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Brings the local stack (deploy/compose) up from nothing, under a project name and ports of its
-# own, and checks it: ready, the two database roles, a registration code read end to end, and a
-# keyring replaced while it runs. It removes the stack and its volumes again.
+# own, and checks it: ready, the two database roles, a registration code read end to end, a keyring
+# replaced while it runs, and auth1 recreated. It removes the stack and its volumes again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -83,6 +83,15 @@ sed '/alg: ES256/,$d' "$work/secrets/signing/keyring.yaml" >"$work/secrets/signi
 mv "$work/secrets/signing/keyring.new" "$work/secrets/signing/keyring.yaml"
 within 45 published 1 || fail "the running service did not see the replaced keyring"
 ok "the running service picked up a replaced keyring"
+
+# Recreate auth1 with another setting: "up --wait" must wait for the new one, so the service that
+# holds its health check starts again.
+started() { docker inspect --format '{{.State.StartedAt}}' "$(compose ps --quiet "$1")"; }
+auth1_before=$(started auth1) ready_before=$(started ready)
+AUTH1_KEYS_MIN_PUBLISH_BEFORE_USE=1s compose up --detach --wait --wait-timeout 120 || fail "the recreated auth1 did not become ready"
+[ "$(started auth1)" != "$auth1_before" ] || fail "auth1 was not recreated"
+[ "$(started ready)" != "$ready_before" ] || fail "up --wait kept the health of the auth1 before"
+ok "up --wait waits for a recreated auth1"
 
 compose down --volumes --timeout 30 >/dev/null 2>&1 || fail "compose down"
 left=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
