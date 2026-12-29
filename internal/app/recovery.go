@@ -711,7 +711,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 	})
 	switch {
 	case err == errResetWrongCode: //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
-		failure, ferr := r.d.Factors.Fail(ctx, f.AccountID, &f)
+		failure, ferr := r.d.Factors.FailCode(ctx, f.AccountID, &f, cmd.Factor.Kind())
 		if ferr != nil {
 			return fmt.Errorf("%s: %w", op, ferr)
 		}

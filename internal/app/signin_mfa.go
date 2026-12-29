@@ -133,7 +133,7 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 		return err
 	})
 	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
-		failure, ferr := s.d.Factors.Fail(ctx, f.AccountID, &f)
+		failure, ferr := s.d.Factors.FailCode(ctx, f.AccountID, &f, cmd.Value.Kind())
 		if ferr != nil {
 			return SignedIn{}, fmt.Errorf("%s: %w", op, ferr)
 		}

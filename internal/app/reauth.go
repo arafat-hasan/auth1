@@ -429,10 +429,16 @@ func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ct
 	if failed != "" {
 		e.Details["failed"] = failed
 	}
-	if failed == failedFactor || failed == failedFactorMissing {
-		if _, err := r.d.Factors.Fail(ctx, id, nil); err != nil {
-			return fmt.Errorf("%s: %w", req.Action, err)
-		}
+	switch failed {
+	case failedFactor:
+		_, err = r.d.Factors.FailCode(ctx, id, nil, req.Proof.SecondFactor.Kind())
+	case failedFactorMissing:
+		_, err = r.d.Factors.Fail(ctx, id, nil)
+	default:
+		err = nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", req.Action, err)
 	}
 	return refuse(ctx, r.d.Audit, r.d.Logger, e, req.Action, answer)
 }
