@@ -6,8 +6,8 @@ everything that differs between products is configuration.
 
 > **Status: redesign for 1.0.** The design below is agreed; the implementation plan is in GitHub
 > issues, starting from the pinned [roadmap #69](https://github.com/arafat-hasan/auth1/issues/69).
-> The repository holds the 1.0 skeleton; the pre-1.0 prototype is in git history only. 1.0 has a
-> fresh schema and no compatibility with the prototype's API, tokens or data.
+> The repository holds the 1.0 service, still being built; the pre-1.0 prototype is in git
+> history only. 1.0 has a fresh schema and no compatibility with the prototype's API, tokens or data.
 
 ## Design
 
