@@ -190,6 +190,26 @@ func TestRebuildIndexes(t *testing.T) {
 	if got := e.find(t, otherEmail); !slices.Equal(got, []uuid.UUID{third}) {
 		t.Errorf("find %s = %v, want %s", otherEmail, got, third)
 	}
+	// So do the send limits, the cooldown and a resume (TDD-07 §5, TDD-02 §4).
+	e.exec(t, "UPDATE challenges SET closed_at = now(), secret = NULL, attempts = max_attempts WHERE purpose = 'phone_change'")
+	e.exec(t, "UPDATE flows SET kind = 'registration', state = '{\"pending_types\": [\"email\"]}' WHERE account_id = ? AND kind = 'sign_in'", id)
+	e.exec(t, "UPDATE challenges c SET purpose = 'resume' FROM flows f WHERE f.id = c.flow_id AND f.kind = 'registration'")
+	e.do(t, func(ctx context.Context) error {
+		n, err := e.flows.SendCounts(ctx, "email", email, app.SendWindows{Short: time.Hour, Long: 24 * time.Hour})
+		if err == nil && n.Long != 1 {
+			t.Errorf("the send limit counts %d sends to %s, want 1", n.Long, email)
+		}
+		return err
+	})
+	if closed, err := e.flows.ExhaustedSince(t.Context(), "phone", "+447700900123", time.Hour); err != nil || closed == nil {
+		t.Errorf("ExhaustedSince = %v, %v; want the exhausted challenge", closed, err)
+	}
+	if c, err := e.flows.ResumeCandidates(t.Context(), "email", email, 5); err != nil || len(c) != 1 {
+		t.Errorf("ResumeCandidates = %d, %v; want the open one", len(c), err)
+	}
+	if r, err := e.flows.Resumable(t.Context(), "email", email, 5); err != nil || len(r) != 1 {
+		t.Errorf("Resumable = %d, %v; want the open registration", len(r), err)
+	}
 	err = e.uow.Do(t.Context(), func(ctx context.Context) error {
 		return e.accounts.Create(ctx, account.NewAccount{ID: uuid.Must(uuid.NewV7()), DisplayName: "Eve", Locale: "en", RegisteredVia: "web",
 			Identifiers: []account.NewIdentifier{{ID: uuid.Must(uuid.NewV7()), Type: "email", Value: email, Verified: true}},

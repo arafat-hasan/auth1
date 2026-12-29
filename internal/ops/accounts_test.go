@@ -149,6 +149,10 @@ func TestErase(t *testing.T) {
 	if got, err := a.Erase(t.Context(), "alice", id); err != nil || got != (app.ErasedAccount{}) {
 		t.Errorf("again: Erase = %+v, %v; want nothing", got, err)
 	}
+	if got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice"); err != nil || got.Resealed != 2 {
+		t.Errorf("Reencrypt after the erasure = %+v, %v; want the two placeholders", got, err)
+	}
+	e.replica = e.withKeys(e.rings.during, e.oldIndex)
 	// The address can register again, and a rebuild under the same key finds every index right.
 	e.account(t, email)
 	if got, err := newRebuild(t, e, e.oldIndex, nil).Rebuild(t.Context(), "alice"); err != nil || got != (app.RebuiltIndexes{}) {
