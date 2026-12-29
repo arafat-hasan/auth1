@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -22,20 +25,69 @@ const (
 	MaxConnLifetime = 30 * time.Minute
 )
 
+// closeWait bounds how long closing the pool waits for connections still in use.
+const closeWait = 5 * time.Second
+
 // Open builds the connection pool from the DSN in cfg.DSNFile. It does not connect, so it
 // succeeds while PostgreSQL is down. Outside development it refuses a DSN that allows a
 // connection without TLS. Errors name the file, never its contents.
+//
+// The pool is pgx's, under database/sql: a statement outside a transaction waits for a connection as
+// a transaction does, at most cfg.AcquireTimeout (0: without a bound), then fails with UNAVAILABLE
+// (R-5, TDD-07 §7). database/sql alone would wait as long as the caller's context lasts.
 func Open(cfg config.Database, env config.Environment) (*bun.DB, error) {
-	pc, err := connConfig(cfg, env)
+	pc, err := poolConfig(cfg, env)
 	if err != nil {
 		return nil, err
 	}
-	sqldb := sql.OpenDB(stdlib.GetConnector(*pc))
-	sqldb.SetMaxOpenConns(cfg.MaxConns)
-	sqldb.SetMaxIdleConns(cfg.MaxConns)
-	sqldb.SetConnMaxIdleTime(MaxConnIdleTime)
-	sqldb.SetConnMaxLifetime(MaxConnLifetime)
+	pc.MaxConns = int32(min(max(1, cfg.MaxConns), math.MaxInt32)) //nolint:gosec // bounded
+	pc.MinConns, pc.MinIdleConns = 0, 0
+	pc.MaxConnIdleTime, pc.MaxConnLifetime = MaxConnIdleTime, MaxConnLifetime
+	pool, err := pgxpool.NewWithConfig(context.Background(), pc)
+	if err != nil {
+		return nil, fmt.Errorf("database.dsn_file %s: cannot build the pool", cfg.DSNFile.Path())
+	}
+	sqldb := sql.OpenDB(boundedConnector{Connector: stdlib.GetPoolConnector(pool), pool: pool, timeout: cfg.AcquireTimeout})
+	sqldb.SetMaxIdleConns(0) // the idle connections are the pool's
 	return bun.NewDB(sqldb, pgdialect.New()), nil
+}
+
+// boundedConnector takes connections from pool, waiting at most timeout. database/sql closes it with
+// the DB, as an io.Closer.
+type boundedConnector struct {
+	driver.Connector
+	pool    *pgxpool.Pool
+	timeout time.Duration
+}
+
+// Connect implements driver.Connector. When the timeout ends the wait, and not ctx, the error is
+// UNAVAILABLE.
+func (c boundedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	if c.timeout <= 0 {
+		return c.Connector.Connect(ctx)
+	}
+	actx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	conn, err := c.Connector.Connect(actx)
+	if err != nil && ctx.Err() == nil && actx.Err() != nil {
+		return nil, fmt.Errorf("no connection within %s: %w: %w", c.timeout, unavailable, err)
+	}
+	return conn, err
+}
+
+// Close closes the pool. pgxpool waits for every connection to come back; Close gives up waiting
+// after closeWait, and the connections then end as they are given back.
+func (c boundedConnector) Close() error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.pool.Close()
+	}()
+	select {
+	case <-done:
+	case <-time.After(closeWait):
+	}
+	return nil
 }
 
 // OpenProbe builds the readiness probe's pool of one connection from the same DSN, with the same
@@ -53,8 +105,17 @@ func OpenProbe(cfg config.Database, env config.Environment) (*sql.DB, error) {
 	return sqldb, nil
 }
 
-// connConfig reads and parses the DSN in cfg.DSNFile and applies the TLS rule.
+// connConfig is poolConfig for one connection outside the pool.
 func connConfig(cfg config.Database, env config.Environment) (*pgx.ConnConfig, error) {
+	pc, err := poolConfig(cfg, env)
+	if err != nil {
+		return nil, err
+	}
+	return pc.ConnConfig, nil
+}
+
+// poolConfig reads and parses the DSN in cfg.DSNFile and applies the TLS rule.
+func poolConfig(cfg config.Database, env config.Environment) (*pgxpool.Config, error) {
 	path := cfg.DSNFile.Path()
 	raw, err := os.ReadFile(path) //nolint:gosec // the path comes from the operator's configuration
 	if err != nil {
@@ -64,12 +125,12 @@ func connConfig(cfg config.Database, env config.Environment) (*pgx.ConnConfig, e
 	if dsn == "" {
 		return nil, fmt.Errorf("database.dsn_file %s is empty", path)
 	}
-	pc, err := pgx.ParseConfig(dsn)
+	pc, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		// pgx's message quotes the DSN, so the cause is left out.
 		return nil, fmt.Errorf("database.dsn_file %s: invalid DSN", path)
 	}
-	if env != config.EnvDevelopment && !tlsOnly(pc) {
+	if env != config.EnvDevelopment && !tlsOnly(pc.ConnConfig) {
 		return nil, fmt.Errorf("database.dsn_file %s: sslmode must be require, verify-ca or verify-full outside development", path)
 	}
 	return pc, nil

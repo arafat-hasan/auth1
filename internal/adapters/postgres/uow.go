@@ -139,8 +139,9 @@ func (t *txn) finish(ctx context.Context) error {
 	return nil
 }
 
-// unavailable is the domain failure for a pool that hands out no connection in time.
-var unavailable = &domain.Error{Code: domain.CodeUnavailable, Detail: "The service is temporarily unavailable."}
+// unavailable is the domain failure for a pool that hands out no connection in time, to be retried
+// after a second (TDD-07 §7).
+var unavailable = &domain.Error{Code: domain.CodeUnavailable, Detail: "The service is temporarily unavailable.", RetryAfter: time.Second}
 
 // UnitOfWork implements app.UnitOfWork with one READ COMMITTED transaction (TDD-01 §4.2, §6).
 type UnitOfWork struct {
@@ -150,7 +151,7 @@ type UnitOfWork struct {
 }
 
 // NewUnitOfWork returns a UnitOfWork on db. acquireTimeout (database.acquire_timeout) bounds the
-// wait for a connection, which database/sql does not bound itself.
+// wait for a connection, whatever pool db is on; Open bounds its own pool's too.
 func NewUnitOfWork(db *bun.DB, acquireTimeout time.Duration, tp trace.TracerProvider) *UnitOfWork {
 	return &UnitOfWork{db: db, acquireTimeout: acquireTimeout, tracer: tp.Tracer("github.com/arafat-hasan/auth1/internal/adapters/postgres")}
 }

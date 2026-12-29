@@ -2,14 +2,20 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/config"
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 )
 
@@ -130,15 +136,104 @@ func TestOpenAccepts(t *testing.T) {
 	}
 }
 
-func TestOpenPoolSettings(t *testing.T) {
-	db, err := postgres.Open(dbConfig(dsnFile(t, "postgres://u@h/x?sslmode=require")), config.EnvProduction)
+// hold takes n connections of db until the test ends or release is called.
+func hold(t *testing.T, db *bun.DB, n int) (release func()) {
+	t.Helper()
+	conns := make([]bun.Conn, 0, n)
+	release = sync.OnceFunc(func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	t.Cleanup(release)
+	for i := range n {
+		c, err := db.Conn(t.Context())
+		if err != nil {
+			t.Fatalf("connection %d of %d: %v", i+1, n, err)
+		}
+		conns = append(conns, c)
+	}
+	return release
+}
+
+// TestOpenPoolExhausted is R-5: with every connection of the pool in use, a statement, a
+// transaction and a connection alike wait no longer than the acquire timeout, then fail with
+// UNAVAILABLE and a retry time; when the caller's context ends first, they fail with its error. They
+// work again once a connection is free.
+func TestOpenPoolExhausted(t *testing.T) {
+	t.Parallel()
+	cfg := dbConfig(dsnFile(t, pgtest.Empty(t)))
+	cfg.MaxConns, cfg.AcquireTimeout = 2, 200*time.Millisecond
+	db, err := postgres.Open(cfg, config.EnvDevelopment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
-	if got := db.Stats().MaxOpenConnections; got != 7 {
-		t.Errorf("MaxOpenConnections = %d, want 7", got)
+	t.Cleanup(func() { _ = db.Close() })
+	release := hold(t, db, 2)
+	uow := postgres.NewUnitOfWork(db, cfg.AcquireTimeout, noop.NewTracerProvider())
+	uses := map[string]func(context.Context) error{
+		"statement": func(ctx context.Context) error { _, err := db.ExecContext(ctx, "SELECT 1"); return err },
+		"query":     func(ctx context.Context) error { var n int; return db.NewRaw("SELECT 1").Scan(ctx, &n) },
+		"unit of work": func(ctx context.Context) error {
+			return uow.Do(ctx, func(context.Context) error { return nil })
+		},
 	}
+	for name, use := range uses {
+		// The outer deadline keeps a wait without a bound from hanging the test.
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		start := time.Now()
+		err := use(ctx)
+		cancel()
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeUnavailable || de.RetryAfter != time.Second {
+			t.Errorf("%s with the pool exhausted: %v; want UNAVAILABLE, retry after 1s", name, err)
+		}
+		if d := time.Since(start); d < 150*time.Millisecond || d > 2*time.Second {
+			t.Errorf("%s failed after %v; want the acquire timeout", name, d)
+		}
+		ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
+		if err := use(ctx); !errors.Is(err, context.DeadlineExceeded) || errors.As(err, new(*domain.Error)) {
+			t.Errorf("%s whose caller gave up: %v; want its context's error alone", name, err)
+		}
+		cancel()
+	}
+	release()
+	for name, use := range uses {
+		if err := use(t.Context()); err != nil {
+			t.Errorf("%s with the pool free again: %v", name, err)
+		}
+	}
+}
+
+// TestOpenCloseReleases: closing the pool ends its connections on the server.
+func TestOpenCloseReleases(t *testing.T) {
+	t.Parallel()
+	dsn := pgtest.Empty(t)
+	db, err := postgres.Open(dbConfig(dsnFile(t, dsn)), config.EnvDevelopment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold(t, db, 3)()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other, err := postgres.OpenProbe(dbConfig(dsnFile(t, dsn)), config.EnvDevelopment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	left := -1
+	for range 50 { // a backend leaves pg_stat_activity just after its client has gone
+		if err := other.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid()`).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("%d connections left after Close", left)
 }
 
 func TestPing(t *testing.T) {
