@@ -1,0 +1,1 @@
+postgres://auth1_app:auth1_app@postgres:5432/auth1?sslmode=disable

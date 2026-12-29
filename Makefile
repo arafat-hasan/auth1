@@ -2,7 +2,8 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: build test lint vuln generate spec-lint spec-diff migrate
+.PHONY: build test lint vuln generate spec-lint spec-diff migrate \
+	image check-image check-compose check-k8s compose-up compose-down
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/auth1 ./cmd/auth1
@@ -33,3 +34,25 @@ spec-diff:
 # make migrate ARGS="status --config config.yaml --dsn-file <migrator dsn>"
 migrate:
 	go run ./cmd/auth1 migrate $(ARGS)
+
+# The container image, stamped as build stamps the binary.
+IMAGE ?= auth1:dev
+image:
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --tag $(IMAGE) .
+
+check-image: image
+	./scripts/check-image.sh $(IMAGE) $(VERSION) $(COMMIT)
+
+# The local stack (deploy/compose/README.md). check-compose runs one of its own and removes it.
+COMPOSE = VERSION=$(VERSION) COMMIT=$(COMMIT) docker compose --file deploy/compose/compose.yaml
+compose-up:
+	$(COMPOSE) up --build --detach --wait
+
+compose-down:
+	$(COMPOSE) down --volumes
+
+check-compose:
+	./scripts/check-compose.sh
+
+check-k8s:
+	./scripts/check-k8s.sh

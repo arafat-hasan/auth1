@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth1
+  labels: { app.kubernetes.io/name: auth1 }
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth1
+      app.kubernetes.io/component: server

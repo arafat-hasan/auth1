@@ -58,6 +58,8 @@ internal/
   worker/                  relay, jobs, leader election
   ops/                     operator commands
 test/e2e/                  end-to-end suites
+test/deploy/               what deploy/k8s must agree on with the configuration
+deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s)
 ```
 
 Dependency rule: `domain` imports nothing internal; `app` imports `domain` and its own ports;
@@ -84,7 +86,7 @@ http:
   listen: ":8080"
   base_path: ""
   issuer: https://id.example.com        # required
-  trusted_proxies: [10.0.0.0/8]
+  trusted_proxies: [10.0.0.0/8, 127.0.0.1/32, "::1/128"]   # the ingress and the mesh's sidecar (TDD-07 §1)
 keys:
   keyring_file: /secrets/signing/keyring.yaml
   min_publish_before_use: 15m
@@ -463,8 +465,15 @@ Each is a short procedure kept in `docs/runbooks/`. To be written with the imple
   all busy does not fail it. The relay's `LISTEN` (TDD-06 §3.3) holds one more, and the jobs'
   leader locks (§7) one more, so each instance opens at most `max_conns` + 3 connections.
 - **Stopping:** on SIGTERM, `/readyz` fails for 5 s, requests in flight get 15 s (the write timeout of TDD-07 §7), then telemetry gets 5 s to flush. At most 25 s, within the default `terminationGracePeriodSeconds` of 30 s.
+- **First deployment:** on a new database no signing key may sign until it has been published for
+  `keys.min_publish_before_use` (TDD-04 §5.2), and no replica is ready until then, so a
+  Deployment's `progressDeadlineSeconds` is above that wait.
+- **Environment:** Kubernetes' service links are off (`enableServiceLinks: false`). For a Service
+  named `auth1` they would add variables such as `AUTH1_PORT`, which auth1 reads as overrides (§3)
+  and refuses.
 - **Migrations:** a pre-deploy job runs `auth1 migrate up`, and `auth1 config check` runs before it.
-- **Image:** distroless, non-root, read-only root filesystem. Secrets are mounted read-only.
+- **Image:** distroless, non-root, read-only root filesystem. Secrets are mounted read-only, as
+  directories: a file mounted alone (`subPath`) never changes, so a rotated keyring would not arrive.
 
 ## 9. Testing
 
@@ -489,6 +498,9 @@ On every pull request:
 - `oasdiff` against the last release tag; AsyncAPI validation
 - the layering check (§2)
 - `auth1 config check` on the example configuration
+- in jobs of their own: the image, run non-root and read-only; the local stack, brought up from
+  nothing to ready, with a registration code read through the fake notification service; and the
+  Kubernetes manifests, with `kubeconform`
 
 On a release tag: the e2e suite, the image build and an SBOM.
 

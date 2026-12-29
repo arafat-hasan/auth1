@@ -45,6 +45,9 @@ make spec-diff             # oasdiff breaking against the newest v* tag (warn-on
 AUTH1_APP_ENVIRONMENT=development AUTH1_DELIVERY_ADAPTER=capture ./bin/auth1 serve --config config.example.yaml   # API on :8080, metrics on :9090
 AUTH1_APP_ENVIRONMENT=development make migrate ARGS="status --config config.example.yaml --dsn-file testdata/example/secrets/db/migrator-dsn"   # also up, down [N]
 ./bin/auth1 migrate create <name>   # next numbered empty pair in migrations/
+make compose-up            # the whole stack in Docker, ready on :8080; make compose-down removes it and its data
+make image                 # container image auth1:dev (IMAGE=… to name it), stamped like make build
+make check-image check-compose check-k8s   # the CI checks of the image, the stack and deploy/k8s
 ```
 
 The example's DSNs point at `localhost:5432/auth1` without TLS, so they need
@@ -59,6 +62,20 @@ psql postgres://postgres:postgres@localhost:5432/auth1 -f deploy/postgres/roles.
 ```
  Tests that need PostgreSQL use Docker: they skip without it,
 unless `AUTH1_REQUIRE_DOCKER=1` (set in CI), which makes them fail.
+
+Deployment (TDD-08 §8, WP-84): the root `Dockerfile` copies only `cmd`, `internal` and
+`migrations`, and `.dockerignore` is an allow-list: a new top-level directory the binary needs goes in
+both. Base and stack images are pinned by tag and digest. `deploy/compose` (its README has the
+variables) runs auth1 as `auth1_app` after `roles` and `migrate`; `ready` is healthy when `/readyz`
+is, since the auth1 image has nothing to probe with, so `up --wait` waits for auth1.
+`AUTH1_SECRETS_DIR` mounts another directory as `/secrets`, whose keyrings can be replaced while the
+stack runs. `deploy/compose/notification` is the fake notification service (standard library only,
+own image): `GET :8025/messages?to=` answers as `/dev/messages` does. Any peer on a Docker network is
+a trusted proxy and sidecar there, so a test picks its client IP with `X-Forwarded-For` and its service
+identity with `X-Forwarded-Client-Cert: URI=…` (add the caller to `deploy/compose/auth1/config.yaml`).
+`test/deploy` holds `deploy/k8s` to the configuration it mounts (memory from `passwords.argon2`, grace
+period, every secret file mounted, no `subPath`, service links off): a new secret file in the
+configuration needs its Secret and mount in both pods.
 
 ## Layout and guards
 

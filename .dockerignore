@@ -1,0 +1,9 @@
+# Only what the Dockerfiles copy, so that no key, configuration or test file enters a build.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!migrations
+!deploy/compose/notification
+**/*_test.go

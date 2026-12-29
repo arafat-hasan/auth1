@@ -13,7 +13,7 @@ send limits and budgets, and overload behaviour.
 
 ## 1. Client IP
 
-- `http.trusted_proxies` lists CIDRs: the product's edge and load balancers.
+- `http.trusted_proxies` lists CIDRs: the product's edge and load balancers, and the mesh's sidecar when it hands auth1 the edge's requests (`service_auth.mesh.trusted_sidecar_cidrs`). Were the sidecar left out, every user would have its address and share one window.
 - **The client IP** is the right-most address in `X-Forwarded-For` that is not trusted, after appending the TCP peer address. If every hop is trusted, it is the left-most. With no trusted proxies, it is the TCP peer.
 - **Parsing.** Entries are split on commas across every `X-Forwarded-For` header, in order. An entry may carry a port (`192.0.2.1:443`, `[2001:db8::1]:443`); zones are dropped and IPv4-mapped IPv6 addresses are read as IPv4. An entry that is not an address ends the walk: the client is the trusted hop to its right.
 - **Limit key:** IPv4 addresses are used whole; IPv6 addresses by their /64 prefix.
