@@ -239,15 +239,11 @@ func (r *OperatorFields) replace(ctx context.Context, c sealedColumn, fresh []st
 		)
 		UPDATE %[4]s t SET %[6]s = fresh.new FROM fresh
 		WHERE %[5]s AND t.%[6]s = fresh.old AND (%[3]s) IN (SELECT %[7]s FROM due)`,
-		strings.Join(keys, ", "), strings.TrimSuffix(strings.Repeat(row+", ", len(fresh)), ", "), strings.Join(chosen, ", "),
+		strings.Join(keys, ", "), valueRows(row, len(fresh)), strings.Join(chosen, ", "),
 		c.table, strings.Join(same, " AND "), c.column, strings.Join(names, ", "))
-	res, err := Conn(ctx, r.db).ExecContext(ctx, q, params...)
+	n, err := affected(Conn(ctx, r.db).ExecContext(ctx, q, params...))
 	if err != nil {
 		return 0, fmt.Errorf("replace: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("replace: %w", err)
-	}
-	return int(n), nil
+	return n, nil
 }

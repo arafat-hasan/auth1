@@ -213,6 +213,56 @@ func TestReencryptCmd(t *testing.T) {
 	}
 }
 
+func TestRebuildCmd(t *testing.T) {
+	env, su := operatorDB(t)
+	fields, err := crypto.LoadKeyring("testdata/example/secrets/fields/keyring.yaml", crypto.StateDecrypt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, identifier := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	value, err := crypto.NewFieldCrypto(fields).Seal(app.NewPlace("identifiers", "value", identifier), []byte("ada@example.org"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := su.ExecContext(t.Context(), `
+		INSERT INTO accounts (id, status, status_changed_at, display_name, locale, registered_via, version, created_at, updated_at)
+		VALUES ($1, 'active', now(), '', 'en', 'web', 1, now(), now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := su.ExecContext(t.Context(), `
+		INSERT INTO identifiers (id, account_id, type, value, value_bidx, verified_at, created_at)
+		VALUES ($1, $2, 'email', $3, 'under another key', now(), now())`, identifier, id, value); err != nil {
+		t.Fatal(err)
+	}
+	rebuild := append([]string{"crypto", "rebuild-bidx"}, asAlice...)
+	for _, want := range []string{"rebuilt the indexes of 1 identifier,", "rebuilt the indexes of 0 identifiers,"} {
+		if out, err := runOperator(t, env, rebuild...); err != nil || !strings.Contains(out, want) || strings.Contains(out, "ada@") {
+			t.Errorf("rebuild-bidx = %v, want %q\n%s", err, want, out)
+		}
+	}
+	// A running service is one connection of its role.
+	path, _ := strings.CutPrefix(env[0], "AUTH1_DATABASE_DSN_FILE=")
+	dsn, err := os.ReadFile(path) //nolint:gosec // a test file in a temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := sql.Open("pgx", string(dsn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = service.Close() }()
+	if err := service.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runOperator(t, env, rebuild...); !errors.Is(err, app.ErrServiceRunning) {
+		t.Errorf("beside the service: %v, want ErrServiceRunning\n%s", err, out)
+	}
+	want := []string{"crypto.rebuild_bidx success", "crypto.rebuild_bidx success", "crypto.rebuild_bidx failure"}
+	if diff := cmp.Diff(want, operatorAudits(t, su)); diff != "" {
+		t.Errorf("audit (-want +got):\n%s", diff)
+	}
+}
+
 // TestOperatorCmdsRefuse checks the refusals that need no configuration: they come before it is
 // read, with one that could not open a database.
 func TestOperatorCmdsRefuse(t *testing.T) {
@@ -227,6 +277,7 @@ func TestOperatorCmdsRefuse(t *testing.T) {
 		"revoke-all of one and of all":     {"sessions", "revoke-all", "--account", id, "--confirm", "all-accounts", "--actor", "alice"},
 		"revoke-all with a stray argument": {"sessions", "revoke-all", id, "--confirm", "all-accounts", "--actor", "alice"},
 		"revoke-all without an actor":      {"sessions", "revoke-all", "--confirm", "all-accounts"},
+		"rebuild-bidx without an actor":    {"crypto", "rebuild-bidx"},
 		"reencrypt without an actor":       {"crypto", "reencrypt"},
 		"keys list without actor":          {"keys", "list"},
 		"keys list with an empty actor":    {"keys", "list", "--actor", ""},

@@ -94,6 +94,10 @@ var ErrServiceRunning = errors.New("another session of the service's database ro
 // value. The error names the identifiers' ids.
 var ErrIndexConflict = errors.New("two accounts hold the same verified identifier")
 
+// BootstrapCaller is the caller of the bootstrap job's idempotency keys, which are
+// "<BootstrapJob>:<email blind index in hexadecimal>" (TDD-02 §8.1).
+const BootstrapCaller = bootstrapCaller
+
 // RebuiltIndexes counts the rows a rebuild changed.
 type RebuiltIndexes struct {
 	Identifiers, Challenges, Sends, BootstrapKeys int

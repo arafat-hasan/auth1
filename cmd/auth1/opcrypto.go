@@ -48,7 +48,31 @@ func newCryptoCmd(environ func() []string) *cobra.Command {
 		}
 		return err
 	})
-	cmd.AddCommand(reencrypt)
+	rebuild := withKeys(&cobra.Command{
+		Use:   "rebuild-bidx",
+		Short: "Recompute every blind index under the configured key",
+		Long: "Stop every replica, replace encryption.blind_index_key_file, run it, then start the replicas " +
+			"with the new key. It refuses while the service's database role has another connection. It is one " +
+			"transaction: an interrupted run changes nothing.",
+		Args: cobra.NoArgs,
+	}, func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error {
+		bidx, err := crypto.NewBlindIndex(keys.blindIndex)
+		if err != nil {
+			return err
+		}
+		x, err := ops.NewIndexes(postgres.NewOperatorIndexes(e.db, crypto.NewFieldCrypto(keys.fields), bidx), e.uow, e.audit)
+		if err != nil {
+			return err
+		}
+		n, err := x.Rebuild(c.Context(), e.actor)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(c.OutOrStdout(), "rebuilt the indexes of %s, %s and %s; deleted %s\n", plural(n.Identifiers, "identifier"),
+			plural(n.Challenges, "challenge"), plural(n.Sends, "send"), plural(n.BootstrapKeys, "bootstrap key"))
+		return err
+	})
+	cmd.AddCommand(reencrypt, rebuild)
 	return cmd
 }
 
