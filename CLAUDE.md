@@ -46,6 +46,7 @@ AUTH1_APP_ENVIRONMENT=development AUTH1_DELIVERY_ADAPTER=capture ./bin/auth1 ser
 AUTH1_APP_ENVIRONMENT=development make migrate ARGS="status --config config.example.yaml --dsn-file testdata/example/secrets/db/migrator-dsn"   # also up, down [N]
 ./bin/auth1 migrate create <name>   # next numbered empty pair in migrations/
 make compose-up            # the whole stack in Docker, ready on :8080; make compose-down removes it and its data
+make check-alerts          # promtool on deploy/prometheus: the rules and their tests
 make image                 # container image auth1:dev (IMAGE=… to name it), stamped like make build
 make check-image check-compose check-k8s   # the CI checks of the image, the stack and deploy/k8s
 ```
@@ -310,14 +311,29 @@ returns false with the error and reconnects at its next call; after `Close` it l
 `SKIP LOCKED`), a new lock id in `cmd/auth1/jobs.go` (ids are never reused),
 and its entry in `newJobs`. `serveDeps.jobEvery` replaces every periodic job's interval in serve
 tests (`fastJobs`, `startRegServerWith`); by default flow expiry runs at start and then every minute. The first job is `app.FlowExpiry` (`app.FlowExpiryJob = "flow-expiry"`, its metric
-label and its system actor id): per pending account whose `registration` or `invitation` flow
+label and its system actor id): first `CloseExpiredChallenges` (by purpose, for the counter); then, per pending account whose `registration` or `invitation` flow
 expired (`app.ExpiringFlows.ExpiredPending`, unlocked), one transaction locks the account, then the
 flow (`LockExpired`), `Cancel`s it `expired`, applies `account.Expire` (identifiers retired, I-12;
 `deleted`; nothing else erased), emits `account.registration_expired` and audits
-`registration.expire`; then `CloseExpired` and `CloseExpiredChallenges` close the other expired
-flows and challenges in `SKIP LOCKED` statements without the account lock, moving no version. A
+`registration.expire`; then `CloseExpired` closes the other expired
+flows. The first and the last are `SKIP LOCKED` statements without the account lock, moving no version. A
 store failure (UNAVAILABLE, ended ctx) ends the pass; a skip is exactly `errSkip`, so a rollback
 failure joined to it is reported.
+
+Metrics and alerts (TDD-08 §5.2, §5.4): "What counts" in §5.2 is the rule for each outcome. Use cases
+count through `app.Metrics` (`internal/adapters/metrics`, built by `newOutcomes`; `fakes.NewMetrics`,
+`wantCounted` in tests): inside a transaction always with `app.AfterCommit(ctx, fn)`, which runs `fn`
+after `COMMIT` and drops it on a rollback, to a savepoint too; after `Do` directly. A challenge is
+closed through `Challenges.consume` / `exhaust` / `expire` and an OTP tried with `Challenges.tryOTP`,
+which count, not `Flows.CloseChallenge`; a refused TOTP or recovery code through
+`SecondFactor.FailCode`; a sign-in's refusal by the deferred `SignIn.countRefusal`, set once the client
+is known and the per-IP limits have passed. Every counter starts with all its series at 0: the adapter's
+own, the others in `startCounters` (`cmd/auth1/metrics.go`), where a new counter or label value goes;
+an unknown client or value makes no series. `internal/worker/stats` reads `auth1_expired_flow_age_seconds`
+on every replica. The label of a job is `job_name` (`job` is the scrape's). `TestMetricsComplete`
+(`cmd/auth1`) scrapes a fresh start and traffic for the whole catalogue. `deploy/prometheus` has the
+rules; a new alert needs its row in §5.4, a runbook file named in §6 and a firing and a silent case in
+`tests/`, and a new periodic job its name in both job alerts (`test/deploy/alerts_test.go`).
 
 Rate limits (TDD-07 §1, §2, §8): `app.RateLimiter` (`Hit`) is the sliding-window port and
 `app.RateLimits` the helper use cases call: `CheckIP(ctx, rule, ip)` (keyed by `app.IPKey`: IPv4
@@ -353,7 +369,7 @@ message is not about codes that are gone (`Do` then sends none). What sends an S
 without telling whether an account exists (`RequestOTP`, `RequestResume`) calls
 `Challenges.SMSAvailable` before any lookup; a budget spent after that answers the usual `202`, audited
 `skipped: sms_budget`. The delivery relay records `auth1_sms_sent_total` and
-`auth1_sms_budget_remaining`. Tests: `mfaEnv.leaveSMS(t, n)` and `e.sms.stale`
+`auth1_sms_budget_remaining` / `auth1_sms_budget_limit`. Tests: `mfaEnv.leaveSMS(t, n)` and `e.sms.stale`
 (`internal/app/smsbudget_pg_test.go`), `fakes.NewSMSBudget(n)`. `cmd/auth1/limits_test.go` reaches every limit
 L-1…L-15 at its default through the API (`limitServer.post` with a client address of its own; a new
 limit goes there), and `overload_test.go` has T-36 and R-5.
