@@ -36,6 +36,7 @@ type resumeEnv struct {
 	fc      *crypto.FieldCrypto
 	flows   *postgres.Flows
 	limiter *fakes.RateLimiter
+	metrics *fakes.Metrics
 	deps    app.RegistrationDeps
 	opts    app.RegistrationOptions
 }
@@ -89,7 +90,8 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &resumeEnv{db: db, su: openDB(t, dsn), fc: fc, flows: postgres.NewFlows(db, fc, bidx), limiter: fakes.NewRateLimiter()}
+	e := &resumeEnv{db: db, su: openDB(t, dsn), fc: fc, flows: postgres.NewFlows(db, fc, bidx), limiter: fakes.NewRateLimiter(),
+		metrics: fakes.NewMetrics()}
 	rules := map[app.Rule]app.RateLimit{}
 	for _, r := range app.Rules() {
 		rules[r] = app.RateLimit{Limit: 1000, Window: time.Hour}
@@ -100,7 +102,7 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 	}
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	outbox := postgres.NewOutbox(db, ids)
-	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), mac, ids, clock, postgres.NewSMSBudget(db, smsLimit), rand.Reader, challengeRules)
+	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), mac, ids, clock, postgres.NewSMSBudget(db, smsLimit), e.metrics, rand.Reader, challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +111,7 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 		Accounts:   postgres.NewAccounts(db, fc, bidx), Flows: e.flows, Challenges: ch, Outbox: outbox,
 		Audit: postgres.NewAudit(db), Hasher: pgHasher{}, Registry: registry, Limits: limits, Bots: &fakes.BotDefence{},
 		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: slog.New(slog.DiscardHandler), SignIn: noSignIn{}, EmailChange: noEmailChange{},
+		Metrics: e.metrics,
 	}
 	e.opts = app.RegistrationOptions{
 		Clients:     map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}, "console": {ID: "console"}},

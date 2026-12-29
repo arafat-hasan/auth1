@@ -111,6 +111,7 @@ type mfaEnv struct {
 	factors   *app.SecondFactor
 	signIn    *app.SignIn
 	logs      *syncBuffer
+	metrics   *fakes.Metrics
 	accountID uuid.UUID
 }
 
@@ -151,7 +152,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	}
 	e := &mfaEnv{db: db, su: openDB(t, dsn), fc: fc, bidx: bidx, mac: mac, repo: postgres.NewAccounts(db, fc, bidx),
 		flows: postgres.NewFlows(db, fc, bidx), uow: postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
-		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{},
+		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{}, metrics: fakes.NewMetrics(),
 		sms: &testBudget{SMSBudget: postgres.NewSMSBudget(db, smsLimit)}}
 	e.accounts = &lockCounter{Accounts: e.repo}
 	rules := map[app.Rule]app.RateLimit{}
@@ -173,7 +174,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 		t.Fatal(err)
 	}
 	e.sfDeps = app.SecondFactorDeps{UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, MAC: mac,
-		Notices: notices, Clock: e.clock}
+		Notices: notices, Metrics: e.metrics, Clock: e.clock}
 	e.sfOpts = app.SecondFactorOptions{SkewSteps: 1, AttemptsPerFlow: 5,
 		Limit: account.FactorLimit{Limit: 10, Window: time.Hour}}
 	if e.factors, err = app.NewSecondFactor(e.sfDeps, e.sfOpts); err != nil {
@@ -184,7 +185,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 		Throttles: postgres.NewSignInThrottles(db), Notices: notices, Audit: e.audit, Hasher: mfaHasher{},
 		Registry: registry, Limits: limits, Bots: &fakes.BotDefence{}, Access: &syncAccess{}, Devices: devices, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Factors: e.factors,
-		Challenges: challengesOn(t, e, e.flows, challengeRules), MAC: mac,
+		Challenges: challengesOn(t, e, e.flows, challengeRules), MAC: mac, Metrics: e.metrics,
 	}
 	e.opts = app.SignInOptions{
 		Clients: signInClients, Origins: testOrigins, FlowTTL: 10 * time.Minute, IdleTTL: 168 * time.Hour, AbsoluteTTL: 720 * time.Hour,

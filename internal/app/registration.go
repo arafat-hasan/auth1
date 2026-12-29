@@ -68,6 +68,7 @@ type RegistrationDeps struct {
 	SignIn     SignInStepper
 	// EmailChange confirms the links of email changes, which share the endpoint of ConfirmLink.
 	EmailChange EmailChangeConfirmer
+	Metrics     Metrics
 }
 
 // EmailChangeConfirmer confirms a link of an email change (TDD-02 §7.1): *IdentifierChange. f and
@@ -94,6 +95,7 @@ func (d RegistrationDeps) missing() []string {
 		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Limits", d.Limits == nil}, {"Bots", d.Bots == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"MAC", d.MAC == nil},
 		{"Logger", d.Logger == nil}, {"SignIn", d.SignIn == nil}, {"EmailChange", d.EmailChange == nil},
+		{"Metrics", d.Metrics == nil},
 	}
 	var out []string
 	for _, f := range fields {

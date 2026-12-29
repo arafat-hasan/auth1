@@ -46,7 +46,7 @@ func newCredentialPorts(p registrationParts) (*credentialPorts, error) {
 		return nil, err
 	}
 	c.factors, err = newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
-		UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Notices: c.notices, Clock: system.Clock{},
+		UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Notices: c.notices, Metrics: p.outcomes, Clock: system.Clock{},
 	})
 	if err != nil {
 		return nil, err

@@ -74,6 +74,7 @@ type Challenges struct {
 	ids   IDGenerator
 	clock Clock
 	sms   SMSBudget
+	count Metrics
 	rand  io.Reader
 	rules ChallengeRules
 }
@@ -81,7 +82,7 @@ type Challenges struct {
 // NewChallenges returns the component, or an error when a dependency is missing or rules are not usable. rand is
 // crypto/rand.Reader outside tests.
 func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids IDGenerator, clock Clock,
-	sms SMSBudget, rand io.Reader, rules ChallengeRules,
+	sms SMSBudget, metrics Metrics, rand io.Reader, rules ChallengeRules,
 ) (*Challenges, error) {
 	if err := rules.check(); err != nil {
 		return nil, err
@@ -91,13 +92,13 @@ func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids I
 		nil  bool
 	}{
 		{"Flows", flows == nil}, {"OutboxWriter", out == nil}, {"Messages", msgs == nil}, {"MAC", mac == nil},
-		{"IDGenerator", ids == nil}, {"Clock", clock == nil}, {"SMSBudget", sms == nil}, {"rand", rand == nil},
+		{"IDGenerator", ids == nil}, {"Clock", clock == nil}, {"SMSBudget", sms == nil}, {"Metrics", metrics == nil}, {"rand", rand == nil},
 	} {
 		if f.nil {
 			return nil, fmt.Errorf("challenges: missing %s", f.name)
 		}
 	}
-	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, sms: sms, rand: rand, rules: rules}, nil
+	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, sms: sms, count: metrics, rand: rand, rules: rules}, nil
 }
 
 // LinkTTL returns how long a link challenge stays open (ChallengeRules.LinkTTL).

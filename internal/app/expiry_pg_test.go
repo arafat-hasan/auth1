@@ -28,12 +28,14 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 )
 
 // expiryEnv is a migrated database with the repositories the expiry job uses, as auth1_app, and
 // the superuser's pool for seeding and reading.
 type expiryEnv struct {
+	metrics  *fakes.Metrics
 	su       *bun.DB
 	uow      *postgres.UnitOfWork
 	accounts *postgres.Accounts
@@ -93,6 +95,7 @@ func newExpiryEnv(t *testing.T) *expiryEnv {
 		flows:    postgres.NewFlows(db, fc, bidx),
 		outbox:   postgres.NewOutbox(db, system.UUIDv7{}),
 		audit:    postgres.NewAudit(db),
+		metrics:  fakes.NewMetrics(),
 	}
 }
 
@@ -100,7 +103,7 @@ func newExpiryEnv(t *testing.T) *expiryEnv {
 func (e *expiryEnv) deps() app.FlowExpiryDeps {
 	return app.FlowExpiryDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Expiring: e.flows,
-		Outbox: e.outbox, Audit: e.audit, Logger: slog.New(slog.DiscardHandler),
+		Outbox: e.outbox, Audit: e.audit, Metrics: e.metrics, Logger: slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -457,7 +460,7 @@ func TestFlowExpiryFailureSkipped(t *testing.T) {
 func TestNewFlowExpiryRefusesMissing(t *testing.T) {
 	t.Parallel()
 	_, err := app.NewFlowExpiry(app.FlowExpiryDeps{}, 0)
-	if want := "flow expiry: missing UnitOfWork, Accounts, Flows, Expiring, Outbox, Audit"; err == nil || err.Error() != want {
+	if want := "flow expiry: missing UnitOfWork, Accounts, Flows, Expiring, Outbox, Audit, Metrics"; err == nil || err.Error() != want {
 		t.Fatalf("error %v, want %q", err, want)
 	}
 }

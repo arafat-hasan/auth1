@@ -63,7 +63,7 @@ func newInviteEnv(t *testing.T, phone bool) *inviteEnv {
 	}
 	ids, rules := system.UUIDv7{}, challengeRules
 	rules.LinkTTL = inviteTTL
-	links, err := app.NewChallenges(e.flows, e.regDeps.Outbox, app.NewMessages(types), e.mac, ids, e.clock, e.sms, rand.Reader, rules)
+	links, err := app.NewChallenges(e.flows, e.regDeps.Outbox, app.NewMessages(types), e.mac, ids, e.clock, e.sms, e.metrics, rand.Reader, rules)
 	if err != nil {
 		t.Fatal(err)
 	}

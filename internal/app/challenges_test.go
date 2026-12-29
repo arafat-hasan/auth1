@@ -74,10 +74,11 @@ var challengeRules = app.ChallengeRules{
 }
 
 type challengesEnv struct {
-	c      *app.Challenges
-	flows  *sendFlows
-	outbox *recordingOutbox
-	sms    *fakes.SMSBudget
+	c       *app.Challenges
+	flows   *sendFlows
+	outbox  *recordingOutbox
+	sms     *fakes.SMSBudget
+	metrics *fakes.Metrics
 }
 
 func newChallengesEnv(t *testing.T) challengesEnv {
@@ -86,10 +87,10 @@ func newChallengesEnv(t *testing.T) challengesEnv {
 	if errs != nil {
 		t.Fatal(errs)
 	}
-	e := challengesEnv{flows: &sendFlows{}, outbox: &recordingOutbox{}, sms: fakes.NewSMSBudget(smsLimit)}
+	e := challengesEnv{flows: &sendFlows{}, outbox: &recordingOutbox{}, sms: fakes.NewSMSBudget(smsLimit), metrics: fakes.NewMetrics()}
 	// Every random byte is 7: codes are "777777" and tokens are fixed.
 	rnd := bytes.NewReader(bytes.Repeat([]byte{7}, 4096))
-	c, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), testMAC{}, fakes.NewIDs(), fakes.NewClock(now), e.sms, rnd, challengeRules)
+	c, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), testMAC{}, fakes.NewIDs(), fakes.NewClock(now), e.sms, e.metrics, rnd, challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +268,7 @@ func TestNewChallengesRefusesBadRules(t *testing.T) {
 		r := challengeRules
 		edit(&r)
 		if _, err := app.NewChallenges(&sendFlows{}, &recordingOutbox{}, app.NewMessages(types), testMAC{},
-			fakes.NewIDs(), fakes.NewClock(now), fakes.NewSMSBudget(1), bytes.NewReader(nil), r); err == nil {
+			fakes.NewIDs(), fakes.NewClock(now), fakes.NewSMSBudget(1), fakes.NewMetrics(), bytes.NewReader(nil), r); err == nil {
 			t.Errorf("%s: NewChallenges accepted %+v", name, r)
 		}
 	}

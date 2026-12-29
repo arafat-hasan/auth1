@@ -11,7 +11,7 @@ import (
 // newIdentifierChange builds the email and phone changes (TDD-02 §7).
 func newIdentifierChange(p registrationParts, c *credentialPorts, reauth *app.Reauthentication) (*app.IdentifierChange, error) {
 	ids, clock := system.UUIDv7{}, system.Clock{}
-	challenges, err := app.NewChallenges(c.flows, c.outbox, app.NewMessages(p.types), c.mac, ids, clock, c.sms, rand.Reader, challengeRules(p.cfg, p.cfg.Links.VerificationTTL))
+	challenges, err := app.NewChallenges(c.flows, c.outbox, app.NewMessages(p.types), c.mac, ids, clock, c.sms, p.outcomes, rand.Reader, challengeRules(p.cfg, p.cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}

@@ -39,12 +39,13 @@ const (
 
 // jobParts are what the jobs are built from.
 type jobParts struct {
-	cfg     *config.Config
-	db      *bun.DB
-	keys    *cryptoKeys
-	metrics *telemetry.Metrics
-	tracing trace.TracerProvider
-	logger  *slog.Logger
+	cfg      *config.Config
+	db       *bun.DB
+	keys     *cryptoKeys
+	metrics  *telemetry.Metrics
+	outcomes app.Metrics
+	tracing  trace.TracerProvider
+	logger   *slog.Logger
 	// bootstrap is nil when bootstrap.emails_file names no address.
 	bootstrap *app.Bootstrap
 	// every, when above 0, replaces the interval of every periodic job (tests); a once job stays
@@ -69,7 +70,7 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{
 		UnitOfWork: uow,
 		Accounts:   postgres.NewAccounts(p.db, fc, bidx), Flows: flows, Expiring: flows,
-		Outbox: postgres.NewOutbox(p.db, system.UUIDv7{}), Audit: postgres.NewAudit(p.db), Logger: p.logger,
+		Outbox: postgres.NewOutbox(p.db, system.UUIDv7{}), Audit: postgres.NewAudit(p.db), Metrics: p.outcomes, Logger: p.logger,
 	}, app.DefaultExpiryBatch)
 	if err != nil {
 		return nil, nil, err

@@ -55,6 +55,7 @@ type RefreshDeps struct {
 	Accounts   Accounts
 	Access     AccessIssuer
 	Audit      AuditWriter
+	Metrics    Metrics
 	Rand       io.Reader // crypto/rand.Reader outside tests
 	Clock      Clock
 	Logger     *slog.Logger
@@ -68,7 +69,7 @@ func (d RefreshDeps) missing() []string {
 		nil  bool
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Sessions", d.Sessions == nil}, {"Accounts", d.Accounts == nil},
-		{"Access", d.Access == nil}, {"Audit", d.Audit == nil}, {"Rand", d.Rand == nil}, {"Clock", d.Clock == nil},
+		{"Access", d.Access == nil}, {"Audit", d.Audit == nil}, {"Metrics", d.Metrics == nil}, {"Rand", d.Rand == nil}, {"Clock", d.Clock == nil},
 		{"Logger", d.Logger == nil},
 	} {
 		if f.nil {

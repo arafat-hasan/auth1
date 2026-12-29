@@ -25,7 +25,7 @@ func newInvitations(p registrationParts, registration *app.Registration) (*app.I
 	}
 	ids := system.UUIDv7{}
 	challenges, err := app.NewChallenges(postgres.NewFlows(p.db, fc, bidx), postgres.NewOutbox(p.db, ids),
-		app.NewMessages(p.types), mac, ids, system.Clock{}, newSMSBudget(p), rand.Reader, challengeRules(cfg, cfg.Links.InvitationTTL))
+		app.NewMessages(p.types), mac, ids, system.Clock{}, newSMSBudget(p), p.outcomes, rand.Reader, challengeRules(cfg, cfg.Links.InvitationTTL))
 	if err != nil {
 		return nil, err
 	}

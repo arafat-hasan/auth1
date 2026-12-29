@@ -26,7 +26,7 @@ func (fakeMAC) RecoveryCode(uuid.UUID, []byte) []byte { return nil }
 // secondFactorDeps are dependencies enough for the checks that touch no store.
 func secondFactorDeps(clock app.Clock) app.SecondFactorDeps {
 	return app.SecondFactorDeps{UnitOfWork: &fakeUoW{}, Accounts: &signAccounts{}, Flows: &signFlows{},
-		MAC: fakeMAC{}, Notices: &app.Notices{}, Clock: clock}
+		MAC: fakeMAC{}, Notices: &app.Notices{}, Metrics: fakes.NewMetrics(), Clock: clock}
 }
 
 var secondFactorOpts = app.SecondFactorOptions{SkewSteps: 1, AttemptsPerFlow: 5,

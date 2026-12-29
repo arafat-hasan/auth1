@@ -279,6 +279,7 @@ func (f *fakeAccess) Issue(g app.AccessGrant) (app.AccessToken, error) {
 }
 
 type signEnv struct {
+	metrics   *fakes.Metrics
 	signIn    *app.SignIn
 	uow       *fakeUoW
 	accounts  *signAccounts
@@ -329,7 +330,7 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 			accounts: map[uuid.UUID]account.Account{}, creds: map[uuid.UUID]account.PasswordCredential{},
 			roles: map[uuid.UUID][]string{}, totp: map[uuid.UUID]account.TOTPFactor{}},
 		flows: &signFlows{uow: uow}, sessions: &signSessions{uow: uow}, throttles: newFakeThrottles(uow, clock),
-		limiter: fakes.NewRateLimiter(), accountID: ids.New(), logs: &syncBuffer{},
+		limiter: fakes.NewRateLimiter(), accountID: ids.New(), logs: &syncBuffer{}, metrics: fakes.NewMetrics(),
 	}
 	e.hasher = &signHasher{t: t, uow: uow}
 	verified := now.Add(-time.Hour)
@@ -347,16 +348,16 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 		t.Fatal(err)
 	}
 	factors, err := app.NewSecondFactor(app.SecondFactorDeps{UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows,
-		MAC: fakeMAC{}, Notices: notices, Clock: clock}, secondFactorOpts)
+		MAC: fakeMAC{}, Notices: notices, Metrics: e.metrics, Clock: clock}, secondFactorOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	challenges, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), fakeMAC{}, ids, clock, fakes.NewSMSBudget(smsLimit), bytes.NewReader(nil), challengeRules)
+	challenges, err := app.NewChallenges(e.flows, e.outbox, app.NewMessages(types), fakeMAC{}, ids, clock, fakes.NewSMSBudget(smsLimit), e.metrics, bytes.NewReader(nil), challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.deps = app.SignInDeps{
-		Challenges: challenges, MAC: fakeMAC{},
+		Challenges: challenges, MAC: fakeMAC{}, Metrics: e.metrics,
 		Factors:    factors,
 		UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Throttles: e.throttles,
 		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30), Bots: &fakes.BotDefence{},

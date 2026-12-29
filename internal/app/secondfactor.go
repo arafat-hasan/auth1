@@ -32,6 +32,7 @@ type SecondFactorDeps struct {
 	Flows      Flows
 	MAC        MAC
 	Notices    *Notices
+	Metrics    Metrics
 	Clock      Clock
 }
 
@@ -108,7 +109,7 @@ func NewSecondFactor(d SecondFactorDeps, o SecondFactorOptions) (*SecondFactor, 
 		nil  bool
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
-		{"MAC", d.MAC == nil}, {"Notices", d.Notices == nil}, {"Clock", d.Clock == nil},
+		{"MAC", d.MAC == nil}, {"Notices", d.Notices == nil}, {"Metrics", d.Metrics == nil}, {"Clock", d.Clock == nil},
 	} {
 		if f.nil {
 			missing = append(missing, f.name)

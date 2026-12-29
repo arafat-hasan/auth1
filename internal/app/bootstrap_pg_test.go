@@ -228,7 +228,7 @@ func TestBootstrapExpiredInvitation(t *testing.T) {
 		t.Fatalf("Run = %v; want ErrInvitationExpired", err)
 	}
 	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{UnitOfWork: e.uow, Accounts: e.repo, Flows: e.flows, Expiring: e.flows,
-		Outbox: e.regDeps.Outbox, Audit: e.regDeps.Audit, Logger: e.regDeps.Logger}, app.DefaultExpiryBatch)
+		Outbox: e.regDeps.Outbox, Audit: e.regDeps.Audit, Metrics: e.metrics, Logger: e.regDeps.Logger}, app.DefaultExpiryBatch)
 	if err != nil {
 		t.Fatal(err)
 	}

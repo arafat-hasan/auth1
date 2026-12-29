@@ -35,7 +35,7 @@ func challengesOn(t *testing.T, e *mfaEnv, flows app.Flows, rules app.ChallengeR
 		t.Fatal(errs)
 	}
 	ids := system.UUIDv7{}
-	c, err := app.NewChallenges(flows, postgres.NewOutbox(e.db, ids), app.NewMessages(types), e.mac, ids, e.clock, e.sms, rand.Reader, rules)
+	c, err := app.NewChallenges(flows, postgres.NewOutbox(e.db, ids), app.NewMessages(types), e.mac, ids, e.clock, e.sms, e.metrics, rand.Reader, rules)
 	if err != nil {
 		t.Fatal(err)
 	}

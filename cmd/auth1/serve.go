@@ -255,9 +255,13 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 			return err
 		}
 	}
+	outcomes, err := newOutcomes(cfg, metrics)
+	if err != nil {
+		return err
+	}
 	parts := registrationParts{
 		cfg: cfg, db: db, keys: keys, registry: registry, types: types, policy: policy,
-		hasher: hasher, limits: limits, tracing: tel.TracerProvider(), logger: logger,
+		hasher: hasher, limits: limits, tracing: tel.TracerProvider(), logger: logger, outcomes: outcomes,
 	}
 	signIn, err := newSignIn(parts, kr)
 	if err != nil {
@@ -289,7 +293,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 			return err
 		}
 	}
-	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics,
+	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics, outcomes: outcomes,
 		tracing: tel.TracerProvider(), logger: logger, bootstrap: bootstrap, every: deps.jobEvery})
 	if err != nil {
 		return err

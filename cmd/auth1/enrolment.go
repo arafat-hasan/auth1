@@ -32,7 +32,7 @@ func newEnrolment(p registrationParts, signIn *app.SignIn) (*app.Enrolment, erro
 	}
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
-		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Metrics: p.outcomes, Clock: clock,
 	})
 	if err != nil {
 		return nil, err

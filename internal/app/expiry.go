@@ -32,6 +32,7 @@ type FlowExpiryDeps struct {
 	Expiring   ExpiringFlows
 	Outbox     OutboxWriter
 	Audit      AuditWriter
+	Metrics    Metrics
 	Logger     *slog.Logger // for an account the run could not expire; nil logs nothing
 }
 
@@ -43,6 +44,7 @@ func (d FlowExpiryDeps) missing() []string {
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
 		{"Expiring", d.Expiring == nil}, {"Outbox", d.Outbox == nil}, {"Audit", d.Audit == nil},
+		{"Metrics", d.Metrics == nil},
 	}
 	var out []string
 	for _, f := range fields {
