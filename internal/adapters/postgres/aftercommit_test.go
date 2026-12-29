@@ -39,7 +39,7 @@ func TestAfterCommitRunsOnceCommitted(t *testing.T) {
 			return err
 		}
 		c.hook(ctx, "outer")
-		app.AfterCommit(ctx, func() { seen = count(t, db) })
+		app.AfterCommit(ctx, func() { seen = count(t, db) }) //nolint:contextcheck // outside the transaction
 		if err := uow.Do(ctx, func(ctx context.Context) error { c.hook(ctx, "joined"); return nil }); err != nil {
 			return err
 		}
