@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.9 |
+| Version | 0.10 |
 | Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.23: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -19,14 +19,17 @@ testing and CI.
 | `auth1 migrate up \| down \| status \| create <name>` | Schema migrations (advisory-locked) |
 | `auth1 config check` | Load and validate a configuration and its secrets, then exit. Used in CI and before deploys |
 | `auth1 keys list \| force-activate <kid>` | Keyring state; skip the publication wait (audited) |
-| `auth1 sessions revoke-all [--account <id>]` | Revoke sessions in batches (audited) |
+| `auth1 sessions revoke-all --account <id> \| --confirm all-accounts` | Revoke one account's sessions, or everybody's in batches (audited; TDD-04 §2) |
 | `auth1 outbox list --parked \| retry <id> \| skip <id>` | Parked rows (audited) |
-| `auth1 crypto reencrypt \| rebuild-bidx` | Field-key rotation; blind-index key rotation (audited) |
-| `auth1 accounts erase <id>` | Erase a deleted account's personal data (SDD O-2; audited) |
+| `auth1 crypto reencrypt \| rebuild-bidx` | Field-key rotation, beside live traffic; blind-index key rotation, with every replica stopped (audited; TDD-01 §3) |
+| `auth1 accounts erase <id> --confirm <id>` | Erase a deleted account's personal data (audited; TDD-01 §5.1) |
 
 Operator commands run as a Kubernetes job or `kubectl exec`, with the same configuration. They
 write `auth_audit` rows with `actor_kind = 'operator'` and the operator name from `--actor`
-(required).
+(required). Each run that reaches the database writes one, with counts and ids only; a run refused,
+failed or interrupted writes it as a `failure` with the reason. They connect as the service's role.
+What `--confirm` asks for is checked before anything is read: a flag, not a prompt, so that it works
+without a terminal.
 
 ## 2. Code layout *(guideline)*
 
@@ -343,7 +346,7 @@ telemetry:
 |---|---|---|
 | `keys.keyring_file` + PEMs | Signing keys | §6.1 |
 | `encryption.keyring_file` | Field-encryption keys | §6.3 |
-| `encryption.blind_index_key_file` | Blind-index key | Rare; `auth1 crypto rebuild-bidx` |
+| `encryption.blind_index_key_file` | Blind-index key | Rare, with every replica stopped; `auth1 crypto rebuild-bidx` (TDD-01 §3.2) |
 | `encryption.mac_key_file` | OTP and recovery-code MAC key | Rotate between batches: open OTPs fail and are resent; recovery codes must be regenerated, so effectively never |
 | `encryption.device_cookie_key_file` | Device-cookie MAC | Rotating it makes every device untrusted once |
 | `passwords.pepper_keyring_file` | Pepper keys | Add, activate; old hashes rehash at sign-in; remove the old key when no hash uses it |
@@ -422,7 +425,7 @@ within 500 ms, 300 ms and 200 ms.
 Each is a short procedure kept in `docs/runbooks/`. To be written with the implementation:
 
 1. **Signing-key rotation.** Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert on every replica, every 30 s, until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing.
-2. **Signing-key compromise.** Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all`; tell relying services to refresh their JWKS.
+2. **Signing-key compromise.** Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all --confirm all-accounts`; tell relying services to refresh their JWKS.
 3. **Field-key rotation.** TDD-01 §3.1.
 4. **Pepper rotation.** §4.
 5. **Outbox backlog or parked rows.**
@@ -433,7 +436,7 @@ Each is a short procedure kept in `docs/runbooks/`. To be written with the imple
 10. **Denied service calls.**
 11. **Expiry job stalled.**
 12. **Hashing saturated.**
-13. **Point-in-time restore.** Restore; run migrations; `auth1 sessions revoke-all`; check `signing_keys` against the keyring; announce that people must sign in again.
+13. **Point-in-time restore.** Restore; run migrations; `auth1 sessions revoke-all --confirm all-accounts`; check `signing_keys` against the keyring; announce that people must sign in again.
 14. **Job stalled.** The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
 
 ## 7. Jobs

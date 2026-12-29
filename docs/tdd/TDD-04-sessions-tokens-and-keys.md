@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.3 |
+| Version | 0.4 |
 | Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.21: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
+| SDD | [design.md](../design.md) 0.23: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
 | Owner | Arafat Hasan |
 
 Access tokens, sessions, refresh rotation, browser transport, the signing keyring, the JWKS,
@@ -54,6 +54,13 @@ It carries `Cache-Control: no-store`.
 - **Revoking the others:** `DELETE /v1/me/sessions` revokes every session but the caller's (`user_revoked`). Not available to a restricted session.
 - **Sign-out:** `DELETE /v1/sessions/current` takes the bearer token or the refresh cookie, revokes that session (`signed_out`) and clears the cookie. A refused token (expired, say) gives way to the cookie when the request carries it, so a browser can sign out after its access token has expired. A `429` or `503` keeps the cookie, so the client can retry.
 - **Revoke reasons:** `signed_out`, `user_revoked`, `refresh_reuse`, `password_changed`, `password_reset`, `mfa_removed`, `mfa_reset`, `status_change`, `roles_removed`, `service_revoked`, `account_deleted`, `operator`.
+
+- **Revoking everybody's** (`auth1 sessions revoke-all [--account <id>]`), after a signing-key compromise or a restore (TDD-08 §6):
+  - It revokes every live session created before the run started (`operator`), so a person who signs in again meanwhile stays signed in.
+  - It takes 100 accounts at a time, in one transaction each, locking the accounts in id order. Each account gets `account.sessions_revoked` and an audit row in that transaction, and its version moves.
+  - Interrupted, it has committed and audited whole batches; run again, it finds only what is left.
+  - It sends no notice, which would be a message to every account at once: the product announces it.
+  - **Access tokens already issued live until they expire**, at most `tokens.access_ttl` later, wherever a service checks them offline (§7). Introspection refuses them at once.
 
 ## 3. Refresh rotation
 
@@ -173,7 +180,9 @@ order. Response headers:
 
 The operator procedure is in TDD-08 §6. `auth1 keys force-activate <kid>` sets
 `first_published_at = now() - min_publish_before_use` for that key, so it can sign at once. It is
-audited, and it is the only way to skip the wait (I-14).
+audited, and it is the only way to skip the wait (I-14). The key must be `active` or `next` in the
+keyring file the command reads; it need not have been published by a replica yet. The command never
+moves the time forward, so running it again changes nothing. Replicas follow at their next poll.
 
 ### 5.4 Metadata
 
@@ -234,4 +243,3 @@ A checklist the product's services follow. auth1 publishes it with the contract.
 ## 9. To be detailed
 
 - Whether `GET /v1/me/sessions` also shows an approximate location or the last IP (privacy trade-off; proposal: no).
-- The exact `auth1 sessions revoke-all` behaviour for very large tables (batching).
