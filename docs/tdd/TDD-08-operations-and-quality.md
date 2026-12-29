@@ -45,6 +45,7 @@ internal/
     delivery/              notification, direct, capture
     crypto/                field crypto, blind index, MACs, Argon2id hasher
     keyring/               signing keyring, JWKS
+    metrics/               the outcome counters of §5.2
     botdefence/            bot defence: allows everything
     system/                clock (UTC), UUIDv7 ids
   http/
@@ -55,11 +56,12 @@ internal/
     problem/               domain.Error → problem details; the code → status table
     health/                /livez, /readyz and their checks
     server/                router, server timeouts, graceful shutdown
-  worker/                  relay, jobs, leader election
+  worker/                  relay, jobs, leader election, gauges read from the database
   ops/                     operator commands
 test/e2e/                  end-to-end suites
 test/deploy/               what deploy/k8s must agree on with the configuration
-deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s)
+deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
+                           recording and alert rules (prometheus)
 ```
 
 Dependency rule: `domain` imports nothing internal; `app` imports `domain` and its own ports;
@@ -385,10 +387,29 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 | `auth1_rate_limiter_errors_total` | counter | — |
 | `auth1_sms_sent_total` | counter | —. SMS messages the delivery adapter accepted |
 | `auth1_sms_budget_remaining` | gauge | —. What is left of this hour's SMS budget, read every 15 s; absent with `sms_budget_per_hour: 0` |
+| `auth1_sms_budget_limit` | gauge | —. The hour's whole budget, recorded with what is left of it; absent with `sms_budget_per_hour: 0` |
+| `auth1_expired_flow_age_seconds` | gauge | —. How long ago the oldest flow still open expired, 0 without one, read by every replica every 15 s |
 | `auth1_jwks_keys` | gauge | `state` |
-| `auth1_job_last_success_timestamp` | gauge | `job` |
+| `auth1_signing_key_problem` | gauge | `problem` (`file_invalid`, `not_promotable`). 1 while the last read of the keyring has the problem, else 0; set at each poll (TDD-04 §5.2) |
+| `auth1_job_last_success_timestamp` | gauge | `job_name`: not `job`, the label Prometheus gives every series it scrapes |
 
-Plus the standard HTTP server metrics (OpenTelemetry semantic conventions), with `http.route`.
+Plus the standard HTTP server metrics (OpenTelemetry semantic conventions), with `http.route`. The
+buckets of `http.server.request.duration` include 0.2, 0.3 and 0.5 s, the thresholds of the SLIs (§5.4).
+
+**What counts.** An outcome is counted once, after the transaction that decided it committed: one
+rolled back, or answered again from a stored idempotent response, counts nothing. A wrong code
+counts once its failure is stored. A request that fails (5xx) counts as no outcome.
+
+- `client` is a configured client's id. A request that names another, or a handle, link or token that matches nothing, has no client and is not counted.
+- **Sign-ins.** One per step answered. A registration's completion counts as a password first factor, as it does in TDD-02 §3. `ok` is a full session; `restricted` a restricted one, or the refusal `ACCOUNT_RESTRICTED`; `invalid` a wrong or unknown credential, or a code that is wrong, used or expired; `delayed` the throttle of TDD-07 §4 or the failure limit L-11; `pending` is `REGISTRATION_INCOMPLETE`; `role` is `ROLE_NOT_PERMITTED`. `pending`, `mfa_required` and `enrolment_required` exist for `first_factor` alone. A request for a sign-in code is not a sign-in, and a refusal before the credential is looked at (validation, `Origin`, the per-IP limits, bot defence) is not counted here.
+- **Refreshes.** `grace` is a rotated token answered again within the window, `reuse` one presented after it, `invalid` any other refusal of a token whose session is known.
+- **Registrations** include invitations, on the client of their flow: `started` when the flow opens, `expired` when the job expires the pending account.
+- **Challenges.** `sent` counts messages, so a resend counts again. `wrong` is a wrong code that leaves tries, `exhausted` the one that takes the last. A resume code is a try at each open candidate (TDD-02 §4). `expired` is a challenge closed because its time had passed, by the job or by a new one that replaces it.
+- **Second factors.** `result` is `ok` or `invalid`: each TOTP or recovery code checked, at sign-in, reauthentication and reset. A code that confirms a new factor is not one, nor is a code sent by SMS.
+
+**Fresh start.** Every counter above starts at 0 for each combination of label values it can have,
+except `auth1_introspections_total` for a caller without `tokens:introspect`: `increase()` does not
+see the first increment of a series that was not there. A histogram has no series before its first value.
 
 ### 5.3 Traces
 
@@ -401,40 +422,54 @@ continued, and the outbox stores it so the relay's spans link to the request.
 **SLIs** (99.9% monthly): the share of sign-in, refresh and JWKS requests answered without a 5xx and
 within 500 ms, 300 ms and 200 ms.
 
-| Alert | Condition *(cfg thresholds)* | Runbook |
-|---|---|---|
-| SLO burn | > 14× over 1 h, or > 6× over 6 h | §6.8 |
-| Delivery outbox age | > 30 s | §6.5 |
-| Event outbox age | > 5 min | §6.5 |
-| Parked rows | `auth1_outbox_parked > 0` | §6.5 |
-| Refresh reuse | > 3× its 7-day baseline | §6.9 |
-| Denied service calls | any increase | §6.10 |
-| Key not promotable | the error log `signing key not promotable` on any replica | §6.1 |
-| Signing keyring invalid | the error log `signing keyring invalid` on any replica | §6.1 |
-| Redis down | limiter errors > 0 for 5 min | §6.6 |
-| Expiry job stalled | oldest expired open flow > 1 h | §6.11 |
-| Job stalled | the newest `auth1_job_last_success_timestamp` of a periodic job (§7), over all replicas, is older than 3 of its intervals and 1 h, or absent | §6.14 |
-| Hashing saturated | `auth1_hash_rejected_total` rate > 0 for 5 min | §6.12 |
-| SMS budget | remaining < 10%, or exhausted | §6.7 |
+The sign-in requests are `POST` on `/sessions`, `/sessions/otp`, `/sessions/otp/verify` and
+`/sessions/mfa`, the refresh requests `POST` on `/sessions/refresh`, and the JWKS requests `GET` on
+`/.well-known/jwks.json`, under any base path. A 4xx in time is a good answer.
+
+`deploy/prometheus/` holds the rules: `recording.rules.yaml` for the SLIs and
+`alerts.rules.yaml` for the alerts, tested by `promtool test rules` with a firing and a non-firing
+case for each. They expect a scrape at least every 30 s and every replica in one Prometheus. They
+have no labels of a deployment: where one Prometheus scrapes several, add a selector.
+
+| Alert | Rule | Condition *(cfg thresholds)* | Runbook |
+|---|---|---|---|
+| SLO burn | `Auth1SLOBurnFast`, `Auth1SLOBurnSlow` | > 14× over 1 h, or > 6× over 6 h, for any SLI | §6.8 |
+| Delivery outbox age | `Auth1DeliveryOutboxAge` | > 30 s | §6.5 |
+| Event outbox age | `Auth1EventOutboxAge` | > 5 min | §6.5 |
+| Parked rows | `Auth1OutboxParked` | `auth1_outbox_parked > 0` | §6.5 |
+| Refresh reuse | `Auth1RefreshReuse` | the last hour's > 3× the hourly average of the last 7 days, and at least 5 | §6.9 |
+| Denied service calls | `Auth1ServiceCallsDenied` | any increase | §6.10 |
+| Key not promotable | `Auth1SigningKeyNotPromotable` | `auth1_signing_key_problem{problem="not_promotable"}` is 1 on any replica | §6.1 |
+| Signing keyring invalid | `Auth1SigningKeyringInvalid` | `auth1_signing_key_problem{problem="file_invalid"}` is 1 on any replica | §6.1 |
+| Redis down | `Auth1RedisDown` | limiter errors > 0 for 5 min | §6.6 |
+| Expiry job stalled | `Auth1ExpiryJobStalled` | `auth1_expired_flow_age_seconds` > 1 h | §6.11 |
+| Job stalled | `Auth1JobStalled`, `Auth1JobNeverSucceeded` | the newest `auth1_job_last_success_timestamp` of a periodic job (§7), over all replicas, is older than 3 of its intervals and 1 h, or absent as long | §6.14 |
+| Hashing saturated | `Auth1HashingSaturated` | `auth1_hash_rejected_total` rate > 0 for 5 min | §6.12 |
+| SMS budget | `Auth1SMSBudgetLow`, `Auth1SMSBudgetExhausted` | remaining < 10% of `auth1_sms_budget_limit`, or exhausted | §6.7 |
+
+- **Refresh reuse** has a floor, since after a quiet week, or on a new deployment, the average is near 0 and one reuse would pass 3 times it.
+- **Job stalled** waits one interval, at least 5 min, before it fires. When the leading replica stops, the newest timestamp left may be an old one, of a replica that led before; the new leader's first run comes at most an interval later. Bootstrap is not periodic, and has no alert.
+
+Every alert has a `runbook` annotation, the path of a file named in §6.
 
 ## 6. Runbooks
 
-Each is a short procedure kept in `docs/runbooks/`. To be written with the implementation:
+Each is a short procedure kept in `docs/runbooks/`, in the file named here. To be written with the implementation:
 
-1. **Signing-key rotation.** Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert on every replica, every 30 s, until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing.
-2. **Signing-key compromise.** Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all`; tell relying services to refresh their JWKS.
-3. **Field-key rotation.** TDD-01 §3.1.
-4. **Pepper rotation.** §4.
-5. **Outbox backlog or parked rows.**
-6. **Redis down.**
-7. **SMS budget exhausted, or suspected toll fraud.**
-8. **SLO burn.**
-9. **Refresh-reuse spike.**
-10. **Denied service calls.**
-11. **Expiry job stalled.**
-12. **Hashing saturated.**
-13. **Point-in-time restore.** Restore; run migrations; `auth1 sessions revoke-all`; check `signing_keys` against the keyring; announce that people must sign in again.
-14. **Job stalled.** The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
+1. **Signing-key rotation.** (`signing-key-rotation.md`) Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing.
+2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all`; tell relying services to refresh their JWKS.
+3. **Field-key rotation.** (`field-key-rotation.md`) TDD-01 §3.1.
+4. **Pepper rotation.** (`pepper-rotation.md`) §4.
+5. **Outbox backlog or parked rows.** (`outbox-backlog.md`)
+6. **Redis down.** (`redis-down.md`)
+7. **SMS budget exhausted, or suspected toll fraud.** (`sms-budget.md`)
+8. **SLO burn.** (`slo-burn.md`)
+9. **Refresh-reuse spike.** (`refresh-reuse.md`)
+10. **Denied service calls.** (`denied-service-calls.md`)
+11. **Expiry job stalled.** (`expiry-job-stalled.md`)
+12. **Hashing saturated.** (`hashing-saturated.md`)
+13. **Point-in-time restore.** (`point-in-time-restore.md`) Restore; run migrations; `auth1 sessions revoke-all`; check `signing_keys` against the keyring; announce that people must sign in again.
+14. **Job stalled.** (`job-stalled.md`) The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
 
 ## 7. Jobs
 
@@ -500,7 +535,7 @@ On every pull request:
 - `auth1 config check` on the example configuration
 - in jobs of their own: the image, run non-root and read-only; the local stack, brought up from
   nothing to ready, with a registration code read through the fake notification service; and the
-  Kubernetes manifests, with `kubeconform`
+  Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
 
 On a release tag: the e2e suite, the image build and an SBOM.
 

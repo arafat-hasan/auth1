@@ -149,14 +149,16 @@ Each replica polls the keyring file and the PEM files it names every 30 s; mount
 by symlink swap, so the content is compared, not the modification time. It parses the keyring
 again only when the content changed, but it runs the steps below on every poll, so a key becomes
 promotable, and a retired key leaves the JWKS, without another change to the file. Every time
-comparison uses the database's `now()`, so a replica's clock skew cannot shorten I-14. A new file
+comparison uses the database's `now()`, so a replica's clock skew cannot shorten I-14. An invalid file is
+logged as `signing keyring invalid` and sets `auth1_signing_key_problem{problem="file_invalid"}`; the
+previous one stays in use. A new file
 takes effect only together with a successful sync; until the first one, the replica has no
 signing key and answers the JWKS with `503`.
 
 1. For every key in the file: `INSERT INTO signing_keys (kid, alg, first_published_at) VALUES (…, now()) ON CONFLICT DO NOTHING`.
 2. For the `active` key:
    - if `first_published_at ≤ now() - min_publish_before_use`, sign with it, set `activated_at` to `now()`, and clear `retired_at` (a key retired earlier and made active again starts a new retirement window when it is retired again);
-   - otherwise keep signing with the previously active key: the key in the file, other than the `active` one, with the latest `activated_at`, and set its `activated_at` to `now()` and clear its `retired_at` as above. Log the error `signing key not promotable`. If there is no such key, no key signs and readiness is refused.
+   - otherwise keep signing with the previously active key: the key in the file, other than the `active` one, with the latest `activated_at`, and set its `activated_at` to `now()` and clear its `retired_at` as above. Log the error `signing key not promotable`, and set `auth1_signing_key_problem{problem="not_promotable"}` until the key signs (TDD-08 §5.2). If there is no such key, no key signs and readiness is refused.
 
    `activated_at` is therefore the last load at which the key signed, not its first activation, so after a rollback the previously active key is the one that signed last.
 3. For each `retired` key that does not sign, set `retired_at` if it is null. A retired key that still signs (step 2) gets it at the first load after it stops, so its JWKS window starts after its last signature.
