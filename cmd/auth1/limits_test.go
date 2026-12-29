@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,8 +19,8 @@ import (
 	"github.com/arafat-hasan/auth1/internal/testing/redistest"
 )
 
-// limitServer is serve with the example's limits as they are (the defaults of TDD-07 §2) and a Redis
-// of its own, the clients that sign in by code, client credentials, and loopback as a trusted proxy,
+// limitServer is serve with the thresholds of the example, the defaults of TDD-07 §2 (only L-3's first
+// delay is longer, 1 m, so that a slow run does not outlast it), and a Redis of its own, the clients that sign in by code, client credentials, and loopback as a trusted proxy,
 // so that a test chooses its client address.
 type limitServer struct {
 	signInServer
@@ -115,7 +116,7 @@ func TestLimitsThroughAPI(t *testing.T) {
 
 	t.Run("L-1 requests per address", func(t *testing.T) {
 		const jwks = "/.well-known/jwks.json"
-		for i := range 600 { // without the contract check, to stay well within the minute
+		for i := range 600 { // without the contract check, which under -race would outlast the minute
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.api+jwks, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -311,13 +312,19 @@ func TestLimitsThroughAPI(t *testing.T) {
 
 	t.Run("L-15 tokens per client", func(t *testing.T) {
 		cc := ccServer{signInServer: s.signInServer, client: s.client}
-		issue := func() answer { return cc.token(t, assertionForm(s.client.Mint(t, tokenEndpoint, time.Now()))) }
-		for i := range 60 {
-			if a := issue(); a.status != http.StatusOK {
-				t.Fatalf("token %d: %d %s", i+1, a.status, a.raw)
+		form := func() url.Values { return assertionForm(s.client.Mint(t, tokenEndpoint, time.Now())) }
+		for i := range 60 { // without the contract check, as for L-1
+			resp, err := http.PostForm(s.api+"/v1/oauth/token", form())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("token %d: %d", i+1, resp.StatusCode)
 			}
 		}
-		a := issue()
+		a := cc.token(t, form())
 		a.wantOAuth(t, http.StatusTooManyRequests, "invalid_client")
 		a.wantRetry(t, http.StatusTooManyRequests, "", 60)
 	})
