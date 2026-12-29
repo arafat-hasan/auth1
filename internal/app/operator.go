@@ -51,9 +51,9 @@ type OperatorSessions interface {
 	// first limit accounts past after that have any. It returns what it revoked by account id, and
 	// the last account it looked at; uuid.Nil when none was left.
 	RevokeBatch(ctx context.Context, before time.Time, after uuid.UUID, limit int) ([]RevokedSessions, uuid.UUID, error)
-	// RevokeAccount does the same for one account, returning 0 when it has none, and
+	// RevokeAccount revokes every live session of the account and returns how many, or
 	// ErrAccountUnknown when there is no such account.
-	RevokeAccount(ctx context.Context, before time.Time, id uuid.UUID) (int, error)
+	RevokeAccount(ctx context.Context, id uuid.UUID) (int, error)
 }
 
 // FieldResealer is field encryption that also says which ciphertexts are under the active key.

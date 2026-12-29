@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/keyring"
@@ -21,7 +22,7 @@ func runOperator(t *testing.T, environ []string, args ...string) (string, error)
 	t.Helper()
 	env := func() []string { return environ }
 	root := &cobra.Command{Use: "auth1", SilenceUsage: true, SilenceErrors: true}
-	root.AddCommand(newKeysCmd(env))
+	root.AddCommand(newKeysCmd(env), newSessionsCmd(env))
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -102,12 +103,61 @@ func TestKeysCmd(t *testing.T) {
 	}
 }
 
+func TestSessionsCmd(t *testing.T) {
+	env, su := operatorDB(t)
+	id := uuid.Must(uuid.NewV7())
+	if _, err := su.ExecContext(t.Context(), `
+		INSERT INTO accounts (id, status, status_changed_at, display_name, locale, registered_via, version, created_at, updated_at)
+		VALUES ($1, 'active', now(), '', 'en', 'web', 1, now(), now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	session := func() {
+		t.Helper()
+		if _, err := su.ExecContext(t.Context(), `
+			INSERT INTO sessions (id, account_id, client_id, amr, auth_time, created_at, last_used_at, idle_expires_at, absolute_expires_at)
+			VALUES ($1, $2, 'web', '{pwd}', now(), now(), now(), now() + interval '1 day', now() + interval '1 day')`, uuid.New(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoke := func(args ...string) string {
+		t.Helper()
+		out, err := runOperator(t, env, append(append([]string{"sessions", "revoke-all"}, args...), asAlice...)...)
+		if err != nil {
+			t.Fatalf("revoke-all %v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	session()
+	out := revoke("--account", id.String())
+	if !strings.Contains(out, "revoked 1 session") || !strings.Contains(out, "access tokens") {
+		t.Errorf("one account: %s", out)
+	}
+	session()
+	session()
+	out = revoke("--confirm", "all-accounts")
+	if !strings.Contains(out, "revoked 2 sessions of 1 account") || !strings.Contains(out, "access tokens") {
+		t.Errorf("every account: %s", out)
+	}
+	want := []string{"sessions.revoke_all success", "sessions.revoke_all success", "sessions.revoke_all success"}
+	if diff := cmp.Diff(want, operatorAudits(t, su)); diff != "" {
+		t.Errorf("audit (-want +got):\n%s", diff)
+	}
+}
+
 // TestOperatorCmdsRefuse checks the refusals that need no configuration: they come before it is
 // read, with one that could not open a database.
 func TestOperatorCmdsRefuse(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
 	env := append([]string{"AUTH1_DATABASE_DSN_FILE=" + filepath.Join(t.TempDir(), "absent")}, developmentEnv...)
+	id := uuid.New().String()
 	for name, args := range map[string][]string{
+		"revoke-all without a scope":       {"sessions", "revoke-all", "--actor", "alice"},
+		"revoke-all without the word":      {"sessions", "revoke-all", "--confirm", "yes", "--actor", "alice"},
+		"revoke-all with an empty account": {"sessions", "revoke-all", "--account", "", "--actor", "alice"},
+		"revoke-all of a bad account":      {"sessions", "revoke-all", "--account", "ada", "--actor", "alice"},
+		"revoke-all of one and of all":     {"sessions", "revoke-all", "--account", id, "--confirm", "all-accounts", "--actor", "alice"},
+		"revoke-all with a stray argument": {"sessions", "revoke-all", id, "--confirm", "all-accounts", "--actor", "alice"},
+		"revoke-all without an actor":      {"sessions", "revoke-all", "--confirm", "all-accounts"},
 		"keys list without actor":          {"keys", "list"},
 		"keys list with an empty actor":    {"keys", "list", "--actor", ""},
 		"force-activate without a kid":     {"keys", "force-activate", "--actor", "alice"},
