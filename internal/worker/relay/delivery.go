@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain/message"
 )
 
 // Defaults of the delivery relay. TDD-06 names no configuration for them.
@@ -58,6 +59,11 @@ type Options struct {
 	Logger *slog.Logger
 	// Age and Parked are auth1_outbox_age_seconds and auth1_outbox_parked; nil records nothing.
 	Age, Parked metric.Float64Gauge
+	// SMSSent is auth1_sms_sent_total, and SMSLeft auth1_sms_budget_remaining, read from SMSBudget
+	// with the backlog. Nil records nothing.
+	SMSSent   metric.Int64Counter
+	SMSLeft   metric.Float64Gauge
+	SMSBudget app.SMSBudget
 }
 
 // Deliveries relays delivery rows to the MessageDelivery adapter (TDD-06 §3.2).
@@ -105,15 +111,37 @@ func NewDeliveries(o Options) (*Deliveries, error) {
 	if o.Parked == nil {
 		o.Parked = noop.Float64Gauge{}
 	}
+	if o.SMSSent == nil {
+		o.SMSSent = noop.Int64Counter{}
+	}
+	if o.SMSLeft == nil {
+		o.SMSLeft = noop.Float64Gauge{}
+	}
 	d := &Deliveries{o: o}
 	d.loop = leaseLoop{
 		what: "deliveries", workers: o.Senders, batch: o.BatchSize, poll: o.PollInterval,
 		stats: o.StatsInterval, wake: o.Wake, logger: o.Logger, claim: d.claim,
 		record: func(ctx context.Context) {
 			recordStats(ctx, o.Outbox.Stats, o.Age, o.Parked, destination, o.Logger, "delivery")
+			d.recordBudget(ctx)
 		},
 	}
 	return d, nil
+}
+
+// recordBudget records what is left of the hour's SMS budget, when there is one.
+func (d *Deliveries) recordBudget(ctx context.Context) {
+	if d.o.SMSBudget == nil {
+		return
+	}
+	l, err := d.o.SMSBudget.Left(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			d.o.Logger.Error("read sms budget", slog.Any("error", err))
+		}
+		return
+	}
+	d.o.SMSLeft.Record(ctx, float64(l.Left))
 }
 
 // Run relays until ctx ends, then stops claiming and returns nil once the sends in flight have
@@ -150,6 +178,9 @@ func (d *Deliveries) send(ctx context.Context, c app.ClaimedDelivery) {
 	var err error
 	switch out.Result {
 	case app.DeliverySent:
+		if c.Row.Request.Channel == string(message.SMS) {
+			d.o.SMSSent.Add(octx, 1)
+		}
 		err = d.o.Outbox.Publish(octx, c, "")
 	case app.DeliveryDropped:
 		err = d.o.Outbox.Publish(octx, c, lastError("dropped: "+out.Reason))

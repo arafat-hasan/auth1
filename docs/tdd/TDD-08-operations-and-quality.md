@@ -382,7 +382,7 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 | `auth1_rate_limited_total` | counter | `rule` |
 | `auth1_rate_limiter_errors_total` | counter | — |
 | `auth1_sms_sent_total` | counter | —. SMS messages the delivery adapter accepted |
-| `auth1_sms_budget_remaining` | gauge | —. What is left of this hour's SMS budget, read every 15 s; absent without an SMS method |
+| `auth1_sms_budget_remaining` | gauge | —. What is left of this hour's SMS budget, read every 15 s; absent with `sms_budget_per_hour: 0` |
 | `auth1_jwks_keys` | gauge | `state` |
 | `auth1_job_last_success_timestamp` | gauge | `job` |
 
