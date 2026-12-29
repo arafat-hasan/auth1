@@ -163,6 +163,10 @@ type refreshCall struct {
 	hash   []byte
 	out    Refreshed
 	answer error // a refusal, returned after the transaction
+	// client is the session's, empty while no session is known; result is what an answered refresh
+	// counts as, RefreshInvalid unless set.
+	client string
+	result RefreshLabel
 }
 
 // Refresh rotates cmd's token (TDD-04 §3). A refusal that revokes the session commits the
@@ -173,13 +177,18 @@ func (r *Refresh) Refresh(ctx context.Context, cmd RefreshCommand) (Refreshed, e
 		return Refreshed{}, sessionInvalid()
 	}
 	h := sha256.Sum256(cmd.Token)
-	c := &refreshCall{cmd: cmd, hash: h[:]}
+	c := &refreshCall{cmd: cmd, hash: h[:], result: RefreshInvalid}
 	err := r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error { return r.run(ctx, c) })
 	switch {
 	case c.answer != nil && (err == nil || errors.Is(err, errRefused)):
-		return Refreshed{}, c.answer
 	case err != nil:
-		return Refreshed{}, fmt.Errorf("%s: %w", op, err)
+		return Refreshed{}, fmt.Errorf("%s: %w", op, err) // no outcome
+	}
+	if c.client != "" {
+		r.d.Metrics.Refresh(ctx, c.client, c.result)
+	}
+	if c.answer != nil {
+		return Refreshed{}, c.answer
 	}
 	return c.out, nil
 }
@@ -199,6 +208,7 @@ func (r *Refresh) run(ctx context.Context, c *refreshCall) error {
 	} else if err != nil {
 		return err
 	}
+	c.client = s.ClientID
 	if !s.Live {
 		return c.refuse(sessionInvalid())
 	}
@@ -241,6 +251,7 @@ func (r *Refresh) run(ctx context.Context, c *refreshCall) error {
 	} else if !rotated {
 		return errors.New("a current token did not rotate under the session lock")
 	}
+	c.result = RefreshOK
 	return r.issue(c, s, cl, a, names, successor)
 }
 
@@ -256,6 +267,7 @@ func (r *Refresh) rotated(ctx context.Context, c *refreshCall, tok session.Token
 			return err
 		}
 		if found {
+			c.result = RefreshGrace
 			return r.issue(c, s, cl, a, roles, successor)
 		}
 	}
@@ -267,7 +279,7 @@ func (r *Refresh) rotated(ctx context.Context, c *refreshCall, tok session.Token
 		Details: map[string]any{"session_id": s.ID.String()}}); err != nil {
 		return err
 	}
-	c.answer = sessionInvalid()
+	c.answer, c.result = sessionInvalid(), RefreshReuse
 	return nil
 }
 
