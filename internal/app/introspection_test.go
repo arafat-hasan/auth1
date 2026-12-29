@@ -228,6 +228,9 @@ func TestIntrospectFaults(t *testing.T) {
 		e.store.err = errors.New("connection refused")
 		_, err := e.in.Introspect(t.Context(), introCaller, introToken)
 		wantCode(t, err, domain.CodeUnavailable)
+		if de := new(domain.Error); !errors.As(err, &de) || de.RetryAfter != time.Second {
+			t.Errorf("%v; want a retry after 1s", err)
+		}
 		logs := e.logs.String()
 		if !strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, `"caller":"`+introCaller.ID+`"`) {
 			t.Errorf("a store failure is not logged at error with its caller:\n%s", logs)

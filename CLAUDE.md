@@ -107,7 +107,11 @@ VALIDATION_FAILED` (`413` for a body found over the limit while decoding; `probl
 `tools/go.mod` (`go -C tools tool …`).
 
 PostgreSQL (TDD-01 §4, §6): `postgres.Open` builds the bun pool on pgx from `database.dsn_file`
-(read at start-up, never logged; outside `development` it refuses a DSN without TLS);
+(read at start-up, never logged; outside `development` it refuses a DSN without TLS). It is a
+`pgxpool` under `database/sql`, so its settings are the pgxpool's (not `SetMaxOpenConns`), and every
+wait for a connection, in a transaction or not, ends after `database.acquire_timeout` with
+`UNAVAILABLE`, `Retry-After: 1` (R-5); code that answers a store failure with an error of its own
+gives it a `RetryAfter` too;
 `postgres.OpenProbe` builds the one-connection pool that the `/readyz` check pings.
 `internal/app.UnitOfWork` is the transaction port; `postgres.UnitOfWork` runs one `READ COMMITTED`
 transaction, a nested `Do` joins it, and an acquire timeout or a connection lost before
@@ -317,6 +321,29 @@ middleware installed by the router for every request via `server.Options.ClientI
 `TestMain`; `NewServer` with `Stop`/`Start`, which does not). The Docker gate and the restart proxy
 of pgtest and redistest live in `internal/testing/dockertest`.
 
+SMS budget (L-13, TDD-07 §6): `app.SMSBudget` (`postgres.SMSBudget` on `sms_budget`, one row an hour)
+has `Take`, in the transaction that writes the message, and `Left`, which locks nothing. Only
+`Challenges.SendBatch` and `Notices` call `Take`, and both need the budget. **It is the last lock of a
+transaction** (G-5): after it `GetForUpdate` and `SendCounts` return `ErrLockOrder`, so send notices
+after every message of a challenge. Over budget a send is `app.ErrSMSBudgetSpent` (`UNAVAILABLE`,
+`RetryAfter` to the next hour): test a refused send with `refusedSend(err)`, never by its codes alone,
+and roll the step back, registration and `Accept` included. A notice is skipped (`NoticeOverBudget`)
+and the caller's audit gets `notice_skipped` or `recovery_code_notice_skipped`. The notice of a used
+recovery code is `SecondFactor.NotifyUsed(ctx, a, passed)`, called after the operation's own sends:
+`Reauthentication.Do` and `SignIn.Complete` do it; any other caller of `Verify` must. What sends an SMS
+without telling whether an account exists (`RequestOTP`, `RequestResume`) calls
+`Challenges.SMSAvailable` before any lookup; a budget spent after that answers the usual `202`, audited
+`skipped: sms_budget`. The delivery relay records `auth1_sms_sent_total` and
+`auth1_sms_budget_remaining`. Tests: `mfaEnv.leaveSMS(t, n)` and `e.sms.stale`
+(`internal/app/smsbudget_pg_test.go`), `fakes.NewSMSBudget(n)`. `cmd/auth1/limits_test.go` reaches every limit
+L-1…L-15 at its default through the API (`limitServer.post` with a client address of its own; a new
+limit goes there), and `overload_test.go` has T-36 and R-5.
+
+Bot defence (TDD-07 §9): `app.BotDefence.Allow(ctx, BotCheck)`, whose only adapter is
+`botdefence.AllowAll`; `checkBot` runs in registration start, `RequestResume`, `Recovery.Request` and
+`RequestOTP` after their first per-IP limits and before any lookup; a refusal is an audited
+`RATE_LIMITED`. `BotCheck` never carries the identifier. Tests use `fakes.BotDefence` (`Refuse`).
+
 Registration (TDD-02 §2.4, §3): `app.Challenges` (`NewChallenges` refuses unusable
 `ChallengeRules`) opens a `verify_identifier` challenge (`OpenVerification`: an OTP stored as
 `MAC.OTP`, or a link token stored as its SHA-256) and sends it (`Send`: `SendCounts` takes the
@@ -385,8 +412,8 @@ and `account`, which activates a registered account and grants `user` in SQL unt
 OTP sign-in (TDD-02 §5.2, SDD D-17): `app.SignIn` also has `RequestOTP` (`POST /v1/sessions/otp`) and
 `VerifyOTP` (`/otp/verify`), in `internal/app/signin_otp.go`, for clients whose `SignInClient.OTP`
 (the `otp_channel`, set only when `otp` is in `first_factors`) is the identifier type's `Channel()`;
-others are `VALIDATION_FAILED` before any lookup. After L-2 and L-8 (both `429`; WP-80's SMS budget and
-bot defence belong there, before the lookup) `RequestOTP` always answers a handle and now +
+others are `VALIDATION_FAILED` before any lookup. After L-2, L-8, bot defence (all `429`) and, by
+SMS, the budget (`503`) `RequestOTP` always answers a handle and now +
 `otp.ttl`: what sends nothing (no such identifier, status, roles, L-7 or L-9) takes the address lock
 all the same (`SendBatch` with none; a value that does not normalise takes no lock), writes nothing
 but its audit (`sign_in.otp_request`, `skipped`;
@@ -413,7 +440,7 @@ match returned; `FuzzMatch`) and `NormaliseRecoveryCode`. `app.SecondFactor` (`N
 `newSecondFactor` in `cmd/auth1/signin.go` from `mfa.*` and `rate_limits.factor_failures`; also
 for WP-54/60/61) has `Limited` (L-11, checked on an unlocked read and again under the lock),
 `Verify` (in the caller's transaction under the account lock: `AcceptTOTPStep`, I-19, or
-`UseRecoveryCode`, I-18, plus the `notice_recovery_codes` notice), `Fail` and `Answer` (past
+`UseRecoveryCode`, I-18; then `NotifyUsed`, SMS budget above), `Fail` and `Answer` (past
 L-11, `Retry-After` is the rest of the window `Fail` reports in `Since`). A wrong code rolls the
 verifying transaction back; `Fail` then counts `Accounts.FailFactor` (a transaction, no account
 lock, no `version` move) and `Flows.FailAttempt` (one conditional statement; at
@@ -497,7 +524,9 @@ service audience, `sub` = `client_id`, `scope`), signed before the `jti` is reco
 failure leaves the assertion usable; `tokens.Validator.ValidateService` fills
 `caller.TokenVerifier` (`serviceTokens`) and accepts only that audience and exact claim set, while
 `Validate` refuses a service token, so neither kind passes for the other (`config.Validate` keeps
-the service audience apart from user tokens'). L-15 (per client) is WP-80's; the purge job
+the service audience apart from user tokens'). L-15 counts a client once its assertion
+has verified, before the `jti` is recorded; past it `clientcreds.Error.RetryAfter` is set and the answer
+is `429` with `Retry-After` and `invalid_client`. The purge job
 deletes expired `client_assertions`. Tests mint assertions with `internal/testing/assertiontest`
 (`NewClient(t, id, "RS256"|"ES256")`, `JWKS`, `Public`, `Mint` with `Claims`, `Header`, `SignedBy`,
 `Unsigned`, `HMAC`); `startCCServer` in `cmd/auth1` runs `serve` with a client.

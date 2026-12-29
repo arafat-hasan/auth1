@@ -18,11 +18,16 @@ import (
 
 const otpOrigin = "https://sms.example.com"
 
-// withOTPClients adds sms and sms-secure (codes by SMS, MFA optional and required) and mail (codes
-// by email).
+// withOTPClients adds the secure client and addOTPClients'.
 func withOTPClients(t *testing.T, cfg string) string {
 	t.Helper()
-	cfg = withSecureClient(t, cfg)
+	return addOTPClients(t, withSecureClient(t, cfg))
+}
+
+// addOTPClients adds sms and sms-secure (codes by SMS, MFA optional and required) and mail (codes
+// by email).
+func addOTPClients(t *testing.T, cfg string) string {
+	t.Helper()
 	var clients strings.Builder
 	for _, c := range []struct{ id, channel, mfa, origin string }{
 		{"sms", "sms", "optional", otpOrigin}, {"sms-secure", "sms", "required", "https://sms-secure.example.com"},
