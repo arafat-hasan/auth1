@@ -179,7 +179,7 @@ func (r *Registration) resumeChallenge(ctx context.Context, l locked, id account
 		if c.End(r.d.Clock.Now()) == flow.EndOpen {
 			return c, false, nil
 		}
-		if _, err := r.d.Flows.CloseChallenge(ctx, c.ID, false); err != nil {
+		if err := r.d.Challenges.expire(ctx, c); err != nil {
 			return flow.ChallengeRecord{}, false, err
 		}
 	}
@@ -367,10 +367,10 @@ func (r *Registration) VerifyResume(ctx context.Context, cmd VerifyResume) (Flow
 					continue
 				}
 			}
-			if attempts >= ch.MaxAttempts {
-				if _, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false); err != nil {
-					return err
-				}
+			if attempts < ch.MaxAttempts {
+				r.d.Challenges.counted(ctx, ch.Purpose, ChallengeWrong)
+			} else if err := r.d.Challenges.exhaust(ctx, ch); err != nil {
+				return err
 			}
 		}
 		if pick < 0 {
@@ -444,7 +444,7 @@ func (r *Registration) failCandidates(ctx context.Context, e AuditEntry, op stri
 // (ch stays consumed), or IDENTIFIER_TAKEN when another account holds the value verified (ch stays
 // consumed); each commits, and the handle is not replaced. err is a failure of the stores.
 func (r *Registration) resumeFlow(ctx context.Context, l locked, id account.Identifier, ch flow.ChallengeRecord) (FlowResumed, error, error) {
-	ok, err := r.d.Flows.CloseChallenge(ctx, ch.ID, true)
+	ok, err := r.d.Challenges.consume(ctx, ch)
 	if err != nil {
 		return FlowResumed{}, nil, err
 	}

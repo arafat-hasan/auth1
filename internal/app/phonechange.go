@@ -155,7 +155,7 @@ func (c *IdentifierChange) VerifyPhone(ctx context.Context, cur CurrentSession, 
 			answer = refusal
 			return errRefused
 		}
-		if try, err = tryOTP(ctx, c.d.Flows, c.d.MAC, ch, cmd.Code, c.d.Clock.Now()); err != nil {
+		if try, err = c.d.Challenges.tryOTP(ctx, ch, cmd.Code, c.d.Clock.Now()); err != nil {
 			return err
 		}
 		if try.closed {
@@ -231,7 +231,7 @@ func (c *IdentifierChange) ResendPhone(ctx context.Context, cur CurrentSession, 
 		}
 		if decision.Outcome == flow.NewChallenge {
 			if ch.ClosedAt == nil {
-				if _, err := c.d.Flows.CloseChallenge(ctx, ch.ID, false); err != nil {
+				if err := c.d.Challenges.expire(ctx, ch); err != nil {
 					return err
 				}
 			}

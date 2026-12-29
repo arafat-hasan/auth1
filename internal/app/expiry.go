@@ -76,17 +76,17 @@ func NewFlowExpiry(d FlowExpiryDeps, batch int) (*FlowExpiry, error) {
 	return &FlowExpiry{d: d, batch: batch}, nil
 }
 
-// Run expires what has expired, in batches, until none is left: first each pending account whose
-// registration or invitation expired, one transaction each; then the other expired flows; then
-// the expired challenges of open flows. An account that fails is logged and left for the next
+// Run expires what has expired, in batches, until none is left: first the expired challenges, so that
+// each is counted by its purpose whatever becomes of its flow; then each pending account whose
+// registration or invitation expired, one transaction each; then the other expired flows. An account that fails is logged and left for the next
 // run, and the others go on; Run then returns an error, so the run does not count as a success.
 func (e *FlowExpiry) Run(ctx context.Context) error {
-	errs := []error{e.expirePending(ctx)}
+	errs := []error{drain(ctx, e.batch, e.closeChallenges)}
 	if ctx.Err() == nil {
-		errs = append(errs, drain(ctx, e.batch, e.d.Expiring.CloseExpired))
+		errs = append(errs, e.expirePending(ctx))
 	}
 	if ctx.Err() == nil {
-		errs = append(errs, drain(ctx, e.batch, e.d.Expiring.CloseExpiredChallenges))
+		errs = append(errs, drain(ctx, e.batch, e.d.Expiring.CloseExpired))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("flow expiry: %w", err)
@@ -204,6 +204,17 @@ func (e *FlowExpiry) expire(ctx context.Context, f flow.Flow) (bool, error) {
 		return false, fmt.Errorf("expire flow %s: %w", f.ID, err)
 	}
 	return true, nil
+}
+
+// closeChallenges closes up to limit expired challenges, counts them and returns how many.
+func (e *FlowExpiry) closeChallenges(ctx context.Context, limit int) (int, error) {
+	closed, err := e.d.Expiring.CloseExpiredChallenges(ctx, limit)
+	total := 0
+	for p, n := range closed {
+		e.d.Metrics.Challenge(ctx, p, ChallengeExpired, n)
+		total += n
+	}
+	return total, err
 }
 
 // drain calls closeBatch until it closes fewer than batch rows.

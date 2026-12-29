@@ -344,7 +344,7 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 		if i < 0 || chs[i].IdentifierID == nil {
 			return errors.New("a sign_in flow at first_factor has no sign_in challenge")
 		}
-		try, err := tryOTP(ctx, s.d.Flows, s.d.MAC, chs[i], cmd.Code, s.d.Clock.Now())
+		try, err := s.d.Challenges.tryOTP(ctx, chs[i], cmd.Code, s.d.Clock.Now())
 		if err != nil {
 			return err
 		}

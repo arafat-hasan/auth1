@@ -562,11 +562,12 @@ func (r *Registration) VerifyCode(ctx context.Context, cmd VerifyRegistrationCod
 		}
 		switch v.Outcome {
 		case flow.Wrong:
+			r.d.Challenges.counted(ctx, ch.Purpose, ChallengeWrong)
 			left := ch.MaxAttempts - attempts
 			answer = &domain.Error{Code: domain.CodeCodeInvalid, Detail: "the code is wrong", AttemptsLeft: &left}
 			return nil // commit: the try counts
 		case flow.Exhausted:
-			if _, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false); err != nil {
+			if err := r.d.Challenges.exhaust(ctx, ch); err != nil {
 				return err
 			}
 			answer = challengeClosed()
@@ -591,7 +592,7 @@ func (r *Registration) VerifyCode(ctx context.Context, cmd VerifyRegistrationCod
 // commit, the challenge staying consumed for the latter. err is a failure of the stores, which
 // rolls the step back.
 func (r *Registration) verified(ctx context.Context, l locked, id account.Identifier, ch flow.ChallengeRecord) (pending []string, answer, err error) {
-	ok, err := r.d.Flows.CloseChallenge(ctx, ch.ID, true)
+	ok, err := r.d.Challenges.consume(ctx, ch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -656,7 +657,7 @@ func (r *Registration) Resend(ctx context.Context, cmd ResendRegistration) error
 		case flow.Reuse:
 		case flow.NewChallenge:
 			if ch.ClosedAt == nil {
-				if _, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false); err != nil {
+				if err := r.d.Challenges.expire(ctx, ch); err != nil {
 					return err
 				}
 			}

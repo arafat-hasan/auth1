@@ -492,7 +492,7 @@ func (i *Invitations) accept(ctx context.Context, l locked, cmd AcceptInvitation
 	if err := d.Flows.ReplaceHandle(ctx, l.flow.ID, h[:]); err != nil {
 		return nil, nil, err
 	}
-	if closed, err := d.Flows.CloseChallenge(ctx, ch.ID, true); err != nil {
+	if closed, err := d.Challenges.consume(ctx, ch); err != nil {
 		return nil, nil, err
 	} else if !closed {
 		return nil, challengeClosed(), nil

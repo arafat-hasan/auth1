@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/google/uuid"
@@ -254,8 +255,8 @@ func TestCloseExpiredChallenges(t *testing.T) {
 	e.openChallenges(t, f, live)
 
 	n, err := e.flows.CloseExpiredChallenges(t.Context(), 10)
-	if err != nil || n != 1 {
-		t.Fatalf("CloseExpiredChallenges = %d, %v; want 1", n, err)
+	if err != nil || !maps.Equal(n, map[flow.Purpose]int{flow.PurposeVerifyIdentifier: 1}) {
+		t.Fatalf("CloseExpiredChallenges = %v, %v; want 1 verify_identifier", n, err)
 	}
 	if open, secrets := e.openSecrets(t, f.ID); open != 1 || secrets != 1 {
 		t.Errorf("challenges open %d, with secrets %d; want the live one only (I-5)", open, secrets)
@@ -269,7 +270,7 @@ func TestCloseExpiredChallenges(t *testing.T) {
 	if cancelled, completed, _, _ := e.flowCols(t, f.ID); cancelled || completed {
 		t.Error("the flow closed with its challenge")
 	}
-	if n, err := e.flows.CloseExpiredChallenges(t.Context(), 10); err != nil || n != 0 {
-		t.Fatalf("again = %d, %v; want 0", n, err)
+	if n, err := e.flows.CloseExpiredChallenges(t.Context(), 10); err != nil || len(n) != 0 {
+		t.Fatalf("again = %v, %v; want none", n, err)
 	}
 }

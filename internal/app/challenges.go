@@ -347,6 +347,38 @@ func (c *Challenges) SendAll(ctx context.Context, out []Addressed) error {
 	return nil
 }
 
+// counted counts one outcome of a challenge of purpose p (auth1_challenges_total), once the
+// transaction ctx is in has committed.
+func (c *Challenges) counted(ctx context.Context, p flow.Purpose, result ChallengeLabel) {
+	AfterCommit(ctx, func() { c.count.Challenge(ctx, p, result, 1) })
+}
+
+// consume closes the locked challenge ch as passed and counts it; false when it had closed already.
+func (c *Challenges) consume(ctx context.Context, ch flow.ChallengeRecord) (bool, error) {
+	return c.close(ctx, ch, true, ChallengeVerified)
+}
+
+// exhaust closes the locked challenge ch, whose last try was wrong, and counts it.
+func (c *Challenges) exhaust(ctx context.Context, ch flow.ChallengeRecord) error {
+	_, err := c.close(ctx, ch, false, ChallengeExhausted)
+	return err
+}
+
+// expire closes the locked challenge ch, which is past its expiry, and counts it; one closed
+// already stays as it is.
+func (c *Challenges) expire(ctx context.Context, ch flow.ChallengeRecord) error {
+	_, err := c.close(ctx, ch, false, ChallengeExpired)
+	return err
+}
+
+func (c *Challenges) close(ctx context.Context, ch flow.ChallengeRecord, consumed bool, result ChallengeLabel) (bool, error) {
+	ok, err := c.flows.CloseChallenge(ctx, ch.ID, consumed)
+	if err == nil && ok {
+		c.counted(ctx, ch.Purpose, result)
+	}
+	return ok, err
+}
+
 // send counts one send of o's challenge and writes its delivery request.
 func (c *Challenges) send(ctx context.Context, o Outgoing, channel message.Channel) error {
 	ch := o.Challenge
@@ -396,5 +428,6 @@ func (c *Challenges) send(ctx context.Context, o Outgoing, channel message.Chann
 	if err := c.out.Delivery(ctx, o.Account.ID, req); err != nil {
 		return fmt.Errorf("send challenge: %w", err)
 	}
+	c.counted(ctx, ch.Purpose, ChallengeSent)
 	return nil
 }

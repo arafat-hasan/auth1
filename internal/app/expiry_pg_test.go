@@ -226,7 +226,7 @@ func (e *expiryEnv) events(t *testing.T, id uuid.UUID) int {
 	return e.count(t, "SELECT count(*) FROM outbox WHERE destination = 'event' AND subject = ?", id)
 }
 
-// TestFlowExpiryReleasesPendingAccount checks TDD-02 §2.5 step 1 on one abandoned registration:
+// TestFlowExpiryReleasesPendingAccount checks TDD-02 §2.5 step 2 on one abandoned registration:
 // I-12 (no current identifier) and I-5 (no secret in a closed challenge), the event and the audit.
 func TestFlowExpiryReleasesPendingAccount(t *testing.T) {
 	t.Parallel()
@@ -465,7 +465,7 @@ func TestNewFlowExpiryRefusesMissing(t *testing.T) {
 	}
 }
 
-// TestFlowExpiryReleasesInvitedAccount checks TDD-02 §2.5 step 1 for an invitation: I-12, and the
+// TestFlowExpiryReleasesInvitedAccount checks TDD-02 §2.5 step 2 for an invitation: I-12, and the
 // event's client_id "invitation".
 func TestFlowExpiryReleasesInvitedAccount(t *testing.T) {
 	t.Parallel()

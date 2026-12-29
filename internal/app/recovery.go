@@ -667,7 +667,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 				return errResetSkip
 			}
 		}
-		if ok, err := r.d.Flows.CloseChallenge(ctx, link.ID, true); err != nil {
+		if ok, err := r.d.Challenges.consume(ctx, link); err != nil {
 			return err
 		} else if !ok {
 			answer = challengeClosed()
@@ -809,7 +809,7 @@ func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.Challen
 			answer = challengeClosed()
 			return errResetSkip
 		}
-		if try, err = tryOTP(ctx, r.d.Flows, r.d.MAC, ch, code, r.d.Clock.Now()); err != nil {
+		if try, err = r.d.Challenges.tryOTP(ctx, ch, code, r.d.Clock.Now()); err != nil {
 			return err
 		}
 		if try.closed {

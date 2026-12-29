@@ -22,13 +22,13 @@ type otpTry struct {
 // its outcome, consumes the challenge on the right code and closes it on the last wrong one. The
 // caller commits a wrong try (I-4), then counts one that TDD-02 §2.2 step 4 puts in L-11 with
 // SecondFactor.wrongOTP; a sign-in code's is not.
-func tryOTP(ctx context.Context, flows Flows, mac MAC, ch flow.ChallengeRecord, code flow.Secret, now time.Time) (otpTry, error) {
-	matched := subtle.ConstantTimeCompare(mac.OTP(ch.ID, code), ch.SecretMAC) == 1
+func (c *Challenges) tryOTP(ctx context.Context, ch flow.ChallengeRecord, code flow.Secret, now time.Time) (otpTry, error) {
+	matched := subtle.ConstantTimeCompare(c.mac.OTP(ch.ID, code), ch.SecretMAC) == 1
 	v := flow.Verify(ch.Challenge, matched, now)
 	if v.Outcome == flow.Closed {
 		return otpTry{closed: true}, nil
 	}
-	attempts, ok, err := flows.Attempt(ctx, ch.ID)
+	attempts, ok, err := c.flows.Attempt(ctx, ch.ID)
 	if err != nil {
 		return otpTry{}, err
 	}
@@ -37,12 +37,12 @@ func tryOTP(ctx context.Context, flows Flows, mac MAC, ch flow.ChallengeRecord, 
 	}
 	switch v.Outcome {
 	case flow.Wrong:
+		c.counted(ctx, ch.Purpose, ChallengeWrong)
 		return otpTry{wrong: true, left: ch.MaxAttempts - attempts}, nil
 	case flow.Exhausted:
-		_, err := flows.CloseChallenge(ctx, ch.ID, false)
-		return otpTry{wrong: true}, err
+		return otpTry{wrong: true}, c.exhaust(ctx, ch)
 	}
-	ok, err = flows.CloseChallenge(ctx, ch.ID, true)
+	ok, err = c.consume(ctx, ch)
 	return otpTry{closed: !ok}, err
 }
 

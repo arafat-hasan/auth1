@@ -10,7 +10,7 @@ import (
 )
 
 // expiredPendingRegistration is the condition of a registration or invitation flow of a pending
-// account (TDD-02 §2.5 step 1), on flows f.
+// account (TDD-02 §2.5 step 2), on flows f.
 const expiredPendingRegistration = `f.kind IN ('registration', 'invitation')
 	AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = f.account_id AND a.status = 'pending')`
 
@@ -85,20 +85,34 @@ func (r *Flows) CloseExpired(ctx context.Context, limit int) (int, error) {
 }
 
 // CloseExpiredChallenges implements app.ExpiringFlows.
-func (r *Flows) CloseExpiredChallenges(ctx context.Context, limit int) (int, error) {
-	res, err := Conn(ctx, r.db).ExecContext(ctx, `
-		UPDATE challenges SET closed_at = now(), secret = NULL
-		WHERE id IN (
-			SELECT id FROM challenges
-			WHERE closed_at IS NULL AND expires_at <= now()
-			ORDER BY expires_at, id LIMIT ?
-			FOR UPDATE SKIP LOCKED)`, limit)
+func (r *Flows) CloseExpiredChallenges(ctx context.Context, limit int) (map[flow.Purpose]int, error) {
+	rows, err := Conn(ctx, r.db).QueryContext(ctx, `
+		WITH c AS (
+			UPDATE challenges SET closed_at = now(), secret = NULL
+			WHERE id IN (
+				SELECT id FROM challenges
+				WHERE closed_at IS NULL AND expires_at <= now()
+				ORDER BY expires_at, id LIMIT ?
+				FOR UPDATE SKIP LOCKED)
+			RETURNING purpose)
+		SELECT purpose, count(*) FROM c GROUP BY purpose`, limit)
 	if err != nil {
-		return 0, fmt.Errorf("close expired challenges: %w", err)
+		return nil, fmt.Errorf("close expired challenges: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("close expired challenges: %w", err)
+	defer func() { _ = rows.Close() }()
+	closed := map[flow.Purpose]int{}
+	for rows.Next() {
+		var (
+			p string
+			n int
+		)
+		if err := rows.Scan(&p, &n); err != nil {
+			return nil, fmt.Errorf("close expired challenges: %w", err)
+		}
+		closed[flow.Purpose(p)] = n
 	}
-	return int(n), nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("close expired challenges: %w", err)
+	}
+	return closed, nil
 }
