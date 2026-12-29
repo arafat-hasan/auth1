@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -273,4 +274,25 @@ func TestCloseExpiredChallenges(t *testing.T) {
 	if n, err := e.flows.CloseExpiredChallenges(t.Context(), 10); err != nil || len(n) != 0 {
 		t.Fatalf("again = %v, %v; want none", n, err)
 	}
+}
+
+// TestOldestExpired: how long ago the oldest flow still open expired, for auth1_expired_flow_age_seconds.
+func TestOldestExpired(t *testing.T) {
+	t.Parallel()
+	e := flowsDB(t)
+	want := func(what string, low, high time.Duration) {
+		t.Helper()
+		if got, err := e.flows.OldestExpired(t.Context()); err != nil || got < low || got > high {
+			t.Errorf("%s: %v, %v; want %v to %v", what, got, err, low, high)
+		}
+	}
+	want("no flow", 0, 0)
+	e.openFlow(t, flow.KindRegistration)
+	want("a live flow", 0, 0)
+	older, newer := e.openFlow(t, flow.KindRegistration), e.openFlow(t, flow.KindSignIn)
+	e.expire(t, older.ID, 7200)
+	e.expire(t, newer.ID, 60)
+	want("two expired", 2*time.Hour, 2*time.Hour+time.Minute)
+	e.exec(t, "UPDATE flows SET cancelled_at = now(), close_reason = 'expired' WHERE id = ?", older.ID)
+	want("the older closed", time.Minute, 2*time.Minute)
 }

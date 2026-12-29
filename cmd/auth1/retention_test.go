@@ -97,7 +97,7 @@ func TestServeRetentionJobs(t *testing.T) {
 		_, metrics := get(t, s.metrics+"/metrics")
 		var missing []string
 		for _, job := range []string{"purge", "audit-detail-clearing", "audit-partitions"} {
-			if !strings.Contains(metrics, `auth1_job_last_success_timestamp{job="`+job+`"`) {
+			if !strings.Contains(metrics, `auth1_job_last_success_timestamp{job_name="`+job+`"`) {
 				missing = append(missing, job)
 			}
 		}

@@ -62,6 +62,6 @@ func (b *SMSBudget) Left(ctx context.Context) (app.SMSLeft, error) {
 	if err != nil {
 		return app.SMSLeft{}, fmt.Errorf("read sms budget: %w", err)
 	}
-	l.Reset = time.Duration(reset) * time.Microsecond
+	l.Limit, l.Reset = b.limit, time.Duration(reset)*time.Microsecond
 	return l, nil
 }

@@ -121,7 +121,7 @@ func TestHTTPDurationBuckets(t *testing.T) {
 	h.Record(context.Background(), 0.02)
 
 	lines := sampleLines(scrape(t, tel), "http_server_request_duration_seconds_bucket")
-	want := map[string]string{`le="0.005"`: " 0", `le="0.01"`: " 0", `le="0.025"`: " 1", `le="10"`: " 1"}
+	want := map[string]string{`le="0.005"`: " 0", `le="0.01"`: " 0", `le="0.025"`: " 1", `le="0.2"`: " 1", `le="0.3"`: " 1", `le="0.5"`: " 1", `le="10"`: " 1"}
 	for le, value := range want {
 		found := false
 		for _, l := range lines {
@@ -133,8 +133,8 @@ func TestHTTPDurationBuckets(t *testing.T) {
 			t.Errorf("no bucket %s with value%s in %q", le, value, lines)
 		}
 	}
-	if len(lines) != 15 { // 14 boundaries and +Inf
-		t.Errorf("%d buckets, want 15: %q", len(lines), lines)
+	if len(lines) != 17 { // 16 boundaries and +Inf
+		t.Errorf("%d buckets, want 17: %q", len(lines), lines)
 	}
 }
 

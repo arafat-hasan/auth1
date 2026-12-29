@@ -17,13 +17,14 @@ const SMSBudgetReset = 20 * time.Minute
 // the caller rolls back. It is safe for concurrent use.
 type SMSBudget struct {
 	mu    sync.Mutex
+	limit int
 	left  int
 	taken int
 	err   error
 }
 
 // NewSMSBudget returns a budget of n messages.
-func NewSMSBudget(n int) *SMSBudget { return &SMSBudget{left: n} }
+func NewSMSBudget(n int) *SMSBudget { return &SMSBudget{limit: n, left: n} }
 
 // Set makes n what is left.
 func (b *SMSBudget) Set(n int) {
@@ -63,5 +64,5 @@ func (b *SMSBudget) Take(_ context.Context, n int) (app.SMSGrant, error) {
 func (b *SMSBudget) Left(context.Context) (app.SMSLeft, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return app.SMSLeft{Left: b.left, Reset: SMSBudgetReset}, b.err
+	return app.SMSLeft{Left: b.left, Limit: b.limit, Reset: SMSBudgetReset}, b.err
 }

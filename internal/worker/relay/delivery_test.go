@@ -404,13 +404,13 @@ func TestDeliveriesRecordsMetrics(t *testing.T) {
 
 // smsMetrics collects the relay's SMS metrics: the messages sent, and the budget left, -1 when it
 // was not recorded.
-func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left float64) {
+func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left, limit float64) {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &rm); err != nil {
 		t.Fatal(err)
 	}
-	left = -1
+	left, limit = -1, -1
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			switch d := m.Data.(type) {
@@ -420,20 +420,31 @@ func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left 
 				}
 			case metricdata.Gauge[float64]:
 				for _, dp := range d.DataPoints {
-					left = dp.Value
+					if m.Name == "auth1_sms_budget_limit" {
+						limit = dp.Value
+					} else {
+						left = dp.Value
+					}
 				}
 			}
 		}
 	}
-	return sent, left
+	return sent, left, limit
+}
+
+// smsBudget is an hour's budget of limit messages with left of them left.
+func smsBudget(left, limit int) *fakes.SMSBudget {
+	b := fakes.NewSMSBudget(limit)
+	b.Set(left)
+	return b
 }
 
 // TestDeliveriesSMSMetrics (TDD-08 §5.2): an SMS counts once the adapter has accepted it, an email or
-// any other outcome does not; what is left of the budget is read with the backlog, and a deployment
-// without a budget records none.
+// any other outcome does not; what is left of the budget, and the whole of it, are read with the backlog, and a deployment
+// without a budget records neither.
 func TestDeliveriesSMSMetrics(t *testing.T) {
 	t.Parallel()
-	for _, budget := range []*fakes.SMSBudget{fakes.NewSMSBudget(17), nil} {
+	for _, budget := range []*fakes.SMSBudget{smsBudget(17, 20), nil} {
 		var rows []app.ClaimedDelivery
 		for i, c := range []struct{ channel, result string }{
 			{"sms", "sent"}, {"sms", "sent"}, {"email", "sent"}, {"sms", "retry"}, {"sms", "dropped"}, {"sms", "parked"},
@@ -457,6 +468,9 @@ func TestDeliveriesSMSMetrics(t *testing.T) {
 		if opt.SMSLeft, err = meter.Float64Gauge("auth1_sms_budget_remaining"); err != nil {
 			t.Fatal(err)
 		}
+		if opt.SMSLimit, err = meter.Float64Gauge("auth1_sms_budget_limit"); err != nil {
+			t.Fatal(err)
+		}
 		want := -1.0
 		if budget != nil {
 			opt.SMSBudget, want = budget, 17
@@ -466,8 +480,9 @@ func TestDeliveriesSMSMetrics(t *testing.T) {
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}
-		if sent, left := smsMetrics(t, reader); sent != 2 || left != want {
-			t.Errorf("budget %v: %d sent, %v left; want 2 and %v", budget != nil, sent, left, want)
+		sent, left, limit := smsMetrics(t, reader)
+		if wantLimit := map[bool]float64{true: 20, false: -1}[budget != nil]; sent != 2 || left != want || limit != wantLimit {
+			t.Errorf("budget %v: %d sent, %v left of %v; want 2, %v and %v", budget != nil, sent, left, limit, want, wantLimit)
 		}
 	}
 }

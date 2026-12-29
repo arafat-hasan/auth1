@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
@@ -82,6 +83,18 @@ func (r *Flows) CloseExpired(ctx context.Context, limit int) (int, error) {
 		return 0, fmt.Errorf("close expired flows: %w", err)
 	}
 	return n, nil
+}
+
+// OldestExpired returns how long ago the oldest flow still open expired, by the database's clock; 0
+// without one. It locks nothing and reads one row of the index flows_open_expiry.
+func (r *Flows) OldestExpired(ctx context.Context) (time.Duration, error) {
+	var micros int64
+	err := Conn(ctx, r.db).QueryRowContext(ctx, `SELECT coalesce((SELECT greatest(0, extract(epoch FROM now() - f.expires_at) * 1000000)::bigint
+		FROM flows f WHERE `+flowOpen+` ORDER BY f.expires_at LIMIT 1), 0)`).Scan(&micros)
+	if err != nil {
+		return 0, fmt.Errorf("oldest expired flow: %w", err)
+	}
+	return time.Duration(micros) * time.Microsecond, nil
 }
 
 // CloseExpiredChallenges implements app.ExpiringFlows.

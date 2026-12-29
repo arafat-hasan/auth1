@@ -209,7 +209,7 @@ func (s *Scheduler) run(ctx context.Context, j Job, leading *atomic.Bool) bool {
 		s.o.Logger.LogAttrs(ctx, slog.LevelError, "job run failed", append(attrs, slog.String("error", err.Error()))...)
 		return false
 	}
-	s.o.LastSuccess.Record(ctx, float64(time.Now().Unix()), metric.WithAttributes(attribute.String("job", j.Name)))
+	s.o.LastSuccess.Record(ctx, float64(time.Now().Unix()), metric.WithAttributes(attribute.String("job_name", j.Name)))
 	s.o.Logger.LogAttrs(ctx, slog.LevelDebug, "job run", attrs...)
 	return true
 }

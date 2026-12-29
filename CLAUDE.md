@@ -301,7 +301,7 @@ each `jobs.Job{Name, Lock, Every, Run}` (`Lock` above 0) only on the instance th
 at start, then every `Every` (0: once, when first leading, retried with a growing wait until a run
 succeeds, for bootstrap); a run is never overlapped by its own next one (missed ticks drop), is
 cancelled when `Lead`, re-checked every `CheckEvery` (5 s) and bounded by it, says false or errs,
-and records `auth1_job_last_success_timestamp{job=<Name>}` when it returns nil with the lead held.
+and records `auth1_job_last_success_timestamp{job_name=<Name>}` when it returns nil with the lead held.
 The elector is `postgres.Leader`: session-level `pg_try_advisory_lock(postgres.JobLockClass,
 <Lock>)` on one pgx connection of its own per instance (so `max_conns` + 3 connections); a failed
 query (lost connection, ended ctx) or a held lock gone drops the connection and every lock, `Lead`
