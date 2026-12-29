@@ -121,6 +121,9 @@ func (r *Accounts) GetForUpdate(ctx context.Context, id uuid.UUID) (account.Acco
 	if len(t.sessions) > 0 {
 		return account.Account{}, fmt.Errorf("lock account after a session: %w", ErrLockOrder)
 	}
+	if t.smsBudget {
+		return account.Account{}, fmt.Errorf("lock account after the SMS budget: %w", ErrLockOrder)
+	}
 	a, err := r.get(ctx, id, " FOR UPDATE")
 	if err != nil {
 		return account.Account{}, err

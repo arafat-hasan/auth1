@@ -21,13 +21,17 @@ var errWindow = errors.New("postgres: limit window invalid")
 // SendCounts implements app.Flows (TDD-07 §5). The advisory lock, keyed on the blind index,
 // serialises the check-then-send of every transaction sending to the address, so the limit is
 // exact. It is taken after the account, flow and challenge locks and held to the end of the
-// transaction; a use case sending to several addresses checks them in one order, by type.
+// transaction; a use case sending to several addresses checks them in one order, by type,
+// and before it takes SMS from the hour's budget, whose lock comes last.
 // It counts the rows of challenge_sends, one per send, so each window counts exactly the sends
 // made within it, whenever their challenge was opened.
 func (r *Flows) SendCounts(ctx context.Context, targetType, value string, w app.SendWindows) (app.SendCounts, error) {
 	t := txFrom(ctx)
 	if t == nil {
 		return app.SendCounts{}, fmt.Errorf("count sends: %w", ErrNoTransaction)
+	}
+	if t.smsBudget {
+		return app.SendCounts{}, fmt.Errorf("count sends after the SMS budget: %w", ErrLockOrder)
 	}
 	if w.Short <= 0 || w.Short > w.Long {
 		return app.SendCounts{}, fmt.Errorf("count sends: %w", errWindow)

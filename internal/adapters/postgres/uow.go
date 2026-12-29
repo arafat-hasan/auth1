@@ -25,7 +25,7 @@ import (
 type txKey struct{}
 
 // txn is the transaction Do opened and the rows locked in it: accounts, and the flows,
-// challenges and sessions whose methods check the lock order (G-5). A use case runs on one
+// challenges, sessions and SMS budget whose methods check the lock order (G-5). A use case runs on one
 // goroutine, so txn has no lock of its own, as bun.Tx has none.
 type txn struct {
 	tx         bun.Tx
@@ -33,7 +33,8 @@ type txn struct {
 	flows      map[uuid.UUID]flow.Kind
 	challenges []uuid.UUID
 	sessions   []uuid.UUID
-	savepoints int // savepoints taken so far, which names the next one
+	smsBudget  bool // the hour's SMS budget is locked, after which no account and no address may be
+	savepoints int  // savepoints taken so far, which names the next one
 }
 
 // txnRecords is what a txn has recorded at a savepoint, restored when the savepoint rolls back.
@@ -42,11 +43,12 @@ type txnRecords struct {
 	flows      map[uuid.UUID]flow.Kind
 	challenges int
 	sessions   int
+	smsBudget  bool
 }
 
 // records returns a copy of what the transaction has recorded so far.
 func (t *txn) records() txnRecords {
-	r := txnRecords{flows: maps.Clone(t.flows), challenges: len(t.challenges), sessions: len(t.sessions)}
+	r := txnRecords{flows: maps.Clone(t.flows), challenges: len(t.challenges), sessions: len(t.sessions), smsBudget: t.smsBudget}
 	for _, a := range t.locked {
 		r.locked = append(r.locked, *a)
 	}
@@ -63,6 +65,7 @@ func (t *txn) restore(r txnRecords) {
 	t.flows = r.flows
 	t.challenges = t.challenges[:r.challenges]
 	t.sessions = t.sessions[:r.sessions]
+	t.smsBudget = r.smsBudget
 }
 
 // lockedAccount is an account locked in the transaction: the version read under the lock and the
