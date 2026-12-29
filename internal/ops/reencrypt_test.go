@@ -378,7 +378,7 @@ func TestReencryptLive(t *testing.T) {
 		wg.Go(func() {
 			for i := 0; ctx.Err() == nil; i++ {
 				id, name := ids[i%len(ids)], fmt.Sprintf("Name %d", i)
-				if err := e.rename(t.Context(), r, id, name); err != nil {
+				if err := e.rename(context.WithoutCancel(ctx), r, id, name); err != nil {
 					t.Errorf("a profile change failed beside the run: %v", err)
 					return
 				}
