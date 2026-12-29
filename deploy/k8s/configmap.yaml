@@ -18,7 +18,9 @@ data:
       environment: production
     http:
       issuer: https://id.example.com
-      trusted_proxies: [10.0.0.0/8] # the ingress; only its forwarding headers count
+      # The hops whose X-Forwarded-For counts: the ingress and, because it hands auth1 every request,
+      # the mesh's sidecar. Without the sidecar all users would share its address and its limits.
+      trusted_proxies: [10.0.0.0/8, 127.0.0.1/32, "::1/128"]
     clients:
       - id: web
         audience: example-web
@@ -46,4 +48,6 @@ data:
       callers:
         - identity: spiffe://cluster.local/ns/example/sa/notification
           scopes: [delivery:resolve]
+    # Rate-limit windows only. auth1 is ready without Redis, and then applies no per-IP limit.
+    redis: { address: "redis.example.com:6379" }
     database: { max_conns: 20 } # each replica opens at most max_conns + 3 connections (README.md)

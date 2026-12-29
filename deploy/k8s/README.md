@@ -7,10 +7,13 @@ the configuration they mount.
 | File | |
 |---|---|
 | `configmap.yaml` | The configuration and the password deny-list |
-| `secrets.example.yaml` | The shape of the secrets. auth1 refuses the placeholders; create the real ones with your secret manager |
+| `secrets.example.yaml` | The shape of the secrets. `config check` refuses the placeholder keys, not the DSNs or the broker's URL; create the real ones with your secret manager |
 | `serviceaccount.yaml` | The workload identity |
 | `migrate-job.yaml` | `config check`, then `migrate up` as `auth1_migrator` |
 | `deployment.yaml`, `service.yaml`, `pdb.yaml` | The service |
+
+auth1 needs PostgreSQL 18, Redis and RabbitMQ, which these files do not run: set their hosts in
+`configmap.yaml` (`redis.address`) and in the `auth1-db`, `auth1-migrator-db` and `auth1-amqp` secrets.
 
 ## Order
 
@@ -19,6 +22,9 @@ the configuration they mount.
 3. Before each release, delete the last `auth1-migrate` Job, set the new image in `migrate-job.yaml`,
    apply it and wait for it to complete.
 4. Apply `deployment.yaml`, `service.yaml` and `pdb.yaml`.
+5. Once the pods are ready, read `/readyz` and check that `redis` and `broker` are `ok`. A pod is ready
+   without them: with a wrong Redis host no per-IP limit applies, and with a wrong broker URL the events
+   wait in the outbox.
 
 On a new database the first deployment takes 15 minutes to become ready: the first signing key is
 published for `keys.min_publish_before_use` before it signs.
@@ -35,6 +41,8 @@ published for `keys.min_publish_before_use` before it signs.
 
 ## Keep
 
+- **The sidecar in `http.trusted_proxies`.** It hands auth1 the ingress's requests too. Left out, every
+  user has its address, and the per-IP limits apply to all of them together.
 - **Whole-directory secret mounts.** A `subPath` mount is never updated, so a rotated keyring would not
   reach the pod.
 - **`enableServiceLinks: false`.** Otherwise the Service named `auth1` adds variables such as

@@ -85,7 +85,7 @@ http:
   listen: ":8080"
   base_path: ""
   issuer: https://id.example.com        # required
-  trusted_proxies: [10.0.0.0/8]
+  trusted_proxies: [10.0.0.0/8, 127.0.0.1/32, "::1/128"]   # the ingress and the mesh's sidecar (TDD-07 §1)
 keys:
   keyring_file: /secrets/signing/keyring.yaml
   min_publish_before_use: 15m

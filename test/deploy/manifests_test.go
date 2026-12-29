@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,10 +28,21 @@ import (
 // requests in flight and 5 s for telemetry (TDD-08 §8, cmd/auth1/serve.go).
 const stopSequence = 5*time.Second + server.WriteTimeout + 5*time.Second
 
+const (
+	// imageUser is the user and group of the Dockerfile.
+	imageUser = 65532
+	// configFile is where the pods find the ConfigMap's configuration, which mounted loads.
+	configFile = "/config/config.yaml"
+)
+
 type container struct {
-	Name         string
-	Image        string
-	Args         []string
+	Name  string
+	Image string
+	Args  []string
+	Ports []struct {
+		Name          string
+		ContainerPort string `yaml:"containerPort"`
+	}
 	VolumeMounts []struct {
 		Name      string
 		MountPath string `yaml:"mountPath"`
@@ -42,12 +57,26 @@ type container struct {
 	SecurityContext struct {
 		AllowPrivilegeEscalation *bool `yaml:"allowPrivilegeEscalation"`
 		ReadOnlyRootFilesystem   bool  `yaml:"readOnlyRootFilesystem"`
-		Capabilities             struct{ Drop []string }
+		Privileged               bool
+		RunAsNonRoot             *bool `yaml:"runAsNonRoot"`
+		RunAsUser                *int  `yaml:"runAsUser"`
+		RunAsGroup               *int  `yaml:"runAsGroup"`
+		Capabilities             struct{ Drop, Add []string }
 	} `yaml:"securityContext"`
 }
 
 type probe struct {
-	HTTPGet struct{ Path string } `yaml:"httpGet"`
+	HTTPGet struct{ Path, Port string } `yaml:"httpGet"`
+}
+
+// port returns the number of the container port that ref names, or ref itself when it is a number.
+func (c container) port(ref string) string {
+	for _, p := range c.Ports {
+		if p.Name == ref {
+			return p.ContainerPort
+		}
+	}
+	return ref
 }
 
 type podSpec struct {
@@ -55,9 +84,19 @@ type podSpec struct {
 	EnableServiceLinks            *bool `yaml:"enableServiceLinks"`
 	SecurityContext               struct {
 		RunAsNonRoot bool `yaml:"runAsNonRoot"`
+		RunAsUser    int  `yaml:"runAsUser"`
+		RunAsGroup   int  `yaml:"runAsGroup"`
+		FSGroup      int  `yaml:"fsGroup"`
 	} `yaml:"securityContext"`
 	Affinity struct {
-		PodAntiAffinity map[string]any `yaml:"podAntiAffinity"`
+		PodAntiAffinity struct {
+			Preferred []struct {
+				PodAffinityTerm struct {
+					TopologyKey   string         `yaml:"topologyKey"`
+					LabelSelector map[string]any `yaml:"labelSelector"`
+				} `yaml:"podAffinityTerm"`
+			} `yaml:"preferredDuringSchedulingIgnoredDuringExecution"`
+		} `yaml:"podAntiAffinity"`
 	}
 	InitContainers []container `yaml:"initContainers"`
 	Containers     []container
@@ -80,8 +119,30 @@ type object struct {
 		Replicas                int
 		ProgressDeadlineSeconds int `yaml:"progressDeadlineSeconds"`
 		MaxUnavailable          int `yaml:"maxUnavailable"`
-		Template                struct{ Spec podSpec }
+		// Selector is a Service's labels, or a Deployment's or budget's matchLabels.
+		Selector map[string]any
+		Ports    []struct {
+			TargetPort string `yaml:"targetPort"`
+		}
+		Template struct {
+			Metadata struct{ Labels map[string]string }
+			Spec     podSpec
+		}
 	}
+}
+
+// selects reports whether selector, a map of labels or a matchLabels, matches labels. One that is
+// empty, or that uses matchExpressions, matches nothing here.
+func selects(selector map[string]any, labels map[string]string) bool {
+	if m, ok := selector["matchLabels"].(map[string]any); ok && len(selector) == 1 {
+		selector = m
+	}
+	for k, v := range selector {
+		if s, ok := v.(string); !ok || labels[k] != s {
+			return false
+		}
+	}
+	return len(selector) > 0
 }
 
 // load returns every object of deploy/k8s.
@@ -153,8 +214,10 @@ func TestDeployment(t *testing.T) {
 	if got := one(t, objects, "PodDisruptionBudget").Spec.MaxUnavailable; got != 1 {
 		t.Errorf("the budget's maxUnavailable = %d, want 1", got)
 	}
-	if len(pod.Affinity.PodAntiAffinity) == 0 {
-		t.Error("no anti-affinity across nodes")
+	labels := d.Template.Metadata.Labels
+	if a := pod.Affinity.PodAntiAffinity.Preferred; len(a) != 1 ||
+		a[0].PodAffinityTerm.TopologyKey != "kubernetes.io/hostname" || !selects(a[0].PodAffinityTerm.LabelSelector, labels) {
+		t.Errorf("anti-affinity = %+v, want the service's own pods, across nodes", a)
 	}
 	if grace := time.Duration(pod.TerminationGracePeriodSeconds) * time.Second; grace <= stopSequence {
 		t.Errorf("grace period = %v, want more than the stop sequence's %v", grace, stopSequence)
@@ -172,6 +235,19 @@ func TestDeployment(t *testing.T) {
 	if live, ready := c.LivenessProbe.HTTPGet.Path, c.ReadinessProbe.HTTPGet.Path; live != "/livez" || ready != "/readyz" {
 		t.Errorf("probes = %q, %q, want /livez and /readyz", live, ready)
 	}
+	_, api, err := net.SplitHostPort(cfg.HTTP.Listen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live, ready := c.port(c.LivenessProbe.HTTPGet.Port), c.port(c.ReadinessProbe.HTTPGet.Port); live != api || ready != api {
+		t.Errorf("probe ports = %s, %s, want http.listen's %s", live, ready, api)
+	}
+	if want := []string{"serve", "--config=" + configFile}; !slices.Equal(c.Args, want) {
+		t.Errorf("args = %q, want %q", c.Args, want)
+	}
+	if got := dsnUser(t, objects, pod, c, cfg.Database.DSNFile.Path()); got != "auth1_app" {
+		t.Errorf("the service connects as %q, want auth1_app", got)
+	}
 	// 256 MiB + max_concurrent × argon2.memory, + 25% (TDD-08 §8).
 	hashing := int64(cfg.Passwords.Argon2.MaxConcurrent) * int64(cfg.Passwords.Argon2.Memory)
 	want := strconv.FormatInt((256<<20+hashing)*5/4>>20, 10) + "Mi"
@@ -183,8 +259,57 @@ func TestDeployment(t *testing.T) {
 	}
 }
 
-// TestMigrationJob: the configuration is checked, then the migrations run with a DSN that is not
-// the service's.
+// TestSelectors: the Service, the budget and the Deployment select the service's pods, not the
+// migration Job's, and the Service publishes the API's port, never the metrics'.
+func TestSelectors(t *testing.T) {
+	t.Parallel()
+	objects := load(t)
+	service := one(t, objects, "Deployment").Spec.Template.Metadata.Labels
+	job := one(t, objects, "Job").Spec.Template.Metadata.Labels
+	for _, kind := range []string{"Deployment", "Service", "PodDisruptionBudget"} {
+		selector := one(t, objects, kind).Spec.Selector
+		if !selects(selector, service) {
+			t.Errorf("%s: selector %v does not match the service's pods %v", kind, selector, service)
+		}
+		if selects(selector, job) {
+			t.Errorf("%s: selector %v matches the migration Job's pods", kind, selector)
+		}
+	}
+
+	_, api, err := net.SplitHostPort(mounted(t, objects).HTTP.Listen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := one(t, objects, "Deployment").Spec.Template.Spec.Containers[0]
+	ports := one(t, objects, "Service").Spec.Ports
+	if len(ports) != 1 || c.port(ports[0].TargetPort) != api {
+		t.Errorf("the Service's ports = %+v, want only http.listen's %s", ports, api)
+	}
+}
+
+// TestConfiguration holds what config check accepts and yet fails without a sign.
+func TestConfiguration(t *testing.T) {
+	t.Parallel()
+	cfg := mounted(t, load(t))
+	// The sidecar carries the ingress's requests too: were it no trusted proxy, every user would
+	// share its address, and with it the per-IP limits.
+	for _, s := range cfg.ServiceAuth.Mesh.TrustedSidecarCIDRs {
+		sidecar := netip.MustParsePrefix(s)
+		if !slices.ContainsFunc(cfg.HTTP.TrustedProxies, func(p string) bool {
+			proxy := netip.MustParsePrefix(p)
+			return proxy.Bits() <= sidecar.Bits() && proxy.Contains(sidecar.Addr())
+		}) {
+			t.Errorf("http.trusted_proxies %v leaves out the sidecar %s", cfg.HTTP.TrustedProxies, s)
+		}
+	}
+	// The limits fail open, so nobody would notice the default host left in place.
+	if cfg.Redis.Address == config.Default().Redis.Address {
+		t.Errorf("redis.address is the default, %s: name the host to replace", cfg.Redis.Address)
+	}
+}
+
+// TestMigrationJob: the configuration is checked, then the migrations run as the schema's owner,
+// whose DSN the service never mounts.
 func TestMigrationJob(t *testing.T) {
 	t.Parallel()
 	objects := load(t)
@@ -200,8 +325,8 @@ func TestMigrationJob(t *testing.T) {
 	if !found || dsn == mounted(t, objects).Database.DSNFile.Path() {
 		t.Errorf("args = %q, want the migrator's own --dsn-file=", args)
 	}
-	if !provides(t, objects, pod, pod.Containers[0], dsn) {
-		t.Errorf("nothing mounts %s", dsn)
+	if got := dsnUser(t, objects, pod, pod.Containers[0], dsn); got != "auth1_migrator" {
+		t.Errorf("the migrations run as %q, want auth1_migrator", got)
 	}
 	for _, o := range objects {
 		for _, v := range o.Spec.Template.Spec.Volumes {
@@ -229,6 +354,10 @@ func TestPods(t *testing.T) {
 		if !pod.SecurityContext.RunAsNonRoot {
 			t.Errorf("%s: runAsNonRoot is not set", kind)
 		}
+		// Without the group, the user could not read the secrets, which are mounted for it alone.
+		if sc := pod.SecurityContext; sc.RunAsUser != imageUser || sc.RunAsGroup != imageUser || sc.FSGroup != imageUser {
+			t.Errorf("%s: user, group, fsGroup = %d, %d, %d, want %d", kind, sc.RunAsUser, sc.RunAsGroup, sc.FSGroup, imageUser)
+		}
 		// Kubernetes would add AUTH1_PORT and more for the Service auth1, which config.Load refuses.
 		if pod.EnableServiceLinks == nil || *pod.EnableServiceLinks {
 			t.Errorf("%s: enableServiceLinks is not off", kind)
@@ -243,6 +372,12 @@ func TestPods(t *testing.T) {
 				!reflect.DeepEqual(sc.Capabilities.Drop, []string{"ALL"}) {
 				t.Errorf("%s: security context = %+v, want read-only, no escalation, no capabilities", name, sc)
 			}
+			if sc.Privileged || len(sc.Capabilities.Add) > 0 || sc.RunAsNonRoot != nil || sc.RunAsUser != nil || sc.RunAsGroup != nil {
+				t.Errorf("%s: the container's security context loosens or overrides the pod's", name)
+			}
+			if !slices.Contains(c.Args, "--config="+configFile) {
+				t.Errorf("%s: args = %q, want --config=%s", name, c.Args, configFile)
+			}
 			for _, m := range c.VolumeMounts {
 				if !m.ReadOnly {
 					t.Errorf("%s: %s is mounted read-write", name, m.MountPath)
@@ -251,8 +386,8 @@ func TestPods(t *testing.T) {
 					t.Errorf("%s: %s uses subPath, so a rotated keyring would never reach the pod", name, m.MountPath)
 				}
 			}
-			for _, f := range files {
-				if !provides(t, objects, pod, c, f) {
+			for _, f := range append([]string{configFile}, files...) {
+				if _, ok := content(objects, pod, c, f); !ok {
 					t.Errorf("%s: nothing mounts %s", name, f)
 				}
 			}
@@ -260,10 +395,20 @@ func TestPods(t *testing.T) {
 	}
 }
 
-// provides reports whether a mount of c holds file, from a key of a Secret or ConfigMap of the
-// manifests.
-func provides(t *testing.T, objects []object, pod podSpec, c container, file string) bool {
+// dsnUser returns the role of the DSN that c finds in file, "" when nothing mounts it.
+func dsnUser(t *testing.T, objects []object, pod podSpec, c container, file string) string {
 	t.Helper()
+	dsn, _ := content(objects, pod, c, file)
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("%s: not a URL", file)
+	}
+	return u.User.Username()
+}
+
+// content returns what c finds in file, from a key of a Secret or ConfigMap of the manifests, and
+// whether a mount holds it.
+func content(objects []object, pod podSpec, c container, file string) (string, bool) {
 	for _, m := range c.VolumeMounts {
 		if m.MountPath != path.Dir(file) {
 			continue
@@ -278,16 +423,16 @@ func provides(t *testing.T, objects []object, pod podSpec, c container, file str
 				if !secret && !configMap {
 					continue
 				}
-				if _, ok := o.StringData[path.Base(file)]; ok {
-					return true
+				if s, ok := o.StringData[path.Base(file)]; ok {
+					return s, true
 				}
-				if _, ok := o.Data[path.Base(file)]; ok {
-					return true
+				if s, ok := o.Data[path.Base(file)]; ok {
+					return s, true
 				}
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 // secretFiles returns the path of every secret file the configuration sets.

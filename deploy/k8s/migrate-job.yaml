@@ -1,5 +1,5 @@
-# Runs before each deployment: checks the configuration and its secrets, then applies the pending
-# migrations as auth1_migrator. A finished Job cannot be changed: delete it before the next one.
+# Runs before each deployment: checks the configuration and its keys (it does not try the DSN or the
+# broker's URL), then applies the pending migrations as auth1_migrator. A finished Job cannot be changed: delete it before the next one.
 apiVersion: batch/v1
 kind: Job
 metadata:
