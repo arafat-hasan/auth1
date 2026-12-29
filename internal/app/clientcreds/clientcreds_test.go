@@ -102,6 +102,7 @@ type env struct {
 	assertions *assertions
 	issuer     *issuerFake
 	clock      *fakes.Clock
+	limiter    *fakes.RateLimiter
 }
 
 func newEnv(t *testing.T) *env {
@@ -112,10 +113,11 @@ func newEnv(t *testing.T) *env {
 		assertions: &assertions{rows: map[[2]string]time.Time{}},
 		issuer:     &issuerFake{},
 		clock:      fakes.NewClock(now),
+		limiter:    fakes.NewRateLimiter(),
 	}
 	e.keys = &keys{clients: map[string]*assertiontest.Client{"reports": e.reports, "billing": e.billing}}
 	svc, err := clientcreds.New(clientcreds.Options{
-		Keys: e.keys, Assertions: e.assertions, UnitOfWork: &uow{}, Issuer: e.issuer, Clock: e.clock,
+		Keys: e.keys, Assertions: e.assertions, UnitOfWork: &uow{}, Issuer: e.issuer, Clock: e.clock, Limits: limits(t, e.limiter),
 		Audiences: []string{endpoint, issuer},
 		Clients: map[string][]string{
 			"reports": {"tokens:introspect", "directory:read"},
@@ -509,7 +511,7 @@ func TestNewCopiesScopes(t *testing.T) {
 	e := newEnv(t)
 	scopes := []string{"tokens:introspect"}
 	svc, err := clientcreds.New(clientcreds.Options{
-		Keys: e.keys, Assertions: e.assertions, UnitOfWork: &uow{}, Issuer: e.issuer, Clock: e.clock,
+		Keys: e.keys, Assertions: e.assertions, UnitOfWork: &uow{}, Issuer: e.issuer, Clock: e.clock, Limits: limits(t, e.limiter),
 		Audiences: []string{endpoint}, Clients: map[string][]string{"reports": scopes}, Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -528,5 +530,61 @@ func TestNewRefusesMissing(t *testing.T) {
 	t.Parallel()
 	if s, err := clientcreds.New(clientcreds.Options{}); err == nil || s != nil {
 		t.Errorf("New = %v, %v; want an error", s, err)
+	}
+}
+
+// tokenLimit is L-15 in these tests.
+const tokenLimit = 20
+
+// limits are the Redis limits over l, with every rule at tokenLimit a minute.
+func limits(t *testing.T, l app.RateLimiter) *app.RateLimits {
+	t.Helper()
+	rules := map[app.Rule]app.RateLimit{}
+	for _, r := range []app.Rule{app.RuleGlobalIP, app.RuleSignInIP, app.RuleRegistrationIP, app.RuleResetIP, app.RuleSendIP,
+		app.RuleVerifyIP, app.RuleResumeIP, app.RuleTokenClient} {
+		rules[r] = app.RateLimit{Limit: tokenLimit, Window: time.Minute}
+	}
+	rl, err := app.NewRateLimits(l, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rl
+}
+
+// TestClientLimit is L-15: a client past its limit gets invalid_client with a retry time, and the
+// refused assertion stays usable; another client is not limited, and an assertion that does not
+// verify counts against nobody.
+func TestClientLimit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	forged := assertiontest.NewClient(t, "reports", "RS256")
+	for range tokenLimit + 1 {
+		if _, err := e.svc.Issue(t.Context(), request(forged.Mint(t, endpoint, now))); code(err) != clientcreds.InvalidClient {
+			t.Fatalf("a forged assertion: %v", err)
+		}
+	}
+	if n := e.limiter.Hits(app.RuleTokenClient, "reports"); n != 0 {
+		t.Fatalf("forged assertions counted %d times against the client", n)
+	}
+	for i := range tokenLimit {
+		if _, err := e.svc.Issue(t.Context(), request(e.mint(t))); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+	}
+	recorded := len(e.assertions.rows)
+	_, err := e.svc.Issue(t.Context(), request(e.mint(t)))
+	var oe *clientcreds.Error
+	if !errors.As(err, &oe) || oe.Code != clientcreds.InvalidClient || oe.RetryAfter <= 0 {
+		t.Errorf("past the limit: %v; want invalid_client with a retry time", err)
+	}
+	if n := len(e.assertions.rows); n != recorded {
+		t.Errorf("a refused request recorded its jti (%d rows, had %d)", n, recorded)
+	}
+	if _, err := e.svc.Issue(t.Context(), request(e.billing.Mint(t, endpoint, now))); err != nil {
+		t.Errorf("another client: %v", err)
+	}
+	e.limiter.Fail(errors.New("redis is down"))
+	if _, err := e.svc.Issue(t.Context(), request(e.mint(t))); err != nil {
+		t.Errorf("with the limiter down: %v; want it to fail open", err)
 	}
 }

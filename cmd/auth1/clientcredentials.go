@@ -86,7 +86,7 @@ func tokenConfig(cfg *config.Config) tokens.Config {
 // newClientCredentials builds the grant of POST /v1/oauth/token over keys and the service-token
 // verifier the caller middleware uses (TDD-05 §2, §3).
 func newClientCredentials(cfg *config.Config, db *bun.DB, keys *clientkeys.Store, kr signingKeys,
-	tracing trace.TracerProvider, logger *slog.Logger,
+	limits *app.RateLimits, tracing trace.TracerProvider, logger *slog.Logger,
 ) (*clientcreds.Service, caller.TokenVerifier, error) {
 	cc := cfg.ServiceAuth.ClientCredentials
 	tc := tokenConfig(cfg)
@@ -115,7 +115,7 @@ func newClientCredentials(cfg *config.Config, db *bun.DB, keys *clientkeys.Store
 	grant, err := clientcreds.New(clientcreds.Options{
 		Keys: keys, Assertions: postgres.NewClientAssertions(db),
 		UnitOfWork: postgres.NewUnitOfWork(db, cfg.Database.AcquireTimeout, tracing),
-		Issuer:     issuer, Clock: clock, Audiences: []string{endpoint, cfg.HTTP.Issuer}, Clients: clients, Logger: logger,
+		Issuer:     issuer, Clock: clock, Limits: limits, Audiences: []string{endpoint, cfg.HTTP.Issuer}, Clients: clients, Logger: logger,
 	})
 	if err != nil {
 		return nil, nil, err

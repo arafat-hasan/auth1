@@ -377,7 +377,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	api.WithSupportChange(supportChange, pw)
 	api.WithInvitations(invitations, pw)
 	if clientKeys != nil {
-		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, tel.TracerProvider(), logger)
+		grant, verifier, err := newClientCredentials(cfg, db, clientKeys, kr, limits, tel.TracerProvider(), logger)
 		if err != nil {
 			return err
 		}

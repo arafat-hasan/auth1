@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/arafat-hasan/auth1/internal/app/clientcreds"
 	"github.com/arafat-hasan/auth1/internal/app/tokens"
@@ -42,7 +45,7 @@ func (a *API) IssueServiceToken(ctx context.Context, req gen.IssueServiceTokenRe
 	})
 	var oe *clientcreds.Error
 	if errors.As(err, &oe) {
-		return oauthError{code: oe.Code}, nil
+		return oauthError{code: oe.Code, retryAfter: oe.RetryAfter}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -60,14 +63,22 @@ func (r serviceToken) VisitIssueServiceTokenResponse(w http.ResponseWriter) erro
 	return writeOAuth(w, http.StatusOK, r.body)
 }
 
-// oauthError is an RFC 6749 §5.2 error: invalid_client is 401, any other 400. It has no
+// oauthError is an RFC 6749 §5.2 error: invalid_client is 401, any other 400, and one with a
+// retryAfter, of a client past its limit (L-15), 429 with Retry-After. It has no
 // error_description, so no two invalid_client answers differ, and no WWW-Authenticate: the
 // client authenticates in the body, not with the Authorization header.
-type oauthError struct{ code clientcreds.OAuthCode }
+type oauthError struct {
+	code       clientcreds.OAuthCode
+	retryAfter time.Duration
+}
 
 func (r oauthError) VisitIssueServiceTokenResponse(w http.ResponseWriter) error {
 	status := http.StatusBadRequest
-	if r.code == clientcreds.InvalidClient {
+	switch {
+	case r.retryAfter > 0:
+		status = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(r.retryAfter.Seconds())), 10))
+	case r.code == clientcreds.InvalidClient:
 		status = http.StatusUnauthorized
 	}
 	return writeOAuth(w, status, gen.OAuthError{Error: gen.OAuthErrorError(r.code)})
