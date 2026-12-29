@@ -33,8 +33,12 @@ func (e *mfaEnv) smsNotices(t *testing.T) *app.Notices {
 	if errs != nil {
 		t.Fatal(errs)
 	}
-	return app.NewNotices(e.repo, postgres.NewOutbox(e.db, system.UUIDv7{}), app.NewMessages(types),
+	n, err := app.NewNotices(e.repo, postgres.NewOutbox(e.db, system.UUIDv7{}), app.NewMessages(types),
 		identifierRegistry(t, "phone"), e.clock, e.sms, app.NoticeOptions{RetiredAddressWindow: window, NewSignIn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // unchanged runs step, which the budget must refuse, and checks that it wrote nothing but its audit.
@@ -339,10 +343,12 @@ func TestRecoveryCodeNoticeAfterSends(t *testing.T) {
 func TestSMSBudgetFailure(t *testing.T) {
 	t.Parallel()
 	e := newOTPEnv(t)
-	e.exec(t, "REVOKE ALL ON sms_budget FROM auth1_app")
-	_, err := e.signIn.RequestOTP(t.Context(), ask("sms-optional", plainPhone))
-	var de *domain.Error
-	if err == nil || errors.As(err, &de) || len(e.audits(t, otpRequested)) != 0 {
-		t.Errorf("RequestOTP = %v, audits %v; want a failure, unaudited", err, e.audits(t, otpRequested))
+	for _, privileges := range []string{"INSERT, UPDATE", "SELECT"} { // Take fails, then Left does too
+		e.exec(t, "REVOKE "+privileges+" ON sms_budget FROM auth1_app")
+		_, err := e.signIn.RequestOTP(t.Context(), ask("sms-optional", plainPhone))
+		var de *domain.Error
+		if err == nil || errors.As(err, &de) || len(e.audits(t, otpRequested)) != 0 {
+			t.Errorf("RequestOTP without %s = %v, audits %v; want a failure, unaudited", privileges, err, e.audits(t, otpRequested))
+		}
 	}
 }

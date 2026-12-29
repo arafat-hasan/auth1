@@ -78,7 +78,7 @@ type Challenges struct {
 	rules ChallengeRules
 }
 
-// NewChallenges returns the component, or an error when rules are not usable. rand is
+// NewChallenges returns the component, or an error when a dependency is missing or rules are not usable. rand is
 // crypto/rand.Reader outside tests.
 func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids IDGenerator, clock Clock,
 	sms SMSBudget, rand io.Reader, rules ChallengeRules,
@@ -86,8 +86,16 @@ func NewChallenges(flows Flows, out OutboxWriter, msgs *Messages, mac MAC, ids I
 	if err := rules.check(); err != nil {
 		return nil, err
 	}
-	if sms == nil {
-		return nil, errors.New("challenges: missing the SMS budget")
+	for _, f := range []struct {
+		name string
+		nil  bool
+	}{
+		{"Flows", flows == nil}, {"OutboxWriter", out == nil}, {"Messages", msgs == nil}, {"MAC", mac == nil},
+		{"IDGenerator", ids == nil}, {"Clock", clock == nil}, {"SMSBudget", sms == nil}, {"rand", rand == nil},
+	} {
+		if f.nil {
+			return nil, fmt.Errorf("challenges: missing %s", f.name)
+		}
 	}
 	return &Challenges{flows: flows, out: out, msgs: msgs, mac: mac, ids: ids, clock: clock, sms: sms, rand: rand, rules: rules}, nil
 }
@@ -323,7 +331,8 @@ func (a Addressed) LogValue() slog.Value { return slog.StringValue(a.String()) }
 
 // SendAll sends messages to several addresses, each as SendBatch sends one. It takes the address
 // locks in order of type, then value, so that two transactions sending to the same addresses do
-// not deadlock (TDD-07 §5). The first refusal (refusedSend) is returned, and may
+// not deadlock (TDD-07 §5). At most one address may be by SMS, and it must sort last: an address
+// lock is refused after the SMS budget's (G-5). The first refusal (refusedSend) is returned, and may
 // follow messages already written: the caller rolls back, so that all are sent or none.
 func (c *Challenges) SendAll(ctx context.Context, out []Addressed) error {
 	sorted := slices.SortedFunc(slices.Values(out), func(a, b Addressed) int {

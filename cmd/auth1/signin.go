@@ -67,8 +67,10 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 	}
 	accounts := postgres.NewAccounts(p.db, fc, bidx)
 	outbox, messages := postgres.NewOutbox(p.db, ids), app.NewMessages(p.types)
-	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock, newSMSBudget(p),
-		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
+	notices, err := newNotices(p, accounts, outbox)
+	if err != nil {
+		return nil, err
+	}
 	clients := make(map[string]app.SignInClient, len(cfg.Clients))
 	for _, c := range cfg.Clients {
 		clients[c.ID] = app.SignInClient{

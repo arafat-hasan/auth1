@@ -61,8 +61,10 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	if err != nil {
 		return nil, err
 	}
-	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock, newSMSBudget(p),
-		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
+	notices, err := newNotices(p, accounts, outbox)
+	if err != nil {
+		return nil, err
+	}
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,

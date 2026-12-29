@@ -562,16 +562,13 @@ func (s *SignIn) fail(ctx context.Context, e AuditEntry, op string, err error) e
 	return refuse(ctx, s.d.Audit, s.d.Logger, e, op, err)
 }
 
-// refuse answers an operation that did not go through: a domain error is audited outside any
-// transaction with its code and returned alone, but for ErrOverloaded, which is returned
-// unaudited; any other error is returned wrapped with op, unaudited. The entry is written even when
+// refuse answers an operation that did not go through: a refusal (refusal) is audited outside any
+// transaction with its code and returned alone; a failure, ErrOverloaded and ErrStoreUnavailable
+// included, is returned wrapped with op, unaudited. The entry is written even when
 // the request has ended; one that cannot be written is logged, and the refusal stands.
 func refuse(ctx context.Context, audit AuditWriter, logger *slog.Logger, e AuditEntry, op string, err error) error {
-	if errors.Is(err, ErrOverloaded) {
-		return err // a server condition, not a refusal: no audit rows while overloaded
-	}
-	var de *domain.Error
-	if !errors.As(err, &de) {
+	de := refusal(err)
+	if de == nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	e.Outcome = OutcomeFailure

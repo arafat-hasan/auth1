@@ -39,7 +39,8 @@ type SMSBudget interface {
 var ErrSMSBudgetSpent = errors.New("sms budget spent")
 
 // refusedSend reports whether err is Challenges' refusal of a send: by the per-address limits
-// (RESEND_TOO_SOON, RATE_LIMITED) or by the SMS budget. Such a refusal wrote nothing.
+// (RESEND_TOO_SOON, RATE_LIMITED) or by the SMS budget. The refused
+// batch wrote nothing, but SendAll may have written others before it.
 func refusedSend(err error) bool {
 	return hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) || errors.Is(err, ErrSMSBudgetSpent)
 }

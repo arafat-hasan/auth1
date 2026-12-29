@@ -16,6 +16,7 @@ import (
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 
+	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
 )
 
@@ -24,6 +25,12 @@ const (
 	MaxConnIdleTime = 5 * time.Minute
 	MaxConnLifetime = 30 * time.Minute
 )
+
+// dialTimeout bounds one attempt to connect when the DSN sets no connect_timeout. The pool goes on
+// connecting after the request that asked for it has given up, and the attempt holds one of
+// max_conns meanwhile: pgxpool's own bound, 2 minutes, would keep every request out for as long
+// after an outage that swallows packets.
+const dialTimeout = 5 * time.Second
 
 // closeWait bounds how long closing the pool waits for connections still in use.
 const closeWait = 5 * time.Second
@@ -34,7 +41,8 @@ const closeWait = 5 * time.Second
 //
 // The pool is pgx's, under database/sql: a statement outside a transaction waits for a connection as
 // a transaction does, at most cfg.AcquireTimeout (0: without a bound), then fails with UNAVAILABLE
-// (R-5, TDD-07 §7). database/sql alone would wait as long as the caller's context lasts.
+// (R-5, TDD-07 §7). database/sql alone would wait as long as the caller's context lasts. An attempt
+// to connect ends after the DSN's connect_timeout, by default dialTimeout.
 func Open(cfg config.Database, env config.Environment) (*bun.DB, error) {
 	pc, err := poolConfig(cfg, env)
 	if err != nil {
@@ -42,6 +50,9 @@ func Open(cfg config.Database, env config.Environment) (*bun.DB, error) {
 	}
 	pc.MaxConns = int32(min(max(1, cfg.MaxConns), math.MaxInt32)) //nolint:gosec // bounded
 	pc.MinConns, pc.MinIdleConns = 0, 0
+	if pc.ConnConfig.ConnectTimeout <= 0 {
+		pc.ConnConfig.ConnectTimeout = dialTimeout
+	}
 	pc.MaxConnIdleTime, pc.MaxConnLifetime = MaxConnIdleTime, MaxConnLifetime
 	pool, err := pgxpool.NewWithConfig(context.Background(), pc)
 	if err != nil {
@@ -61,7 +72,7 @@ type boundedConnector struct {
 }
 
 // Connect implements driver.Connector. When the timeout ends the wait, and not ctx, the error is
-// UNAVAILABLE.
+// app.ErrStoreUnavailable (UNAVAILABLE).
 func (c boundedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if c.timeout <= 0 {
 		return c.Connector.Connect(ctx)
@@ -70,7 +81,7 @@ func (c boundedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	defer cancel()
 	conn, err := c.Connector.Connect(actx)
 	if err != nil && ctx.Err() == nil && actx.Err() != nil {
-		return nil, fmt.Errorf("no connection within %s: %w: %w", c.timeout, unavailable, err)
+		return nil, fmt.Errorf("no connection within %s: %w: %w", c.timeout, app.ErrStoreUnavailable, err)
 	}
 	return conn, err
 }

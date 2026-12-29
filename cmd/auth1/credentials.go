@@ -42,8 +42,9 @@ func newCredentialPorts(p registrationParts) (*credentialPorts, error) {
 		outbox: postgres.NewOutbox(p.db, system.UUIDv7{}), audit: postgres.NewAudit(p.db), mac: mac,
 	}
 	c.sms = newSMSBudget(p)
-	c.notices = app.NewNotices(c.accounts, c.outbox, app.NewMessages(p.types), p.registry, system.Clock{}, c.sms,
-		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
+	if c.notices, err = newNotices(p, c.accounts, c.outbox); err != nil {
+		return nil, err
+	}
 	c.factors, err = newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
 		UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Notices: c.notices, Clock: system.Clock{},
 	})

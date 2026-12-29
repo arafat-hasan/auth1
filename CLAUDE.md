@@ -330,7 +330,9 @@ after every message of a challenge. Over budget a send is `app.ErrSMSBudgetSpent
 and roll the step back, registration and `Accept` included. A notice is skipped (`NoticeOverBudget`)
 and the caller's audit gets `notice_skipped` or `recovery_code_notice_skipped`. The notice of a used
 recovery code is `SecondFactor.NotifyUsed(ctx, a, passed)`, called after the operation's own sends:
-`Reauthentication.Do` and `SignIn.Complete` do it; any other caller of `Verify` must. What sends an SMS
+`Reauthentication.Do` and `SignIn.Complete` do it; any other caller of `Verify` must. An operation that
+replaces or erases the codes calls `Reauthenticated.NotifyUsed` before its own notice, so that the last
+message is not about codes that are gone (`Do` then sends none). What sends an SMS
 without telling whether an account exists (`RequestOTP`, `RequestResume`) calls
 `Challenges.SMSAvailable` before any lookup; a budget spent after that answers the usual `202`, audited
 `skipped: sms_budget`. The delivery relay records `auth1_sms_sent_total` and
@@ -357,7 +359,10 @@ step whose writes must stand although it answers an error (a wrong or last code,
 rolls back. At `Start` a send refused by L-7 or L-9 is skipped: the challenge stays open, unsent,
 for a resend, and the success audit lists `unsent_types`. Refusals are audited outside the
 transaction with their code (and the flow id and kind once the flow is found), never a value; an
-audit entry that cannot be written is logged; per-IP refusals and store failures are not audited.
+audit entry that cannot be written is logged; per-IP refusals and failures are not audited: `refusal(err)`
+(`internal/app/refusal.go`) tells the two apart, and `app.ErrStoreUnavailable` (no connection in time)
+and `app.ErrOverloaded` are failures though they are `UNAVAILABLE` `*domain.Error`s. The problem writer
+logs the first with its cause.
 A flow, account or identifier gone under the lock is the same `CHALLENGE_CLOSED`. Command secrets
 are `flow.Secret`. Event data types live in `internal/app/events.go` (`AccountActor` builds the
 actor). `handlers.NewAPI` takes the registration (nil keeps its operations at 501);
@@ -370,8 +375,8 @@ a current identifier with the value) and `Flows.ResumeCandidates` (open `resume`
 code to the value whose flows are open) lock nothing, take a limit, return newest first and see a
 flow past `expires_at` as closed. `Registration.lockAll` locks several flows in G-5 order: their
 accounts by id, then the flows by id, then each flow's challenges; a flow or account gone is left
-out. `RequestResume` (always nil but an unknown client or a store failure; after the client check,
-L-14, then L-8) reuses
+out. `RequestResume` (always nil but what is refused before any lookup, an unknown client, a foreign
+`Origin`, bot defence or a spent SMS budget, and a store failure; after the client check, L-14, then L-8) reuses
 each flow's open resume challenge or opens one, sends them with `Challenges.SendBatch` (one check
 of L-9 and L-7 for the batch, then sends newest first while the long window has room; an empty
 batch still takes the address lock but is never refused), and closes the challenges it opened but
@@ -664,7 +669,8 @@ email-channel type, and with no email-channel type at all turns the reset off (a
 operations answer `501`). `Clients` holds only clients with a `link_base_url`. Its `Challenges`
 has `LinkTTL` = `links.reset_ttl` (the flow's lifetime too): `OpenResetLink` (`reset_link`,
 `auth.password_reset_link`) and `OpenResetStepUp` (`reset_step_up`, `auth.password_reset_code`).
-`Request` answers nil (202) whatever the account state: after the client check, L-5 and L-8, a
+`Request` answers nil (202) whatever the account state: after the client check, L-5, L-8 and
+bot defence (`RATE_LIMITED`), a
 value that does not normalise answers at once, and one with no verified identifier takes the
 address lock (`SendBatch` with no challenges) unaudited; under the account lock, a status that
 may not reset, an identifier no longer current and verified, L-6 (`Flows.CountOpened`) or a send

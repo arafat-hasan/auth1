@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
+	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
@@ -201,6 +203,50 @@ func TestOpenPoolExhausted(t *testing.T) {
 	for name, use := range uses {
 		if err := use(t.Context()); err != nil {
 			t.Errorf("%s with the pool free again: %v", name, err)
+		}
+	}
+}
+
+// TestOpenDialBounded: an attempt to connect to a host that accepts and never answers ends within
+// seconds and frees its place in the pool, so that the pool works again once the host does. The
+// second attempt, with a pool of one, shows that the first has ended.
+func TestOpenDialBounded(t *testing.T) {
+	t.Parallel()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	dialled := make(chan struct{}, 100)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			dialled <- struct{}{}
+		}
+	}()
+	cfg := dbConfig(dsnFile(t, "postgres://u@"+l.Addr().String()+"/x?sslmode=disable"))
+	cfg.MaxConns, cfg.AcquireTimeout = 1, 100*time.Millisecond
+	db, err := postgres.Open(cfg, config.EnvDevelopment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	deadline := time.Now().Add(15 * time.Second)
+	for n := 0; n < 2; {
+		if _, err := db.ExecContext(t.Context(), "SELECT 1"); !errors.Is(err, app.ErrStoreUnavailable) {
+			t.Fatalf("a silent host: %v; want ErrStoreUnavailable", err)
+		}
+		select {
+		case <-dialled:
+			n++
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d attempts to connect in 15s; want the first to have ended", n)
 		}
 	}
 }

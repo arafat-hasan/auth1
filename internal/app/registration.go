@@ -323,13 +323,13 @@ func (r *Registration) openAndSend(ctx context.Context, a account.Account, flowI
 	return err == nil, err
 }
 
-// fail answers a step that did not go through. A domain error is a refusal: it is audited,
+// fail answers a step that did not go through. A refusal (refusal) is audited,
 // outside any transaction, with its code (and the flow's id and kind once the flow was found),
 // and returned alone; an audit entry that cannot be written is logged. Any other error is a
-// failure of the stores: it is returned wrapped with op, unaudited.
+// failure, of the stores or for want of a hashing slot: it is returned wrapped with op, unaudited.
 func (r *Registration) fail(ctx context.Context, e AuditEntry, op string, err error) error {
-	var de *domain.Error
-	if !errors.As(err, &de) {
+	de := refusal(err)
+	if de == nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	e.Outcome = OutcomeFailure

@@ -52,7 +52,7 @@ const (
 type Error struct {
 	Code OAuthCode
 	// Reason says which check failed, for logs and tests. It is fixed text and never sent: every
-	// invalid_client answers alike.
+	// refused assertion answers alike.
 	Reason string
 	// RetryAfter is above 0 only for a client past its limit (L-15), answered 429.
 	RetryAfter time.Duration
@@ -213,13 +213,12 @@ func (s *Service) limited(ctx context.Context, client string) error {
 	if err == nil {
 		return nil
 	}
-	out := &Error{Code: InvalidClient, Reason: "the client is past its limit", RetryAfter: time.Second}
 	var de *domain.Error
-	if errors.As(err, &de) {
-		out.RetryAfter = max(out.RetryAfter, de.RetryAfter)
+	if !errors.As(err, &de) {
+		return fmt.Errorf("client credentials: %w", err) // no such rule: a failure, not the client's
 	}
 	s.o.Logger.LogAttrs(ctx, slog.LevelDebug, "service client limited", slog.String("client", client))
-	return out
+	return &Error{Code: InvalidClient, Reason: "the client is past its limit", RetryAfter: max(time.Second, de.RetryAfter)}
 }
 
 // refusal is the reason an assertion is refused.

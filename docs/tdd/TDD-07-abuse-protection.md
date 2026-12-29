@@ -156,7 +156,7 @@ is stored for a challenge, and this is what exhausted means (TDD-02 §2.2).
 
 - **Argon2id semaphore** (TDD-03 §1.3). Waiting past `queue_timeout` answers `503 UNAVAILABLE` with `Retry-After: 1`. The metric `auth1_hash_queue_seconds` and the alert `hashing_saturated` follow it.
 - **HTTP server timeouts:** read header 5 s, read 10 s, write 15 s, idle 60 s. Bodies are limited to 64 KiB.
-- **Database pool:** a bounded pool. A request waits at most `database.acquire_timeout` (2 s) for a connection, for a single statement as for a transaction, then gets `UNAVAILABLE` with `Retry-After: 1`.
+- **Database pool:** a bounded pool. A request waits at most `database.acquire_timeout` (2 s) for a connection, for a single statement as for a transaction, then gets `UNAVAILABLE` with `Retry-After: 1`. That is a failure, not a refusal: it is logged with its cause and not audited, since the audit would wait for the same pool. An attempt to connect ends after the DSN's `connect_timeout`, by default 5 s, so attempts to a host that does not answer do not hold the pool once it is back.
 
 ## 8. Redis windows
 

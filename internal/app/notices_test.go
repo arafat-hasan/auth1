@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,8 +90,11 @@ func newNotices(t *testing.T, policies map[string]identifier.Policy, newSignIn b
 	}
 	e := &noticesEnv{outbox: &recordingOutbox{}, store: &identifierStore{ids: ids}, clock: fakes.NewClock(now),
 		sms: fakes.NewSMSBudget(smsLimit)}
-	e.notices = app.NewNotices(e.store, e.outbox, newMessages(t, nil), reg, e.clock, e.sms,
+	e.notices, err = app.NewNotices(e.store, e.outbox, newMessages(t, nil), reg, e.clock, e.sms,
 		app.NoticeOptions{RetiredAddressWindow: window, NewSignIn: newSignIn})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 
@@ -344,5 +348,24 @@ func TestNoticeSendEachRefuses(t *testing.T) {
 	n.To, e.outbox.err = nil, errors.New("down")
 	if _, _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, e.outbox.err) {
 		t.Errorf("outbox down: %v", err)
+	}
+}
+
+// TestNewNoticesMissing: a dependency left out is refused at start-up, not at the first notice.
+func TestNewNoticesMissing(t *testing.T) {
+	t.Parallel()
+	reg, err := identifier.NewRegistry(identifier.Builtin(), map[string]identifier.Policy{"email": emailPol})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.NewNotices(&identifierStore{}, &recordingOutbox{}, newMessages(t, nil), reg, fakes.NewClock(now), nil, app.NoticeOptions{})
+	if err == nil || !strings.Contains(err.Error(), "SMSBudget") {
+		t.Errorf("without an SMS budget: %v; want it named", err)
+	}
+	_, err = app.NewNotices(nil, nil, nil, nil, nil, nil, app.NoticeOptions{})
+	for _, want := range []string{"Accounts", "OutboxWriter", "Messages", "Registry", "Clock", "SMSBudget"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("without anything: %v; want %s named", err, want)
+		}
 	}
 }

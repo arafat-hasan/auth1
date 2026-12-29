@@ -167,9 +167,11 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notices := app.NewNotices(e.repo, postgres.NewOutbox(db, ids), app.NewMessages(types), registry, e.clock,
-		e.sms,
-		app.NoticeOptions{RetiredAddressWindow: window})
+	notices, err := app.NewNotices(e.repo, postgres.NewOutbox(db, ids), app.NewMessages(types), registry, e.clock,
+		e.sms, app.NoticeOptions{RetiredAddressWindow: window})
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.sfDeps = app.SecondFactorDeps{UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, MAC: mac,
 		Notices: notices, Clock: e.clock}
 	e.sfOpts = app.SecondFactorOptions{SkewSteps: 1, AttemptsPerFlow: 5,

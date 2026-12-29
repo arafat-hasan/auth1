@@ -29,11 +29,14 @@ func newAccountControl(p registrationParts) (*app.AccountControl, error) {
 	}
 	clock := system.Clock{}
 	accounts, outbox := postgres.NewAccounts(p.db, fc, bidx), postgres.NewOutbox(p.db, system.UUIDv7{})
+	notices, err := newNotices(p, accounts, outbox)
+	if err != nil {
+		return nil, err
+	}
 	return app.NewAccountControl(app.AccountControlDeps{
 		Idempotency: idem, Accounts: accounts, Flows: postgres.NewFlows(p.db, fc, bidx),
 		Sessions: postgres.NewSessions(p.db, fc), Outbox: outbox,
-		Notices: app.NewNotices(accounts, outbox, app.NewMessages(p.types), p.registry, clock, newSMSBudget(p),
-			app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn}),
+		Notices: notices,
 		Records: postgres.NewDirectory(p.db, fc, bidx), Audit: postgres.NewAudit(p.db), Clock: clock, Logger: p.logger,
 	}, app.AccountControlOptions{
 		ReasonCodes: cfg.Statuses.ReasonCodes, Roles: cfg.Roles.Catalog,

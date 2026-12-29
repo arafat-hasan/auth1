@@ -288,10 +288,10 @@ func currentVerified(ctx context.Context, accounts Accounts, accountID, idID uui
 }
 
 // fail audits the refusal err with its code, outside any transaction, and returns it; an error
-// that is not a *domain.Error is wrapped with op and not audited.
+// that is a failure (refusal) is wrapped with op and not audited.
 func (r *Recovery) fail(ctx context.Context, e AuditEntry, op string, err error) error {
-	var de *domain.Error
-	if !errors.As(err, &de) {
+	de := refusal(err)
+	if de == nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	e.Outcome = OutcomeFailure

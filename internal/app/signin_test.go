@@ -341,8 +341,11 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 	if e.devices, err = app.NewDeviceCookies(hmacDevice("device key"), clock, ids); err != nil {
 		t.Fatal(err)
 	}
-	notices := app.NewNotices(e.accounts, e.outbox, app.NewMessages(types), registry, clock, fakes.NewSMSBudget(smsLimit),
+	notices, err := app.NewNotices(e.accounts, e.outbox, app.NewMessages(types), registry, clock, fakes.NewSMSBudget(smsLimit),
 		app.NoticeOptions{RetiredAddressWindow: window, NewSignIn: newSignIn})
+	if err != nil {
+		t.Fatal(err)
+	}
 	factors, err := app.NewSecondFactor(app.SecondFactorDeps{UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows,
 		MAC: fakeMAC{}, Notices: notices, Clock: clock}, secondFactorOpts)
 	if err != nil {

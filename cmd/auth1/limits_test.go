@@ -334,9 +334,13 @@ func TestLimitsThroughAPI(t *testing.T) {
 		if n, err := strconv.ParseFloat(metricValue(metrics, "auth1_sms_sent_total"), 64); err != nil || n < 1 {
 			t.Errorf("auth1_sms_sent_total = %v, %v; want the code of L-9 at least", n, err)
 		}
-		if n, err := strconv.ParseFloat(metricValue(metrics, "auth1_sms_budget_remaining"), 64); err != nil || n < 0 || n > 100 {
-			t.Errorf("auth1_sms_budget_remaining = %v, %v; want what is left of 100", n, err)
-		}
+		s.exec(t, `INSERT INTO sms_budget (hour, sent)
+			SELECT date_trunc('hour', now(), 'UTC') + h * interval '1 hour', 37 FROM generate_series(0, 1) h
+			ON CONFLICT (hour) DO UPDATE SET sent = excluded.sent`)
+		eventually(t, 25*time.Second, func() bool { // the relay reads it every 15 s
+			_, metrics := get(t, s.metrics+"/metrics")
+			return metricValue(metrics, "auth1_sms_budget_remaining") == "63"
+		})
 	})
 }
 

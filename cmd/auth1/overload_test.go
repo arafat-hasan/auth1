@@ -12,11 +12,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 )
 
 // reply is what a request of a concurrent burst got.
 type reply struct {
 	status int
+	header http.Header
 	retry  string
 	body   string
 	took   time.Duration
@@ -46,7 +49,7 @@ func send(url, body, token string) (reply, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
-	return reply{status: resp.StatusCode, retry: resp.Header.Get("Retry-After"), body: string(raw), took: time.Since(start)}, err
+	return reply{status: resp.StatusCode, header: resp.Header, retry: resp.Header.Get("Retry-After"), body: string(raw), took: time.Since(start)}, err
 }
 
 // wantOverloaded checks that r is 503 UNAVAILABLE with Retry-After: 1, given within most.
@@ -87,7 +90,7 @@ func signInBody(email, password string) string {
 // TestT36HashingSaturated is acceptance test T-36, and R-5 for the Argon2id slots: with one hashing
 // slot, a burst of sign-ins is hashed one at a time; the others wait no longer than queue_timeout and
 // get 503 with Retry-After, and memory stays that of a few hashes, not of the burst. What needs no
-// hash is served meanwhile.
+// hash is served all the while.
 func TestT36HashingSaturated(t *testing.T) {
 	const (
 		burst = 40
@@ -107,11 +110,24 @@ func TestT36HashingSaturated(t *testing.T) {
 			replies[i], errs[i] = send(s.api+"/v1/sessions", signInBody(fmt.Sprintf("nobody%d@example.org", i), "x"), "")
 		})
 	}
-	jwks, err := send(s.api+"/.well-known/jwks.json", "", "")
-	if err != nil || jwks.status != http.StatusOK {
-		t.Errorf("the key set during the burst: %d, %v; want 200", jwks.status, err)
+	ended := make(chan struct{})
+	go func() { wg.Wait(); close(ended) }()
+	served := 0 // key sets answered while a sign-in of the burst was still waiting
+	for during := true; during; {
+		jwks, err := send(s.api+"/.well-known/jwks.json", "", "")
+		if err != nil || jwks.status != http.StatusOK {
+			t.Errorf("the key set during the burst: %d, %v; want 200", jwks.status, err)
+		}
+		select {
+		case <-ended:
+			during = false
+		case <-time.After(5 * time.Millisecond):
+			served++
+		}
 	}
-	wg.Wait()
+	if served == 0 {
+		t.Error("no key set was served during the burst")
+	}
 	peak := stop()
 
 	hashed, refused := 0, 0
@@ -137,12 +153,14 @@ func TestT36HashingSaturated(t *testing.T) {
 }
 
 // TestPoolExhausted is R-5 for the database, with a pool of 2: while two sign-ins hold both
-// connections, waiting for an account another transaction has locked, a request that reads outside a
-// transaction and one that opens one get 503 with Retry-After within acquire_timeout, though hashing
-// slots are free. The two held finish once the lock is released.
+// connections, waiting for an account another transaction has locked, a request that first reads
+// outside a transaction and one that first opens one (a refresh) get 503 with Retry-After, as the
+// contract has it, within one acquire_timeout, though hashing slots are free: nothing audits the
+// failure, which would wait for a second. The two held finish once the lock is released.
 func TestPoolExhausted(t *testing.T) {
 	const email = "ada@example.org"
-	s := startSignInServer(t, "AUTH1_DATABASE_MAX_CONNS=2", "AUTH1_DATABASE_ACQUIRE_TIMEOUT=500ms",
+	secret := strings.Repeat("A", 43) // no token or handle
+	s := startSignInServer(t, "AUTH1_DATABASE_MAX_CONNS=2", "AUTH1_DATABASE_ACQUIRE_TIMEOUT=1s",
 		"AUTH1_PASSWORDS_ARGON2_MAX_CONCURRENT=8")
 	id := s.account(t, email)
 	a := s.signIn(t, "web", email, regPassword, "")
@@ -177,11 +195,17 @@ func TestPoolExhausted(t *testing.T) {
 			AND wait_event_type = 'Lock'`) == 2
 	})
 
-	const most = 3 * time.Second // the timeout, and room for a slow machine
+	contract := apitest.New(t)
+	audits := s.count(t, "SELECT count(*) FROM auth_audit")
+	const most = 1900 * time.Millisecond // the timeout, and less than a second one
 	for what, r := range map[string][2]string{
 		"a read outside a transaction": {"/v1/me", ""},
 		"a sign-in":                    {"/v1/sessions", signInBody("nobody@example.org", "x")},
 		"a reset request":              {"/v1/password-resets", `{"client_id":"web","value":"nobody@example.org"}`},
+		"a refresh":                    {"/v1/sessions/refresh", `{"refresh_token":"` + secret + `"}`},
+		"a registration's code": {"/v1/registrations/019b0000-0000-7000-8000-000000000001/verify",
+			`{"handle":"` + secret + `","identifier_type":"email","code":"123456"}`},
+		"a reset's start": {"/v1/password-resets/start", `{"token":"` + secret + `"}`},
 	} {
 		tok := ""
 		if r[1] == "" {
@@ -192,6 +216,21 @@ func TestPoolExhausted(t *testing.T) {
 			t.Fatal(err)
 		}
 		got.wantOverloaded(t, what, most)
+		method := http.MethodPost
+		if r[1] == "" {
+			method = http.MethodGet
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, r[0], strings.NewReader(r[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		contract.Check(t, req, &http.Response{StatusCode: got.status, Header: got.header,
+			Body: io.NopCloser(strings.NewReader(got.body)), Request: req})
+	}
+	if n := s.count(t, "SELECT count(*) FROM auth_audit"); n != audits {
+		t.Errorf("%d audits of requests without a connection; want none", n-audits)
 	}
 
 	if err := lock.Rollback(); err != nil {

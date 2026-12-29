@@ -77,9 +77,11 @@ func withTypes(t *testing.T, types ...string) identifierOption {
 		if errs != nil {
 			t.Fatal(errs)
 		}
-		e.ideps.Notices = app.NewNotices(e.repo, e.ideps.Outbox, app.NewMessages(names), e.ideps.Registry, e.clock,
-			e.sms,
-			app.NoticeOptions{RetiredAddressWindow: window})
+		var err error
+		if e.ideps.Notices, err = app.NewNotices(e.repo, e.ideps.Outbox, app.NewMessages(names), e.ideps.Registry, e.clock,
+			e.sms, app.NoticeOptions{RetiredAddressWindow: window}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

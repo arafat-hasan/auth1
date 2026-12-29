@@ -484,7 +484,7 @@ func (m *MyTOTP) RegenerateRecoveryCodes(ctx context.Context, cur CurrentSession
 	}
 	batch := m.d.IDs.New()
 	err = m.d.Reauth.Do(ctx, passed, func(ctx context.Context, in Reauthenticated) (answer, err error) {
-		skip, err := m.replaceCodes(ctx, in.Account, batch, codes)
+		skip, err := m.replaceCodes(ctx, in, batch, codes)
 		if skip != "" {
 			in.Details["notice_skipped"] = string(skip)
 		}
@@ -496,12 +496,16 @@ func (m *MyTOTP) RegenerateRecoveryCodes(ctx context.Context, cur CurrentSession
 	return shown, nil
 }
 
-// replaceCodes stores the batch in place of the account's recovery codes and sends the notice.
-func (m *MyTOTP) replaceCodes(ctx context.Context, a account.Account, batch uuid.UUID, codes []account.RecoveryCode) (NoticeSkip, error) {
-	if err := m.d.Accounts.ReplaceRecoveryCodes(ctx, a.ID, batch, codes); err != nil {
+// replaceCodes stores the batch in place of the account's recovery codes and sends the notice, after
+// that of an old code used to reauthenticate.
+func (m *MyTOTP) replaceCodes(ctx context.Context, in Reauthenticated, batch uuid.UUID, codes []account.RecoveryCode) (NoticeSkip, error) {
+	if err := m.d.Accounts.ReplaceRecoveryCodes(ctx, in.Account.ID, batch, codes); err != nil {
 		return "", err
 	}
-	return m.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeRecoveryCodes,
+	if err := in.NotifyUsed(ctx); err != nil {
+		return "", err
+	}
+	return m.d.Notices.Send(ctx, in.Account, Notice{Purpose: message.NoticeRecoveryCodes,
 		Variables: map[string]any{"change": recoveryCodesRegenerated, "remaining_codes": len(codes)}})
 }
 
@@ -541,6 +545,9 @@ func (m *MyTOTP) remove(ctx context.Context, in Reauthenticated) (answer, err er
 	}
 	revoked, err := m.d.Sessions.RevokeAllExcept(ctx, id, in.Current.SessionID, session.RevokeMFARemoved)
 	if err != nil {
+		return nil, err
+	}
+	if err := in.NotifyUsed(ctx); err != nil { // before the codes' removal is told
 		return nil, err
 	}
 	skip, err := m.d.Notices.Send(ctx, in.Account, Notice{Purpose: message.NoticeMFAChanged,

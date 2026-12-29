@@ -65,7 +65,7 @@ func (r serviceToken) VisitIssueServiceTokenResponse(w http.ResponseWriter) erro
 
 // oauthError is an RFC 6749 §5.2 error: invalid_client is 401, any other 400, and one with a
 // retryAfter, of a client past its limit (L-15), 429 with Retry-After. It has no
-// error_description, so no two invalid_client answers differ, and no WWW-Authenticate: the
+// error_description, so no two refused assertions answer differently (a client past L-15 sent one that verified), and no WWW-Authenticate: the
 // client authenticates in the body, not with the Authorization header.
 type oauthError struct {
 	code       clientcreds.OAuthCode

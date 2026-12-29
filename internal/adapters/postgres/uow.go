@@ -17,7 +17,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/arafat-hasan/auth1/internal/app"
-	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 )
 
@@ -139,10 +138,6 @@ func (t *txn) finish(ctx context.Context) error {
 	return nil
 }
 
-// unavailable is the domain failure for a pool that hands out no connection in time, to be retried
-// after a second (TDD-07 §7).
-var unavailable = &domain.Error{Code: domain.CodeUnavailable, Detail: "The service is temporarily unavailable.", RetryAfter: time.Second}
-
 // UnitOfWork implements app.UnitOfWork with one READ COMMITTED transaction (TDD-01 §4.2, §6).
 type UnitOfWork struct {
 	db             *bun.DB
@@ -262,12 +257,12 @@ func (u *UnitOfWork) acquire(ctx context.Context) (bun.Conn, error) {
 }
 
 // failure is the error of op failing with err for want of the database: ctx's error when ctx has
-// ended, otherwise UNAVAILABLE wrapping err.
+// ended, otherwise app.ErrStoreUnavailable wrapping err.
 func failure(ctx context.Context, op string, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%s: %w", op, ctx.Err())
 	}
-	return fmt.Errorf("%s: %w: %w", op, unavailable, err)
+	return fmt.Errorf("%s: %w: %w", op, app.ErrStoreUnavailable, err)
 }
 
 // Conn returns the executor for a repository: the transaction Do opened, when ctx carries one,

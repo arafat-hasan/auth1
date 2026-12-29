@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/arafat-hasan/auth1/internal/domain/account"
@@ -68,11 +69,26 @@ type Notices struct {
 	opts     NoticeOptions
 }
 
-// NewNotices returns the notices writer.
+// NewNotices returns the notices writer, or an error naming what is missing.
 func NewNotices(accounts Accounts, outbox OutboxWriter, messages *Messages, registry *identifier.Registry,
 	clock Clock, sms SMSBudget, opts NoticeOptions,
-) *Notices {
-	return &Notices{accounts: accounts, outbox: outbox, messages: messages, registry: registry, clock: clock, sms: sms, opts: opts}
+) (*Notices, error) {
+	var missing []string
+	for _, f := range []struct {
+		name string
+		nil  bool
+	}{
+		{"Accounts", accounts == nil}, {"OutboxWriter", outbox == nil}, {"Messages", messages == nil},
+		{"Registry", registry == nil}, {"Clock", clock == nil}, {"SMSBudget", sms == nil},
+	} {
+		if f.nil {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("notices: missing %s", strings.Join(missing, ", "))
+	}
+	return &Notices{accounts: accounts, outbox: outbox, messages: messages, registry: registry, clock: clock, sms: sms, opts: opts}, nil
 }
 
 // Send writes notice n about account a. It runs inside UnitOfWork.Do, the use case's transaction;

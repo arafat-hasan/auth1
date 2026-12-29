@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/http/requestid"
 )
@@ -177,6 +178,24 @@ func TestNonDomainError(t *testing.T) {
 	}
 	if line["request_id"] != rec.Header().Get(requestid.Header) || line["request_id"] == "" {
 		t.Errorf("log request_id %v, response %q", line["request_id"], rec.Header().Get(requestid.Header))
+	}
+}
+
+// TestStoreUnavailableLogged: a request without a database connection is answered with its retry time,
+// and its cause is logged, not told.
+func TestStoreUnavailableLogged(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	rec, body := write(t, &logs, fmt.Errorf("find flow: %w: %w", app.ErrStoreUnavailable, errors.New("secret-cause")))
+	if rec.Code != http.StatusServiceUnavailable || body["code"] != "UNAVAILABLE" || rec.Header().Get("Retry-After") != "1" {
+		t.Errorf("got %d %v, Retry-After %q", rec.Code, body, rec.Header().Get("Retry-After"))
+	}
+	if strings.Contains(rec.Body.String(), "secret-cause") {
+		t.Error("the cause reached the response")
+	}
+	if n := strings.Count(logs.String(), "secret-cause"); n != 1 || !strings.Contains(logs.String(), `"level":"ERROR"`) {
+		t.Errorf("log %s; want the cause once", logs.String())
 	}
 }
 
