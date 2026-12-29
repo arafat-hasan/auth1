@@ -17,13 +17,15 @@ const (
 	identity  = "spiffe://cluster.local/ns/example/sa/notification"
 )
 
-// hook stands in for auth1's resolver hook: it answers status and, on 200, values.
+// hook stands in for auth1's resolver hook: it answers status with values on 200, else with problem
+// details, as auth1 does. garbled cuts a 200 answer off.
 type hook struct {
-	mu     sync.Mutex
-	status int
-	values map[string]string
-	calls  []resolveRequest
-	xfcc   []string
+	mu      sync.Mutex
+	status  int
+	garbled bool
+	values  map[string]string
+	calls   []resolveRequest
+	xfcc    []string
 }
 
 func (h *hook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,8 +39,14 @@ func (h *hook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.calls = append(h.calls, req)
 	h.xfcc = append(h.xfcc, r.Header.Get("X-Forwarded-Client-Cert"))
 	w.WriteHeader(h.status)
-	if h.status == http.StatusOK {
+	switch {
+	case h.garbled:
+		_, _ = io.WriteString(w, `{"values":{`)
+	case h.status == http.StatusOK:
 		_ = json.NewEncoder(w).Encode(map[string]any{"values": h.values})
+	default:
+		// JSON without values: only the status tells it from an answer whose references are closed.
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": h.status, "code": "REFUSED"})
 	}
 }
 
@@ -166,21 +174,37 @@ func TestDropsClosedReference(t *testing.T) {
 // remembered, so that auth1's retry delivers it.
 func TestUnresolvedIsRetried(t *testing.T) {
 	t.Parallel()
-	for _, status := range []int{http.StatusServiceUnavailable, http.StatusForbidden} {
-		h := &hook{status: status, values: resolved()}
+	for name, h := range map[string]*hook{
+		"unavailable": {status: http.StatusServiceUnavailable},
+		"refused":     {status: http.StatusForbidden},
+		"cut off":     {status: http.StatusOK, garbled: true},
+	} {
+		h.values = resolved()
 		base := start(t, h)
 		if got := post(t, base, request("c1:1", "email")); got != http.StatusServiceUnavailable {
-			t.Errorf("hook %d: status = %d, want 503", status, got)
+			t.Errorf("%s: status = %d, want 503", name, got)
 		}
 		h.mu.Lock()
-		h.status = http.StatusOK
+		h.status, h.garbled = http.StatusOK, false
 		h.mu.Unlock()
 		if got := post(t, base, request("c1:1", "email")); got != http.StatusAccepted {
-			t.Errorf("retry after %d: status = %d, want 202", status, got)
+			t.Errorf("%s: the retry's status = %d, want 202", name, got)
 		}
 		if got, raw := messages(t, base, "ada@example.org"); len(got) != 1 {
-			t.Errorf("after the retry, messages = %s, want one", raw)
+			t.Errorf("%s: after the retry, messages = %s, want one", name, raw)
 		}
+	}
+}
+
+// TestUnreachableIsRetried: while auth1 is down, a request is refused with 503, never dropped.
+func TestUnreachableIsRetried(t *testing.T) {
+	t.Parallel()
+	auth1 := httptest.NewServer(http.NotFoundHandler())
+	auth1.Close()
+	srv := httptest.NewServer(newService(auth1.URL, identity).routes())
+	t.Cleanup(srv.Close)
+	if got := post(t, srv.URL, request("c1:1", "email")); got != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", got)
 	}
 }
 
