@@ -9,9 +9,13 @@ cd "$(dirname "$0")/.."
 image=${1:?image} version=${2:?version} commit=${3:?commit}
 work=$(mktemp -d)
 chmod 755 "$work" # the image's user must be able to read what is mounted from it
-container=""
+container="" passed=""
 cleanup() {
-  if [ -n "$container" ]; then docker rm --force "$container" >/dev/null 2>&1 || true; fi
+  if [ -n "$container" ]; then
+    # Whatever failed, why is in the log, which goes with the container.
+    if [ -z "$passed" ]; then docker logs --tail 40 "$container" >&2 || true; fi
+    docker rm --force "$container" >/dev/null 2>&1 || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -58,15 +62,17 @@ ok "config check accepts both example configurations"
 # No database: serve starts, is alive and is not ready.
 container=$(docker run --detach "${locked[@]}" "${example[@]}" --publish 127.0.0.1::8080 \
   --env AUTH1_APP_ENVIRONMENT=development "$image" serve --config config.example.yaml)
-address=$(docker port "$container" 8080/tcp)
+address=$(docker port "$container" 8080/tcp) || fail "serve exited at once"
 curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 \
   --output /dev/null "http://$address/livez" 2>"$work/curl" ||
-  { docker logs "$container" >&2; fail "serve is not alive: $(tail -1 "$work/curl")"; }
-status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$address/readyz")
+  fail "serve is not alive: $(tail -1 "$work/curl")"
+status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "http://$address/readyz") ||
+  fail "/readyz does not answer"
 [ "$status" = 503 ] || fail "/readyz without a database is $status, want 503"
 ok "serves on a read-only root filesystem"
 
 docker stop --timeout 30 "$container" >/dev/null
 code=$(docker inspect --format '{{.State.ExitCode}}' "$container")
-[ "$code" = 0 ] || { docker logs "$container" >&2; fail "serve exited $code on SIGTERM, want 0"; }
+[ "$code" = 0 ] || fail "serve exited $code on SIGTERM, want 0"
+passed=1
 ok "stops cleanly on SIGTERM"

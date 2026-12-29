@@ -34,7 +34,8 @@ published for `keys.min_publish_before_use` before it signs.
 - **Memory:** 256 MiB + `passwords.argon2.max_concurrent` × `memory`, + 25%. Change both together.
 - **PostgreSQL connections:** each replica opens at most `database.max_conns` + 3: the pool, the
   readiness probe's own connection, the relay's `LISTEN` and the job leader's lock. During a rollout
-  one more replica runs, so 3 × 23 = 69 with these files, plus the migration Job's.
+  the two new pods can run while both old ones are still stopping (Kubernetes does not count a stopping
+  pod in `maxSurge`), so allow for 4 × 23 = 92 with these files, plus the migration Job's.
 - **Grace period:** auth1 stops within 25 s of SIGTERM (5 s failing `/readyz`, 15 s for the requests
   in flight, 5 s for telemetry). A `preStop` delay, or a mesh sidecar that must outlive auth1, adds to
   the 30 s.

@@ -285,9 +285,9 @@ park. `Claim` returns an `app.DeliveryClaim`: the leased rows, how many rows it 
 claims again while that is all it asked for, so dropped rows never hold back due ones) and the rows
 it parked for their body, which the relay logs. Each relay has 8 senders and claims only for idle
 ones; it wakes on
-`postgres.Listener` (a pgx connection of its own on `auth1_outbox`, reconnecting, so `max_conns` + 2
-per instance) and on `outbox.poll_interval`, and records `auth1_outbox_age_seconds` /
-`auth1_outbox_parked` (destination `delivery`) every 15 s, from the partial indexes
+`postgres.Listener` (a pgx connection of its own on `auth1_outbox`, reconnecting; with the
+readiness probe's and the job leader's, `max_conns` + 3 per instance) and on `outbox.poll_interval`, and
+records `auth1_outbox_age_seconds` / `auth1_outbox_parked` (destination `delivery`) every 15 s, from the partial indexes
 `outbox_delivery_pending` and `outbox_parked` (migration `000003`). `serve` runs both in its
 errgroup. The serve tests use `serveEnv` (development with `capture`, since they read
 `/dev/messages`); `serveDeps.resolver` replaces the in-process resolver in tests.
