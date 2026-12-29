@@ -20,7 +20,8 @@ cleanup() {
     compose ps --all >&2 || true
     compose logs --no-color --tail 40 >&2 || true
   fi
-  compose down --volumes --remove-orphans --timeout 30 >/dev/null 2>&1 || true
+  compose down --volumes --remove-orphans --timeout 30 >"$work/down" 2>&1 ||
+    { cat "$work/down"; echo "the stack $COMPOSE_PROJECT_NAME may be left behind"; } >&2
   docker image rm "$AUTH1_IMAGE" "$NOTIFICATION_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -44,9 +45,13 @@ compose up --build --detach --wait --wait-timeout 180 || fail "the stack did not
 api="http://$(compose port auth1 8080)"
 inbox="http://$(compose port notification 8025)"
 
-curl --silent --show-error --fail "$api/readyz" >"$work/ready" || fail "/readyz: $(cat "$work/ready")"
-jq --exit-status '[.checks[] | select(.status != "ok")] == [] and ([.checks[].name] | index("broker") and index("redis"))' \
-  "$work/ready" >/dev/null || fail "/readyz reports a failing or missing check: $(cat "$work/ready")"
+# auth1 is ready without its broker and Redis, so they may follow a little later.
+all_ok() {
+  curl --silent --show-error --fail-with-body "$api/readyz" >"$work/ready" 2>"$work/curl" &&
+    jq --exit-status '[.checks[] | select(.status != "ok")] == [] and ([.checks[].name] | index("broker") and index("redis"))' \
+      "$work/ready" >/dev/null
+}
+within 15 all_ok || fail "/readyz reports a failing or missing check: $(cat "$work/ready" "$work/curl")"
 ok "ready: $(jq --raw-output '[.checks[].name] | join(", ")' "$work/ready")"
 
 lock=$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.Config.User}}' "$(compose ps --quiet auth1)")
@@ -65,10 +70,10 @@ curl --silent --show-error --header 'Content-Type: application/json' "$api/v1/re
 flow=$(jq --raw-output '.flow_id // empty' "$work/started")
 [ -n "$flow" ] || fail "registration refused: $(cat "$work/started")"
 read_code() {
-  code=$(curl --silent --get --data-urlencode "to=$email" "$inbox/messages" | jq --raw-output '.messages[0].variables.code // empty')
+  code=$(curl --silent --show-error --get --data-urlencode "to=$email" "$inbox/messages" 2>"$work/curl" | jq --raw-output '.messages[0].variables.code // empty')
   [ -n "$code" ]
 }
-within 15 read_code || fail "no code reached the notification service"
+within 15 read_code || fail "no code reached the notification service $(cat "$work/curl")"
 jq --arg code "$code" '{handle, identifier_type: "email", code: $code}' "$work/started" >"$work/verify"
 curl --silent --show-error --header 'Content-Type: application/json' "$api/v1/registrations/$flow/verify" \
   --data "@$work/verify" >"$work/verified"
@@ -77,11 +82,11 @@ ok "a registration code went through the notification service and verified the e
 
 # Replace the keyring by rename, as an editor or a secret mount does: without its next key. The
 # service reads the file again every 30 s.
-published() { [ "$(curl --silent "$api/.well-known/jwks.json" | jq '.keys | length')" = "$1" ]; }
+published() { [ "$(curl --silent --show-error "$api/.well-known/jwks.json" 2>"$work/curl" | jq '.keys | length')" = "$1" ]; }
 published 2 || fail "the example keyring does not publish two keys"
 sed '/alg: ES256/,$d' "$work/secrets/signing/keyring.yaml" >"$work/secrets/signing/keyring.new"
 mv "$work/secrets/signing/keyring.new" "$work/secrets/signing/keyring.yaml"
-within 45 published 1 || fail "the running service did not see the replaced keyring"
+within 45 published 1 || fail "the running service did not see the replaced keyring $(cat "$work/curl")"
 ok "the running service picked up a replaced keyring"
 
 # Recreate auth1 with another setting: "up --wait" must wait for the new one, so the service that
@@ -93,9 +98,10 @@ AUTH1_KEYS_MIN_PUBLISH_BEFORE_USE=1s compose up --detach --wait --wait-timeout 1
 [ "$(started ready)" != "$ready_before" ] || fail "up --wait kept the health of the auth1 before"
 ok "up --wait waits for a recreated auth1"
 
-compose down --volumes --timeout 30 >/dev/null 2>&1 || fail "compose down"
-left=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
-  docker volume ls --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
-[ -z "$left" ] || fail "left behind: $left"
+compose down --volumes --timeout 30 >"$work/down" 2>&1 || fail "compose down: $(cat "$work/down")"
+# Apart, so that either command's failure ends the script.
+containers=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
+volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
+[ -z "$containers$volumes" ] || fail "left behind: $containers $volumes"
 passed=1
 ok "nothing left behind"
