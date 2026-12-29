@@ -1,0 +1,42 @@
+# Example Kubernetes manifests
+
+A starting point, not a finished deployment: every host, client, image and secret is a placeholder.
+`make check-k8s` validates the schemas; `go test ./test/deploy` checks that the manifests agree with
+the configuration they mount.
+
+| File | |
+|---|---|
+| `configmap.yaml` | The configuration and the password deny-list |
+| `secrets.example.yaml` | The shape of the secrets. auth1 refuses the placeholders; create the real ones with your secret manager |
+| `serviceaccount.yaml` | The workload identity |
+| `migrate-job.yaml` | `config check`, then `migrate up` as `auth1_migrator` |
+| `deployment.yaml`, `service.yaml`, `pdb.yaml` | The service |
+
+## Order
+
+1. Once per database, a DBA creates the roles: [deploy/postgres](../postgres/README.md).
+2. Create the secrets, then apply `serviceaccount.yaml` and `configmap.yaml`.
+3. Before each release, delete the last `auth1-migrate` Job, set the new image in `migrate-job.yaml`,
+   apply it and wait for it to complete.
+4. Apply `deployment.yaml`, `service.yaml` and `pdb.yaml`.
+
+On a new database the first deployment takes 15 minutes to become ready: the first signing key is
+published for `keys.min_publish_before_use` before it signs.
+
+## Sizes
+
+- **Memory:** 256 MiB + `passwords.argon2.max_concurrent` × `memory`, + 25%. Change both together.
+- **PostgreSQL connections:** each replica opens at most `database.max_conns` + 3: the pool, the
+  readiness probe's own connection, the relay's `LISTEN` and the job leader's lock. During a rollout
+  one more replica runs, so 3 × 23 = 69 with these files, plus the migration Job's.
+- **Grace period:** auth1 stops within 25 s of SIGTERM (5 s failing `/readyz`, 15 s for the requests
+  in flight, 5 s for telemetry). A `preStop` delay, or a mesh sidecar that must outlive auth1, adds to
+  the 30 s.
+
+## Keep
+
+- **Whole-directory secret mounts.** A `subPath` mount is never updated, so a rotated keyring would not
+  reach the pod.
+- **`enableServiceLinks: false`.** Otherwise the Service named `auth1` adds variables such as
+  `AUTH1_PORT` to the pods, which auth1 reads as configuration and refuses.
+- **Port 9090 inside the cluster.** The Service does not expose the metrics.

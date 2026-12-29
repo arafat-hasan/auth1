@@ -1,0 +1,49 @@
+# auth1's configuration (config.example.yaml lists every key) and the deny-list of passwords.
+# Every value here is an example: replace the hosts, the clients and the service callers. What is
+# left out has its default, which reads the secrets from the paths the pods mount.
+# A change here reaches a running pod's files but not the running service: restart the Deployment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth1-config
+  labels: { app.kubernetes.io/name: auth1 }
+data:
+  # Replace with a real list, one password per line (TDD-03 §2).
+  common-passwords.txt: |
+    passwordpassword
+    123456789012
+  # Keep this key last: scripts/check-image.sh reads it to the end of the file.
+  config.yaml: |
+    app:
+      environment: production
+    http:
+      issuer: https://id.example.com
+      trusted_proxies: [10.0.0.0/8] # the ingress; only its forwarding headers count
+    clients:
+      - id: web
+        audience: example-web
+        allowed_roles: [user]
+        default_roles: [user]
+        first_factors: [password]
+        self_registration: true
+        refresh_transport: cookie
+        origins: [https://www.example.com]
+        link_base_url: https://www.example.com/account
+    identifiers: # naming email alone drops the default phone type, which needs an SMS budget
+      email: { required: true, verify: email_link, sign_in: true }
+    mfa:
+      totp: { issuer: Example }
+    passwords:
+      argon2: { memory: 64MiB, max_concurrent: 4 } # the Deployment's memory follows from these
+    delivery:
+      adapter: notification
+      notification:
+        request_url: http://notification/v1/requests
+    service_auth:
+      mode: mesh
+      mesh:
+        trusted_sidecar_cidrs: [127.0.0.1/32, "::1/128"]
+      callers:
+        - identity: spiffe://cluster.local/ns/example/sa/notification
+          scopes: [delivery:resolve]
+    database: { max_conns: 20 } # each replica opens at most max_conns + 3 connections (README.md)

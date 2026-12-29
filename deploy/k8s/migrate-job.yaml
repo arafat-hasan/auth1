@@ -1,0 +1,85 @@
+# Runs before each deployment: checks the configuration and its secrets, then applies the pending
+# migrations as auth1_migrator. A finished Job cannot be changed: delete it before the next one.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: auth1-migrate
+  labels: { app.kubernetes.io/name: auth1 }
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: auth1
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: auth1
+      automountServiceAccountToken: false
+      # Off, or a Service named auth1 would add AUTH1_… variables to the pod, which auth1 reads as
+      # configuration and refuses.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532 # reads the secrets, mounted for the group only
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: config-check
+          image: registry.example.com/auth1:1.0.0
+          args: [config, check, --config=/config/config.yaml]
+          resources: &resources
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: signing, mountPath: /secrets/signing, readOnly: true }
+            - { name: fields, mountPath: /secrets/fields, readOnly: true }
+            - { name: mac, mountPath: /secrets/mac, readOnly: true }
+            - { name: pepper, mountPath: /secrets/pepper, readOnly: true }
+            - { name: bootstrap, mountPath: /secrets/bootstrap, readOnly: true }
+            - { name: db, mountPath: /secrets/db, readOnly: true }
+            - { name: amqp, mountPath: /secrets/amqp, readOnly: true }
+      containers:
+        - name: migrate
+          image: registry.example.com/auth1:1.0.0
+          args: [migrate, up, --config=/config/config.yaml, --dsn-file=/secrets/migrator/dsn]
+          resources: *resources
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: signing, mountPath: /secrets/signing, readOnly: true }
+            - { name: fields, mountPath: /secrets/fields, readOnly: true }
+            - { name: mac, mountPath: /secrets/mac, readOnly: true }
+            - { name: pepper, mountPath: /secrets/pepper, readOnly: true }
+            - { name: bootstrap, mountPath: /secrets/bootstrap, readOnly: true }
+            - { name: db, mountPath: /secrets/db, readOnly: true }
+            - { name: amqp, mountPath: /secrets/amqp, readOnly: true }
+            - { name: migrator, mountPath: /secrets/migrator, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: auth1-config }
+        - name: signing
+          secret: { secretName: auth1-signing, defaultMode: 0440 }
+        - name: fields
+          secret: { secretName: auth1-fields, defaultMode: 0440 }
+        - name: mac
+          secret: { secretName: auth1-mac, defaultMode: 0440 }
+        - name: pepper
+          secret: { secretName: auth1-pepper, defaultMode: 0440 }
+        - name: bootstrap
+          secret: { secretName: auth1-bootstrap, defaultMode: 0440 }
+        - name: db
+          secret: { secretName: auth1-db, defaultMode: 0440 }
+        - name: amqp
+          secret: { secretName: auth1-amqp, defaultMode: 0440 }
+        - name: migrator
+          secret: { secretName: auth1-migrator-db, defaultMode: 0440 }
