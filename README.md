@@ -43,8 +43,31 @@ make build
 ./bin/auth1 version
 ```
 
-`make test` and `make lint` run the tests and the linters. Nothing else runs yet; the work packages
-in the roadmap add the service step by step.
+`make test` and `make lint` run the tests and the linters.
+
+## Running
+
+The local stack needs only Docker. It builds auth1 and runs it with PostgreSQL, Redis, RabbitMQ and
+a fake notification service, on public development keys; [its README](deploy/compose/README.md)
+registers an account with it.
+
+```bash
+make compose-up
+```
+
+```bash
+curl http://localhost:8080/readyz
+```
+
+```bash
+make compose-down
+```
+
+## Deploying
+
+`make image` builds the container image: distroless, non-root, and able to run with a read-only root
+filesystem. [deploy/k8s](deploy/k8s/README.md) has example Kubernetes manifests, with placeholders for
+every secret, and [deploy/postgres](deploy/postgres/README.md) the database roles.
 
 ## License
 
