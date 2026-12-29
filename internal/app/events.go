@@ -88,6 +88,11 @@ func ServiceActor(c ServiceCaller) EventActor {
 	return EventActor{Kind: ActorService, ID: c.ID, OnBehalfOf: c.Actor}
 }
 
+// OperatorActor is the operator name, running a command of the auth1 binary (TDD-08 §1).
+func OperatorActor(name string) EventActor {
+	return EventActor{Kind: ActorOperator, ID: name}
+}
+
 // IdentifierVerified is the data of account.identifier_verified: an identifier was verified at
 // registration, at invitation acceptance or by a resume. It names the identifier, never its value
 // (T-9).

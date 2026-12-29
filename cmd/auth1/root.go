@@ -17,6 +17,6 @@ func newRootCmd(info buildInfo) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.AddCommand(newVersionCmd(info), newConfigCmd(os.Environ), newServeCmd(os.Environ, info, defaultServeDeps()),
-		newMigrateCmd(os.Environ, migrations.FS), newOutboxCmd(os.Environ))
+		newMigrateCmd(os.Environ, migrations.FS), newOutboxCmd(os.Environ), newKeysCmd(os.Environ))
 	return root
 }

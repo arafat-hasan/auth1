@@ -10,10 +10,6 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 )
 
-// ErrActor is returned for a missing or malformed operator name: 1 to 128 printable ASCII
-// characters, as an Auth1-Actor header.
-var ErrActor = errors.New("the operator's name must be 1 to 128 printable ASCII characters")
-
 // The audit actions of the outbox commands.
 const (
 	ActionOutboxList  = "outbox.list"
@@ -36,20 +32,6 @@ func NewOutbox(store app.ParkedOutbox, uow app.UnitOfWork, audit app.AuditWriter
 		return nil, errors.New("outbox commands: a store, a unit of work and an audit writer are required")
 	}
 	return &Outbox{store: store, uow: uow, audit: audit}, nil
-}
-
-// CheckActor returns ErrActor for an operator name that is empty, longer than 128 bytes or not
-// printable ASCII. The commands check it themselves; a CLI checks it before opening anything.
-func CheckActor(actor string) error {
-	if actor == "" || len(actor) > 128 {
-		return ErrActor
-	}
-	for i := range len(actor) {
-		if actor[i] < 0x20 || actor[i] > 0x7e {
-			return ErrActor
-		}
-	}
-	return nil
 }
 
 // List returns up to limit parked rows, oldest first, and audits outbox.list with their count.

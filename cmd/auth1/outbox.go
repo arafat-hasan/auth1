@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/app"
@@ -31,43 +30,17 @@ func newOutboxCmd(environ func() []string) *cobra.Command {
 			"later events until it is retried or skipped. Every command is audited as --actor.",
 	}
 
-	// withOutbox registers --config and --actor on c; check validates the arguments before the
-	// configuration is read; run gets the commands on the database.
+	// withOutbox is operatorCmd with the outbox commands.
 	withOutbox := func(c *cobra.Command, check func(args []string) error,
 		run func(c *cobra.Command, args []string, o *ops.Outbox, actor string) error,
 	) *cobra.Command {
-		var path, actor string
-		c.Flags().StringVar(&path, "config", "", "configuration file (YAML)")
-		c.Flags().StringVar(&actor, "actor", "", "the operator running the command, for the audit log (required)")
-		_ = c.MarkFlagRequired("config")
-		_ = c.MarkFlagRequired("actor")
-		c.RunE = func(c *cobra.Command, args []string) error {
-			if err := ops.CheckActor(actor); err != nil {
-				return fmt.Errorf("--actor: %w", err)
-			}
-			if err := check(args); err != nil {
-				return err
-			}
-			cfg, problems, err := loadConfig(path, environ())
+		return operatorCmd(environ, c, check, func(c *cobra.Command, args []string, e operatorEnv) error {
+			o, err := ops.NewOutbox(postgres.NewParkedOutbox(e.db), e.uow, e.audit)
 			if err != nil {
 				return err
 			}
-			if len(problems) > 0 {
-				return printProblems(c.ErrOrStderr(), problems)
-			}
-			db, err := postgres.Open(cfg.Database, cfg.App.Environment)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = db.Close() }()
-			o, err := ops.NewOutbox(postgres.NewParkedOutbox(db),
-				postgres.NewUnitOfWork(db, cfg.Database.AcquireTimeout, noop.NewTracerProvider()), postgres.NewAudit(db))
-			if err != nil {
-				return err
-			}
-			return run(c, args, o, actor)
-		}
-		return c
+			return run(c, args, o, e.actor)
+		})
 	}
 
 	var parked bool
