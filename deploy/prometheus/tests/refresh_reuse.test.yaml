@@ -1,0 +1,36 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 10m # a week at 1 min is slow to evaluate
+
+tests:
+  - name: a spike after a quiet day
+    interval: 10m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x150 10+10x6' }
+      - { series: 'auth1_refresh_total{client="web", result="ok", instance="a"}', values: '0+100x160' }
+    alert_rule_test:
+      - eval_time: 1500m
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+      - eval_time: 1560m
+        alertname: Auth1RefreshReuse
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations: { summary: "Refresh tokens are reused more than 3 times as often as in the last 7 days", runbook: docs/runbooks/refresh-reuse.md }
+
+  - name: a few after a quiet day
+    interval: 10m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x150 1 2 3 4x4' }
+    alert_rule_test:
+      - eval_time: 1560m
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+
+  - name: as many as every hour of the week
+    interval: 10m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0+1x1008' }
+    alert_rule_test:
+      - eval_time: 168h
+        alertname: Auth1RefreshReuse
+        exp_alerts: []

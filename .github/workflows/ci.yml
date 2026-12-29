@@ -84,3 +84,11 @@ jobs:
           cache-dependency-path: tools/go.sum
       - name: Kubernetes manifests
         run: make check-k8s
+
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Alert rules
+        run: make check-alerts

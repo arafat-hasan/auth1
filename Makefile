@@ -3,7 +3,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .PHONY: build test lint vuln generate spec-lint spec-diff migrate \
-	image check-image check-compose check-k8s compose-up compose-down
+	image check-image check-compose check-k8s check-alerts compose-up compose-down
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/auth1 ./cmd/auth1
@@ -56,3 +56,7 @@ check-compose:
 
 check-k8s:
 	./scripts/check-k8s.sh
+
+# The Prometheus rules (deploy/prometheus) and their tests, with promtool in Docker.
+check-alerts:
+	./scripts/check-alerts.sh

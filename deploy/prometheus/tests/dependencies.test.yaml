@@ -1,0 +1,83 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: errors that go on
+    interval: 1m
+    input_series:
+      - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0+3x20' }
+      - { series: 'auth1_rate_limiter_errors_total{instance="b"}', values: '0x20' }
+      - { series: 'auth1_hash_rejected_total{instance="a"}', values: '0+3x20' }
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1RedisDown
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "The per-IP rate limits fail open: Redis does not answer", runbook: docs/runbooks/redis-down.md }
+      - eval_time: 10m
+        alertname: Auth1HashingSaturated
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "Requests are refused because every password-hashing slot is busy", runbook: docs/runbooks/hashing-saturated.md }
+
+  - name: one burst of errors
+    interval: 1m
+    input_series:
+      - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0 0 9x20' }
+      - { series: 'auth1_hash_rejected_total{instance="a"}', values: '0 0 9x20' }
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+
+  - name: the SMS budget runs out and starts again
+    interval: 1m
+    input_series:
+      - { series: 'auth1_sms_budget_remaining{instance="a"}', values: '10 9 0 100' }
+      - { series: 'auth1_sms_budget_remaining{instance="b"}', values: '10 9 0 100' }
+      - { series: 'auth1_sms_budget_limit{instance="a"}', values: '100x3' }
+      - { series: 'auth1_sms_budget_limit{instance="b"}', values: '100x3' }
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations: { summary: "Less than 10% of this hour's SMS budget is left", runbook: docs/runbooks/sms-budget.md }
+      - eval_time: 1m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "This hour's SMS budget is spent: no text message is sent", runbook: docs/runbooks/sms-budget.md }
+      - eval_time: 3m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []

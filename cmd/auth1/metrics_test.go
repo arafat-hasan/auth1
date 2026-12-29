@@ -140,6 +140,8 @@ func TestMetricsComplete(t *testing.T) {
 		t.Errorf("SMS budget %v of %v; want 100 of 100", left, limit)
 	}
 
+	s.checkSelectors(t, fresh)
+
 	id, token, cookie := s.webSignIn(t, "ada@example.org")
 	s.signIn(t, "web", "ada@example.org", "not the password", "").want(t, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 	s.refresh(t, refreshReq{cookie: cookie, origin: webOrigin}).want(t, http.StatusOK, "")
@@ -213,4 +215,34 @@ func (s series) like(key string) []string {
 	return slices.DeleteFunc(slices.Sorted(maps.Keys(s)), func(k string) bool {
 		return k != base && !strings.HasPrefix(k, base+"{")
 	})
+}
+
+// checkSelectors holds the label values that the alert rules select to the series of a fresh start,
+// and the jobs that the rules watch to those that serve runs.
+func (s regServer) checkSelectors(t *testing.T, fresh series) {
+	t.Helper()
+	rules, err := os.ReadFile("deploy/prometheus/alerts.rules.yaml") // serve runs in the repository's root
+	if err != nil {
+		t.Fatal(err)
+	}
+	selectors := regexp.MustCompile(`(auth1_[a-z_]+)\{([a-z_]+)=~?"([^"]+)"\}`).FindAllStringSubmatch(string(rules), -1)
+	watched := map[string]bool{}
+	for _, m := range selectors {
+		for _, value := range strings.Split(m[3], "|") {
+			if m[2] == "job_name" {
+				watched[m[1]+`{job_name="`+value+`"}`] = true
+			}
+			if value == "event" {
+				continue // the relay of events is off without a broker
+			}
+			label := m[2] + `="` + value + `"`
+			if !slices.ContainsFunc(fresh.like(m[1]), func(k string) bool { return strings.Contains(k, label) }) {
+				t.Errorf("the alert rules select %s{%s}, which nothing exposes", m[1], label)
+			}
+		}
+	}
+	jobs := fresh.like("auth1_job_last_success_timestamp")
+	if got := slices.Sorted(maps.Keys(watched)); !slices.Equal(got, jobs) {
+		t.Errorf("the alert rules watch %v; serve runs %v", got, jobs)
+	}
 }

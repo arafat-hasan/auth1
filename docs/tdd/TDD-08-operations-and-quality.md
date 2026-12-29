@@ -424,7 +424,8 @@ within 500 ms, 300 ms and 200 ms.
 
 The sign-in requests are `POST` on `/sessions`, `/sessions/otp`, `/sessions/otp/verify` and
 `/sessions/mfa`, the refresh requests `POST` on `/sessions/refresh`, and the JWKS requests `GET` on
-`/.well-known/jwks.json`, under any base path. A 4xx in time is a good answer.
+`/.well-known/jwks.json`, under any base path. A 4xx in time is a good answer. The rules select the
+`otel_scope_name` of auth1, since other services expose the same metric.
 
 `deploy/prometheus/` holds the rules: `recording.rules.yaml` for the SLIs and
 `alerts.rules.yaml` for the alerts, tested by `promtool test rules` with a firing and a non-firing

@@ -1,0 +1,28 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: one replica has each problem
+    interval: 1m
+    input_series:
+      - { series: 'auth1_signing_key_problem{problem="not_promotable", instance="a"}', values: '0 1 0' }
+      - { series: 'auth1_signing_key_problem{problem="not_promotable", instance="b"}', values: '0 0 0' }
+      - { series: 'auth1_signing_key_problem{problem="file_invalid", instance="a"}', values: '0 0 0' }
+      - { series: 'auth1_signing_key_problem{problem="file_invalid", instance="b"}', values: '0 0 1' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1SigningKeyNotPromotable
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations: { summary: "The active signing key was published too late to sign yet", runbook: docs/runbooks/signing-key-rotation.md }
+      - eval_time: 1m
+        alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: Auth1SigningKeyNotPromotable
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: Auth1SigningKeyringInvalid
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "The signing keyring file is invalid; the last valid one is in use", runbook: docs/runbooks/signing-key-rotation.md }

@@ -1,0 +1,132 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: an expired flow stays open
+    interval: 1m
+    input_series:
+      - { series: 'auth1_expired_flow_age_seconds{instance="a"}', values: '3600 3601 0' }
+      - { series: 'auth1_expired_flow_age_seconds{instance="b"}', values: '3600 3601 0' }
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "A flow that expired more than 1 h ago is still open", runbook: docs/runbooks/expiry-job-stalled.md }
+      - eval_time: 2m
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts: []
+
+  - name: every job stops, and bootstrap ran once
+    interval: 1m
+    input_series:
+      - { series: 'auth1_job_last_success_timestamp{job_name="flow-expiry", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="successor-erasure", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-detail-clearing", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-partitions", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="bootstrap", instance="a"}', values: '0x400' }
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: Auth1JobStalled
+        exp_alerts:
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "flow-expiry" }
+            exp_annotations: { summary: "The job flow-expiry last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "successor-erasure" }
+            exp_annotations: { summary: "The job successor-erasure last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+      - eval_time: 6h
+        alertname: Auth1JobStalled
+        exp_alerts:
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "flow-expiry" }
+            exp_annotations: { summary: "The job flow-expiry last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "successor-erasure" }
+            exp_annotations: { summary: "The job successor-erasure last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "purge" }
+            exp_annotations: { summary: "The job purge last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "audit-detail-clearing" }
+            exp_annotations: { summary: "The job audit-detail-clearing last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "audit-partitions" }
+            exp_annotations: { summary: "The job audit-partitions last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+      - eval_time: 6h
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts: []
+
+  - name: another replica leads
+    interval: 1m
+    input_series:
+      - { series: 'auth1_job_last_success_timestamp{job_name="flow-expiry", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="successor-erasure", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-detail-clearing", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-partitions", instance="a"}', values: '0x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="flow-expiry", instance="b"}', values: '0+60x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="successor-erasure", instance="b"}', values: '0+60x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="b"}', values: '0+60x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-detail-clearing", instance="b"}', values: '0+60x400' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-partitions", instance="b"}', values: '0+60x400' }
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: Auth1JobStalled
+        exp_alerts: []
+
+  - name: a rolling deployment - the leader goes, an old timestamp is left until the next one runs
+    interval: 1m
+    input_series:
+      - { series: 'auth1_job_last_success_timestamp{job_name="flow-expiry", instance="a"}', values: '0+60x300 stale' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="flow-expiry", instance="b"}', values: '0x303 18240+60x90' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="a"}', values: '0+60x300 stale' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="b"}', values: '0x340 20460+60x50' }
+    alert_rule_test:
+      - eval_time: 302m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 303m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 320m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 340m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 380m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+
+  - name: no job ever succeeds
+    interval: 1m
+    input_series:
+      - { series: 'auth1_outbox_parked{destination="delivery"}', values: '0x400' }
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts:
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "flow-expiry" }
+            exp_annotations: { summary: "No replica reports a success of the job flow-expiry", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "successor-erasure" }
+            exp_annotations: { summary: "No replica reports a success of the job successor-erasure", runbook: docs/runbooks/job-stalled.md }
+      - eval_time: 181m
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts:
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "flow-expiry" }
+            exp_annotations: { summary: "No replica reports a success of the job flow-expiry", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "minutes", job_name: "successor-erasure" }
+            exp_annotations: { summary: "No replica reports a success of the job successor-erasure", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "purge" }
+            exp_annotations: { summary: "No replica reports a success of the job purge", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "audit-detail-clearing" }
+            exp_annotations: { summary: "No replica reports a success of the job audit-detail-clearing", runbook: docs/runbooks/job-stalled.md }
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "audit-partitions" }
+            exp_annotations: { summary: "No replica reports a success of the job audit-partitions", runbook: docs/runbooks/job-stalled.md }
+      - eval_time: 181m
+        alertname: Auth1JobStalled
+        exp_alerts: []

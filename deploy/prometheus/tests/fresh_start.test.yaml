@@ -1,0 +1,227 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: a new deployment without a request
+    interval: 1m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x240' }
+      - { series: 'auth1_service_calls_denied_total{caller="unknown", scope="accounts:write", instance="a"}', values: '0x240' }
+      - { series: 'auth1_signing_key_problem{problem="file_invalid", instance="a"}', values: '0x240' }
+      - { series: 'auth1_signing_key_problem{problem="not_promotable", instance="a"}', values: '0x240' }
+      - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0x240' }
+      - { series: 'auth1_hash_rejected_total{instance="a"}', values: '0x240' }
+      - { series: 'auth1_sms_budget_remaining{instance="a"}', values: '100x240' }
+      - { series: 'auth1_sms_budget_limit{instance="a"}', values: '100x240' }
+      - { series: 'auth1_expired_flow_age_seconds{instance="a"}', values: '0x240' }
+      - { series: 'auth1_outbox_age_seconds{destination="delivery", instance="a"}', values: '0x240' }
+      - { series: 'auth1_outbox_age_seconds{destination="event", instance="a"}', values: '0x240' }
+      - { series: 'auth1_outbox_parked{destination="delivery", instance="a"}', values: '0x240' }
+      - { series: 'auth1_outbox_parked{destination="event", instance="a"}', values: '0x240' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="flow-expiry", instance="a"}', values: '0+60x240' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="successor-erasure", instance="a"}', values: '0+60x240' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="a"}', values: '0x59 3600x59 7200x59 10800x59' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-detail-clearing", instance="a"}', values: '0x59 3600x59 7200x59 10800x59' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="audit-partitions", instance="a"}', values: '0x59 3600x59 7200x59 10800x59' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1DeliveryOutboxAge
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1EventOutboxAge
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1OutboxParked
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SigningKeyNotPromotable
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1DeliveryOutboxAge
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1EventOutboxAge
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1OutboxParked
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1SigningKeyNotPromotable
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1DeliveryOutboxAge
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1EventOutboxAge
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1OutboxParked
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1SigningKeyNotPromotable
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts: []
+
+  - name: a first scrape that finds only the counters
+    interval: 1m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x240' }
+      - { series: 'auth1_service_calls_denied_total{caller="unknown", scope="accounts:write", instance="a"}', values: '0x240' }
+      - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0x240' }
+      - { series: 'auth1_hash_rejected_total{instance="a"}', values: '0x240' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1DeliveryOutboxAge
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1EventOutboxAge
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1OutboxParked
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SigningKeyNotPromotable
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1HashingSaturated
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SMSBudgetLow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1SMSBudgetExhausted
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1ExpiryJobStalled
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1JobNeverSucceeded
+        exp_alerts: []
