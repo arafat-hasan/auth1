@@ -180,7 +180,7 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	e.deps = app.SignInDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Sessions: postgres.NewSessions(db, fc),
 		Throttles: postgres.NewSignInThrottles(db), Notices: notices, Audit: e.audit, Hasher: mfaHasher{},
-		Registry: registry, Limits: limits, Access: &syncAccess{}, Devices: devices, IDs: ids, Clock: e.clock,
+		Registry: registry, Limits: limits, Bots: &fakes.BotDefence{}, Access: &syncAccess{}, Devices: devices, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Factors: e.factors,
 		Challenges: challengesOn(t, e, e.flows, challengeRules), MAC: mac,
 	}

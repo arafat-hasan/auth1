@@ -172,8 +172,9 @@ Service operations are exempt from L-1: their callers arrive through a sidecar o
 
 A `BotDefence` port whose only adapter in 1.0 allows everything. Registration, resume, reset requests
 and requests for a sign-in code call it with the request's context: what is asked, the client, the
-`Origin` and the client IP, never the identifier. The call comes after the per-IP limits and before
-any lookup, so its refusal, `RATE_LIMITED`, says nothing about an account, also where the endpoint
+`Origin` and the client IP, never the identifier. The call comes after the per-IP limits (a
+registration counts L-8 later, once it knows how many messages it will send) and before any lookup, so
+its refusal, `RATE_LIMITED`, says nothing about an account, also where the endpoint
 otherwise always answers `202`. A product can later add CAPTCHA or risk scoring here (SDD O-8).
 
 ## 10. To be detailed

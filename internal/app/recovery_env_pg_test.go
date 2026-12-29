@@ -95,7 +95,7 @@ func newRecoveryEnv(t *testing.T, opts ...recoveryOption) *recoveryEnv {
 		UnitOfWork: m.uow, Accounts: m.accounts, Flows: m.flows, Challenges: challenges, Factors: m.factors,
 		Sessions: postgres.NewSessions(m.db, m.fc), Throttles: postgres.NewSignInThrottles(m.db),
 		Notices: m.deps.Notices, Outbox: outbox, Audit: m.audit, Hasher: &recoveryHasher{}, Registry: registry,
-		Limits: limits, IDs: ids, Clock: m.clock, MAC: m.mac, Rand: rand.Reader,
+		Limits: limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: m.clock, MAC: m.mac, Rand: rand.Reader,
 		Logger: slog.New(slog.NewTextHandler(m.logs, nil)),
 	}
 	if e.rec, err = app.NewRecovery(e.deps, e.opts); err != nil {

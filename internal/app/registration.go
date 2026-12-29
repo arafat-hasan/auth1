@@ -59,6 +59,7 @@ type RegistrationDeps struct {
 	Hasher     PasswordHasher
 	Registry   *identifier.Registry
 	Limits     *RateLimits
+	Bots       BotDefence
 	IDs        IDGenerator
 	Clock      Clock
 	Rand       io.Reader // crypto/rand.Reader outside tests
@@ -90,7 +91,7 @@ func (d RegistrationDeps) missing() []string {
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
 		{"Challenges", d.Challenges == nil}, {"Outbox", d.Outbox == nil}, {"Audit", d.Audit == nil},
-		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Limits", d.Limits == nil},
+		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Limits", d.Limits == nil}, {"Bots", d.Bots == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"MAC", d.MAC == nil},
 		{"Logger", d.Logger == nil}, {"SignIn", d.SignIn == nil}, {"EmailChange", d.EmailChange == nil},
 	}
@@ -180,7 +181,7 @@ type RegistrationStarted struct {
 }
 
 // Start starts a registration (TDD-02 §3 steps 1–6). The checks run cheapest first: the client,
-// L-4, the locale, the identifiers, the SMS budget (L-13), values verified elsewhere, the password policy, then L-8 once
+// L-4, bot defence, the locale, the identifiers, the SMS budget (L-13), values verified elsewhere, the password policy, then L-8 once
 // per identifier; the password is hashed only after every one of them passed (TDD-07 §2), outside
 // the transaction. Refusals by L-4 and L-8 are not audited; the others are. In the transaction:
 // the pending account with its unverified identifiers and its password, the registration flow,
@@ -200,6 +201,9 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleRegistrationIP, cmd.IP); err != nil {
 		return RegistrationStarted{}, err // not audited: the per-IP limits bound the volume, not audit rows
+	}
+	if err := checkBot(ctx, r.d.Bots, BotCheck{Action: BotRegistration, ClientID: cmd.ClientID, Origin: cmd.Origin, IP: cmd.IP}); err != nil {
+		return RegistrationStarted{}, r.fail(ctx, entry, op, err)
 	}
 	if !slices.Contains(r.o.Locales, cmd.Locale) {
 		return RegistrationStarted{}, r.fail(ctx, entry, op, invalidField("locale", domain.FieldUnknown))

@@ -18,6 +18,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
 	"github.com/arafat-hasan/auth1/internal/domain/password"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 )
 
 // completeEnv is the second-factor environment with the registration built on the same database
@@ -44,7 +45,7 @@ func newCompleteEnv(t *testing.T) *completeEnv {
 	}
 	e.regDeps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: outbox, Audit: e.audit,
-		Hasher: pgHasher{}, Registry: e.deps.Registry, Limits: e.deps.Limits, IDs: ids, Clock: e.clock,
+		Hasher: pgHasher{}, Registry: e.deps.Registry, Limits: e.deps.Limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, MAC: e.mac, Logger: e.deps.Logger, SignIn: e.signIn, EmailChange: noEmailChange{},
 	}
 	e.regOpts = app.RegistrationOptions{

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/botdefence"
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
@@ -79,7 +80,7 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	return app.NewRecovery(app.RecoveryDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Challenges: challenges, Factors: factors,
 		Sessions: postgres.NewSessions(p.db, fc), Throttles: postgres.NewSignInThrottles(p.db), Notices: notices,
-		Outbox: outbox, Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits,
+		Outbox: outbox, Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{},
 		IDs: ids, Clock: clock, MAC: mac, Rand: rand.Reader, Logger: p.logger,
 	}, app.RecoveryOptions{
 		Clients: clients, Origins: clientOrigins(cfg), Via: cfg.Recovery.Via, SMSStepUp: cfg.Recovery.SMSStepUp, FlowTTL: cfg.Links.ResetTTL,

@@ -356,7 +356,7 @@ func newSignInEnv(t *testing.T, newSignIn bool) *signEnv {
 		Challenges: challenges, MAC: fakeMAC{},
 		Factors:    factors,
 		UnitOfWork: uow, Accounts: e.accounts, Flows: e.flows, Sessions: e.sessions, Throttles: e.throttles,
-		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30),
+		Notices: notices, Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: newLimits(t, e.limiter, 30), Bots: &fakes.BotDefence{},
 		Access: e.access, Devices: e.devices, IDs: ids, Clock: clock,
 		Rand: bytes.NewReader(bytes.Repeat([]byte{9}, 1<<16)), Logger: slog.New(slog.NewTextHandler(e.logs, nil)),
 	}

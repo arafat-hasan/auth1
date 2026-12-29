@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/arafat-hasan/auth1/internal/adapters/botdefence"
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
 	"github.com/arafat-hasan/auth1/internal/adapters/system"
@@ -102,7 +103,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 	return app.NewSignIn(app.SignInDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Challenges: challenges, MAC: mac, Sessions: postgres.NewSessions(p.db, fc),
 		Throttles: postgres.NewSignInThrottles(p.db), Notices: notices, Audit: postgres.NewAudit(p.db),
-		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Access: issuer, Devices: devices,
+		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{}, Access: issuer, Devices: devices,
 		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,
 	}, app.SignInOptions{
 		Clients: clients, Origins: clientOrigins(cfg), FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,

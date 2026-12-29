@@ -362,7 +362,7 @@ func newRegEnvEmail(t *testing.T, email identifier.Policy) *regEnv {
 	e.logs = &syncBuffer{}
 	e.deps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: e.outbox,
-		Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: limits, IDs: ids, Clock: e.clock,
+		Audit: e.audit, Hasher: e.hasher, Registry: registry, Limits: limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: e.clock,
 		Rand: rnd, MAC: testMAC{}, Logger: slog.New(slog.NewTextHandler(e.logs, nil)), SignIn: noSignIn{}, EmailChange: noEmailChange{},
 	}
 	e.opts = app.RegistrationOptions{

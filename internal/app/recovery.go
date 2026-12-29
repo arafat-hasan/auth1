@@ -45,6 +45,7 @@ type RecoveryDeps struct {
 	Hasher     PasswordHasher
 	Registry   *identifier.Registry
 	Limits     *RateLimits
+	Bots       BotDefence
 	IDs        IDGenerator
 	Clock      Clock
 	MAC        MAC
@@ -91,7 +92,7 @@ func NewRecovery(d RecoveryDeps, o RecoveryOptions) (*Recovery, error) {
 		{"Challenges", d.Challenges == nil}, {"Factors", d.Factors == nil}, {"Sessions", d.Sessions == nil},
 		{"Throttles", d.Throttles == nil}, {"Notices", d.Notices == nil}, {"Outbox", d.Outbox == nil},
 		{"Audit", d.Audit == nil}, {"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil},
-		{"Limits", d.Limits == nil}, {"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"MAC", d.MAC == nil},
+		{"Limits", d.Limits == nil}, {"Bots", d.Bots == nil}, {"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"MAC", d.MAC == nil},
 		{"Rand", d.Rand == nil}, {"Logger", d.Logger == nil},
 	} {
 		if f.nil {
@@ -147,7 +148,7 @@ var errResetSkip = errors.New("recovery: nothing sent")
 
 // Request serves POST /v1/password-resets (TDD-02 §6 step 1). Its answer is the same whatever the
 // account state (SDD §8.1): nil, except VALIDATION_FAILED for an unknown client (or one with no
-// link_base_url) and an error for a store failure. After L-5 and L-8 (silent), a value of the
+// link_base_url), RATE_LIMITED from bot defence, before any lookup, and an error for a store failure. After L-5 and L-8 (silent), a value of the
 // recovery type that is a verified, current identifier of an active, suspended or banned account
 // gets, in one transaction under the account lock, a password_reset flow with a reset_link
 // challenge, sent; opening it replaces the account's open reset. The transaction rolls back,
@@ -172,6 +173,10 @@ func (r *Recovery) Request(ctx context.Context, cmd RequestReset) error {
 	}
 	if err := r.d.Limits.CheckIP(ctx, RuleSendIP, cmd.IP); err != nil {
 		return nil //nolint:nilerr // as L-5 (L-8)
+	}
+	if err := checkBot(ctx, r.d.Bots, BotCheck{Action: BotPasswordReset, ClientID: cmd.ClientID, Origin: cmd.Origin, IP: cmd.IP}); err != nil {
+		return r.fail(ctx, AuditEntry{ActorKind: ActorAnonymous, Action: auditResetRequest, ClientID: cmd.ClientID,
+			IP: cmd.IP}, op, err)
 	}
 	value, err := r.d.Registry.Normalise(r.o.Via, cmd.Value)
 	if err != nil {
