@@ -111,12 +111,14 @@ services:
       RABBITMQ_DEFAULT_USER: auth1
       RABBITMQ_DEFAULT_PASS: auth1
     healthcheck:
-      test: [CMD, rabbitmq-diagnostics, --quiet, check_port_connectivity]
-      interval: 10s
-      timeout: 10s
+      # Not rabbitmq-diagnostics: run as root before the broker has written its Erlang cookie, it
+      # writes one that the broker cannot read, and the broker exits. The port opens last.
+      test: [CMD, nc, -z, 127.0.0.1, "5672"]
+      interval: 5s
+      timeout: 3s
       retries: 5
       start_period: 90s
-      start_interval: 2s
+      start_interval: 1s
 
   notification:
     image: ${NOTIFICATION_IMAGE:-auth1-fake-notification:dev}
