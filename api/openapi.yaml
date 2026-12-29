@@ -149,7 +149,7 @@ paths:
       operationId: requestRegistrationResume
       summary: Resume a registration or invitation whose handle was lost
       description: |
-        Always 202. For each open registration or invitation holding this value (at most three),
+        Always 202, but for the limits, a refusal made before any lookup. For each open registration or invitation holding this value (at most three),
         auth1 sends a resume message to that address, by the identifier type's verification
         method. Following it proves possession, verifies the identifier and gives a new handle
         (docs/tdd/TDD-02 §4).
@@ -165,6 +165,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/registrations/resume/verify:
     post:
@@ -750,6 +751,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/me/totp:
     post:
@@ -959,6 +961,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/password-resets/{flowId}/complete:
     post:
@@ -1429,7 +1432,15 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '429':
+          description: 'Past the client''s limit, the OAuth error `invalid_client`; past the per-IP limit, `RATE_LIMITED`'
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
 webhooks:

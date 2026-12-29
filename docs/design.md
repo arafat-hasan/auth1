@@ -760,10 +760,10 @@ The full table is in TDD-07. The principles:
 - **No hard lockout.** Failed sign-ins add a delay that doubles from 1 s to 15 min. The delay is counted per account and **per device**: a browser that has signed in to that account before carries a signed device cookie. Its failures are counted on their own, so an attacker's failures from elsewhere do not delay the owner's known device (OWASP device cookies).
 - **Sends are limited per target value** (blind index), whatever the account: at most one per 60 s and 5 per hour *(cfg)*. This stops mail bombing and SMS pumping through many pending accounts.
 - **Second-factor failures per account**: 10 an hour across TOTP, recovery codes and the OTPs of a resume, a reset step-up and a phone change *(cfg)*; then verification waits for the hour to pass. A code of an OTP **sign-in** is not among them: anyone can ask for one, so counting it would let a stranger lock the owner's second factor. Its own attempts, the send limits and the pause after them bound it (at most 15 guesses an hour per address, with the defaults: 5 sends of 3 tries).
-- **A global SMS budget** per hour *(cfg)*. Above it, SMS sends are refused and an alert fires: protection against toll fraud.
+- **A global SMS budget** per hour *(cfg)*. Above it, SMS sends are refused with `UNAVAILABLE` and an alert fires: protection against toll fraud. It is a hard cap, so a security notice that would go by SMS is skipped, the operation it is about goes on, and the audit says so. For a sign-in code and a resume, a spent budget refuses every request alike, before any lookup.
 - **Client IP** comes from `X-Forwarded-For` only through the configured trusted proxies (`http.trusted_proxies`). IPv6 addresses are keyed by their /64 prefix.
 - **Overload.** The Argon2id semaphore (D-7) answers `503 UNAVAILABLE` when full, rather than queueing without bound.
-- **Bot defence** is a port with no implementation in 1.0 (O-8).
+- **Bot defence** is a port whose only adapter in 1.0 allows everything (O-8).
 
 *Detail: TDD-07.*
 
@@ -1026,7 +1026,7 @@ The other flows are in TDD-02 and TDD-03.
 | `ROLE_UNKNOWN` | 422 | A role outside the catalog | No |
 | `NOT_FOUND` | 404 | The account or flow does not exist | No |
 | `RATE_LIMITED` | 429 | A limit of D-17; `retry_after` | Yes |
-| `UNAVAILABLE` | 503 | A dependency is down, or the hashing capacity is full; `Retry-After` | Yes |
+| `UNAVAILABLE` | 503 | A dependency is down, no database connection is free, the hashing capacity is full, or the SMS budget is spent; `Retry-After` | Yes |
 
 **Field errors.** Each `errors` item of `VALIDATION_FAILED` names the `field` as the contract does
 and gives one `code`: `required` (missing), `not_allowed` (present, or with that value, where it may
@@ -1113,7 +1113,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | A key marked `active` too early | I-14 check | The replica keeps signing with the previous key | Wait, or `keys force-activate` | Yes |
 | Expiry job stalled | Age of the oldest expired open flow | Expired registrations keep holding values | The next leader runs it | Above 1 h |
 | Hashing capacity full | Semaphore wait | 503 with `Retry-After` on sign-in and password operations | Scale out | On p95 and 503 rate |
-| SMS budget exhausted | Budget counter | SMS sends refused | Investigate; raise the budget | Yes |
+| SMS budget exhausted | Budget counter | SMS sends refused, SMS notices skipped | Investigate; raise the budget | Yes |
 | Clock skew | `nbf` failures at relying services; TOTP failures | Leeway at relying services | NTP | Node alert |
 | Restore to an earlier point | Runbook | Restored rows may revive revoked sessions | `sessions revoke-all` | — |
 
@@ -1240,7 +1240,7 @@ The build order is part of the implementation plan, written after the TDDs are a
 | O-4 | OpenID Connect, third-party and cross-site clients | Authorization code + PKCE on the same sessions and keys; resource-scoped audiences | auth1 owner |
 | O-5 | WebAuthn / passkeys | A second-factor type beside TOTP after 1.0; later a first factor | auth1 owner |
 | O-7 | A cap on concurrent sessions per account | None in 1.0; revisit if a product asks | auth1 owner |
-| O-8 | Bot defence on registration and sign-in | A port with no adapter in 1.0; a product may plug a CAPTCHA or risk service later | auth1 owner |
+| O-8 | Bot defence on registration, resume, reset requests and sign-in codes | A port whose only adapter in 1.0 allows everything; a product may plug a CAPTCHA or risk service later | auth1 owner |
 
 ## 19. Change log
 
@@ -1267,3 +1267,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.19 | 2026-12-23 | D-19 retention: a `pending` account that a service closes is purged like an expired registration; before, only expiry was named, and closing one kept its rows for ever. Expired sessions, a session's user agent and the start-up check of short retentions are named |
 | 0.20 | 2026-12-24 | D-11: a support identifier change names its client, needs an `active` account, changes only an email, is refused with `429` when its link may not be sent, tells every other verified address of the account by its own channel, and its event names the service; before, no client was known, a phone change had nobody to give its handle to, and the notices could reach the lost mailbox alone. D-8: a reset without a confirmed factor only ends what could still give the account one. D-5: closing a `pending` account emits `account.deleted`. §8.1: closing a closed account answers `204`, as the contract does. `api/openapi.yaml`: `SupportIdentifierChange` requires `client_id` and admits only `email`; `startSupportIdentifierChange` lists `429`; it, `resetAccountMfa` and `deleteAccount` list `503` |
 | 0.21 | 2026-12-24 | OTP sign-in. §8.1: asking for a sign-in code always answers 202, and sends nothing to an account that may not sign in. D-17: a wrong sign-in code does not count in the account's second-factor failures; before, a stranger could lock an owner's second factor with them. D-11, §8.2: an identifier change ends the sign-ins in progress; before, the holder of a replaced number could finish one. `api/openapi.yaml`: `verifySignInOtp` answers `CODE_INVALID` for every handle and code that does not sign in, so it no longer lists `410`, and takes the device cookie and `User-Agent`; it and `requestSignInOtp` list `503`; `OtpSignInStarted.expires_at` is the code's |
+| 0.22 | 2026-12-29 | D-17: over the SMS budget a security notice by SMS is skipped and audited, and sign-in codes and resumes are refused before any lookup; before, neither was said. D-17, O-8: bot defence has one adapter in 1.0, which allows everything, and covers resume and reset requests as TDD-07 §9 does; before, the two disagreed. §10: `UNAVAILABLE` names the database pool and the SMS budget. `api/openapi.yaml`: past its limit, `issueServiceToken` answers `429` with an OAuth error; `requestRegistrationResume`, `startPasswordReset` and `resendPhoneChange` list `503` |

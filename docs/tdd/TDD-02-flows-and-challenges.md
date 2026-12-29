@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
-| Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.21: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| Version | 0.7 |
+| Date | 2026-12-29 |
+| SDD | [design.md](../design.md) 0.22: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The
@@ -162,7 +162,7 @@ On success, `[tx]`:
 
 `POST /v1/registrations/resume` (`client_id`, `identifier` as `{type, value}`). Always `202`, whatever is found. An unknown `client_id` is `VALIDATION_FAILED`, as at registration; the flows are found whatever client opened them.
 
-1. Normalise; on failure still answer 202.
+1. When the type is verified by SMS and the SMS budget is spent, answer `UNAVAILABLE` (TDD-07 §6). Normalise; on failure still answer 202.
 2. Find the open `registration` and `invitation` flows whose account holds a **current** identifier with this blind index, at most 3, newest first.
 3. `[tx]` For each flow, reuse its open `resume` challenge on that identifier, or open one (a new secret, closing an expired one), so a flow has at most one open resume code. The messages go to one value and share one check of the per-value send limits (TDD-07 §5): the request is one send for the short window, and each message is recorded, so each counts in the long window. They are sent newest flow first, as many as the long window has room for. A refusal sends none and still answers 202. A challenge the request opened and could not send is closed in the same transaction: a resume code alone resumes a flow, so a code nobody received must not stay open.
 
@@ -210,10 +210,10 @@ Only for clients with `otp` in `first_factors`, and identifier types with `sign_
 
 1. **Request.** `POST /v1/sessions/otp` (`client_id`, `identifier`).
    1. The client exists (`VALIDATION_FAILED` on `client_id`, `unknown`), admits the `Origin`, and has `otp` in its `first_factors` (`client_id`, `not_allowed`). The type is a sign-in type reached by the client's `otp_channel` (`identifier.type`, `not_allowed`).
-   2. Check the per-IP sign-in window (L-2), then the per-IP send window (L-8). Both answer `RATE_LIMITED`: they are checked before any lookup, so they say nothing about the account.
+   2. Check the per-IP sign-in window (L-2), then the per-IP send window (L-8). Both answer `RATE_LIMITED`: they are checked before any lookup, so they say nothing about the account. Nor does a refusal by bot defence (`RATE_LIMITED`, TDD-07 §9) or, for a client whose `otp_channel` is `sms`, by a spent SMS budget (`UNAVAILABLE`, TDD-07 §6), checked next.
    3. From here the answer is always `202` with a `handle` and `expires_at`, when the code stops working (`otp.ttl` from now). Both are made before the lookup.
    4. If a verified, current identifier matches an account that may sign in on the client (its status and roles, §5.1 steps 6–7), `[tx]`: open a `sign_in` flow (`first_factor` = `sms` or `email`, `step = first_factor`) with one `sign_in` challenge by `sms_otp` or `email_code`, sent.
-   5. Otherwise, or when L-7 or L-9 refuses the send, nothing is opened or sent, and the handle matches nothing. A sign-in already in progress stays as it was, whoever asked again. The client cannot tell that its request was refused, so it keeps the handle of the last code the person received until that handle's `expires_at`: only that one goes with the code.
+   5. Otherwise, or when L-7, L-9 or an SMS budget spent since step 2 refuses the send, nothing is opened or sent, and the handle matches nothing. A sign-in already in progress stays as it was, whoever asked again. The client cannot tell that its request was refused, so it keeps the handle of the last code the person received until that handle's `expires_at`: only that one goes with the code.
 2. **Verify.** `POST /v1/sessions/otp/verify` (`handle`, `code`), after L-12.
    - The flow must be a `sign_in` at `first_factor`, whose client admits the `Origin`. `[tx]` Lock the account, the flow and the challenge, and try the code (§2.2); a wrong try commits. The challenge's identifier must still be the account's, verified and current; otherwise the code is spent.
    - **Every miss gives one answer**, `CODE_INVALID` without `attempts_left`: a wrong, exhausted, expired or used code, an unknown handle, one of another step or kind, an `Origin` the flow's client does not admit, an identifier or an account no longer there. The audit's `failed` says which: `handle`, `client`, `step`, `origin`, `code`, `closed`, `identifier` or `account`.

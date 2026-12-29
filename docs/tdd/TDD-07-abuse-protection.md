@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.2 |
-| Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.21: D-7, D-17, I-21, §12 |
+| Version | 0.3 |
+| Date | 2026-12-29 |
+| SDD | [design.md](../design.md) 0.22: D-7, D-17, I-21, §12 |
 | Owner | Arafat Hasan |
 
 Rate limits, the client IP, sign-in throttling with device cookies, second-factor failure limits,
@@ -35,17 +35,21 @@ send limits and budgets, and overload behaviour.
 | L-10 | Second-factor attempts | Flow | PostgreSQL | 5, then closed | `CHALLENGE_CLOSED` | — |
 | L-11 | Second-factor failures | Account | PostgreSQL (`accounts.factor_failures`) | 10 / 1 h, across TOTP, recovery codes and the OTPs TDD-02 §2.2 step 4 names | `RATE_LIMITED` | — |
 | L-12 | Verification attempts (codes and links), counted before verifying | IP | Redis | 30 / 1 h, across accounts | `RATE_LIMITED` | Fail open, alert |
-| L-13 | SMS budget | Deployment | PostgreSQL (counter row per hour) | `sms_budget_per_hour` (no default: required when an SMS method is configured) | SMS sends refused, `UNAVAILABLE` | — |
+| L-13 | SMS budget | Deployment | PostgreSQL (counter row per hour) | `sms_budget_per_hour` (no default: required when an SMS method is configured) | SMS sends refused, `UNAVAILABLE`; notices skipped (§6) | — |
 | L-14 | Resume requests | IP | Redis | 10 / 1 h | 202 (silently not sent) | Fail open, alert |
-| L-15 | Token endpoint | Client id | Redis | 60 / 1 min | `invalid_client` after `429` semantics | Fail open, alert |
+| L-15 | Token endpoint | Client id | Redis | 60 / 1 min | `429` with `Retry-After` and the OAuth error `invalid_client` | Fail open, alert |
 
 L-12 covers a reauthentication that carries a second factor, besides L-2.
+
+L-15 counts an assertion once it has verified (TDD-05 §2 step 7), before a token is signed or a
+`jti` recorded. A client id is not a secret: counting an assertion that does not verify would let a
+stranger use up a client's window. L-1 bounds those.
 
 L-12 counts every attempt, not only failures: the limiter's one operation (`Hit`) counts as it
 checks, and counting only failures would let a correct guess through after the limit.
 
-Order of checks: per-IP limits first (cheap), then the per-account and per-value limits, then any
-hashing. **Nothing hashes a password before L-1 and L-2 pass.**
+Order of checks: per-IP limits first (cheap), then bot defence (§9) and whether the SMS budget is
+spent (§6), then the per-account and per-value limits, then any hashing. **Nothing hashes a password before L-1 and L-2 pass.**
 
 ## 3. Second-factor failures (L-11)
 
@@ -139,15 +143,20 @@ is stored for a challenge, and this is what exhausted means (TDD-02 §2.2).
 
 ## 6. SMS budget (L-13)
 
-- A row per hour in `sms_budget` (TDD-01 §4), incremented with `INSERT … ON CONFLICT DO UPDATE … RETURNING sent` when an SMS delivery row is written.
-- Over budget, the send is refused: the user sees `UNAVAILABLE` with `Retry-After`, and the alert `sms_budget_exhausted` fires.
+- A row per hour (UTC) in `sms_budget` (TDD-01 §4). The transaction that writes an SMS delivery row first takes its unit with one `INSERT … ON CONFLICT DO UPDATE … WHERE sent < limit`, so concurrent replicas never pass the budget, and a transaction that rolls back gives its unit back.
+- **It is the last lock of a transaction**, after the address locks (§5): one row serves the whole deployment, so a transaction holding it must not wait for a lock another sender may hold (TDD-01 §4.2). Nothing but messages by SMS takes it.
+- A resume that sends several messages takes a unit for each, and sends as many as the budget has.
+- Over budget, the send is refused: the user sees `UNAVAILABLE` with `Retry-After`, the time to the next hour, and the alert `sms_budget_exhausted` fires. The step rolls back: a registration or an invitation's acceptance is not made without its code.
+- **Before any lookup** (I-20), a request for a sign-in code or a resume by SMS reads the budget, without a lock, and answers `UNAVAILABLE` when it is spent, whoever the number belongs to. Registration reads it there too, before it hashes. When the budget runs out between that check and the send, a sign-in code or a resume answers its usual `202`, sends nothing, and the audit says so.
+- **Accepted risk.** With exactly one unit left, somebody who asks for a code and then finds the budget spent learns that the number has an account. Learning it takes the whole budget of an hour, and raises the alert.
+- **A security notice** by SMS (TDD-06 §7) takes a unit too. Over budget it is skipped: what it is about goes on, and the audit entry says so. *(accepted risk)* Somebody who spends the budget silences these notices until the hour ends; only a deployment without email, or a change made by support, sends any by SMS.
 - **Calling codes** outside `calling_codes` never reach this point (TDD-01 §2.3). That is the first defence against toll fraud.
 
 ## 7. Overload
 
 - **Argon2id semaphore** (TDD-03 §1.3). Waiting past `queue_timeout` answers `503 UNAVAILABLE` with `Retry-After: 1`. The metric `auth1_hash_queue_seconds` and the alert `hashing_saturated` follow it.
 - **HTTP server timeouts:** read header 5 s, read 10 s, write 15 s, idle 60 s. Bodies are limited to 64 KiB.
-- **Database pool:** a bounded pool. A request waits at most 2 s for a connection, then gets `UNAVAILABLE`.
+- **Database pool:** a bounded pool. A request waits at most `database.acquire_timeout` (2 s) for a connection, for a single statement as for a transaction, then gets `UNAVAILABLE` with `Retry-After: 1`.
 
 ## 8. Redis windows
 
@@ -161,9 +170,11 @@ Service operations are exempt from L-1: their callers arrive through a sidecar o
 
 ## 9. Bot defence port
 
-A `Challenge` port (not to be confused with flow challenges) with no adapter in 1.0. Registration,
-resume, reset requests and OTP sign-in call it with the request context. The default adapter allows
-everything. A product can later add CAPTCHA or risk scoring here (SDD O-8).
+A `BotDefence` port whose only adapter in 1.0 allows everything. Registration, resume, reset requests
+and requests for a sign-in code call it with the request's context: what is asked, the client, the
+`Origin` and the client IP, never the identifier. The call comes after the per-IP limits and before
+any lookup, so its refusal, `RATE_LIMITED`, says nothing about an account, also where the endpoint
+otherwise always answers `202`. A product can later add CAPTCHA or risk scoring here (SDD O-8).
 
 ## 10. To be detailed
 

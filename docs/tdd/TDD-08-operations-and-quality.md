@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.8 |
-| Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.21: D-1, D-18, D-19, §6, §13, §14, §15 |
+| Version | 0.9 |
+| Date | 2026-12-29 |
+| SDD | [design.md](../design.md) 0.22: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -45,6 +45,7 @@ internal/
     delivery/              notification, direct, capture
     crypto/                field crypto, blind index, MACs, Argon2id hasher
     keyring/               signing keyring, JWKS
+    botdefence/            bot defence: allows everything
     system/                clock (UTC), UUIDv7 ids
   http/
     gen/                   generated server and types
@@ -380,7 +381,8 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 | `auth1_hash_rejected_total` | counter | — |
 | `auth1_rate_limited_total` | counter | `rule` |
 | `auth1_rate_limiter_errors_total` | counter | — |
-| `auth1_sms_sent_total`, `auth1_sms_budget_remaining` | counter, gauge | — |
+| `auth1_sms_sent_total` | counter | —. SMS messages the delivery adapter accepted |
+| `auth1_sms_budget_remaining` | gauge | —. What is left of this hour's SMS budget, read every 15 s; absent without an SMS method |
 | `auth1_jwks_keys` | gauge | `state` |
 | `auth1_job_last_success_timestamp` | gauge | `job` |
 

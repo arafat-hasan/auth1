@@ -6527,6 +6527,25 @@ func (response ResendPhoneChange429ApplicationProblemPlusJSONResponse) VisitRese
 	return err
 }
 
+type ResendPhoneChange503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ResendPhoneChange503ApplicationProblemPlusJSONResponse) VisitResendPhoneChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type VerifyPhoneChangeRequestObject struct {
 	FlowId FlowId `json:"flowId"`
 	Body   *VerifyPhoneChangeJSONRequestBody
@@ -7897,8 +7916,33 @@ func (response IssueServiceToken422ApplicationProblemPlusJSONResponse) VisitIssu
 	return err
 }
 
+type IssueServiceToken429ResponseHeaders struct {
+	RetryAfter *int
+}
+
+type IssueServiceToken429JSONResponse struct {
+	Body    OAuthError
+	Headers IssueServiceToken429ResponseHeaders
+}
+
+func (response IssueServiceToken429JSONResponse) VisitIssueServiceTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type IssueServiceToken429ApplicationProblemPlusJSONResponse struct {
-	TooManyRequestsApplicationProblemPlusJSONResponse
+	Body    Problem
+	Headers IssueServiceToken429ResponseHeaders
 }
 
 func (response IssueServiceToken429ApplicationProblemPlusJSONResponse) VisitIssueServiceTokenResponse(w http.ResponseWriter) error {
@@ -8119,6 +8163,25 @@ func (response StartPasswordReset429ApplicationProblemPlusJSONResponse) VisitSta
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPasswordReset503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response StartPasswordReset503ApplicationProblemPlusJSONResponse) VisitStartPasswordResetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8461,6 +8524,25 @@ func (response RequestRegistrationResume429ApplicationProblemPlusJSONResponse) V
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestRegistrationResume503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RequestRegistrationResume503ApplicationProblemPlusJSONResponse) VisitRequestRegistrationResumeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
-| Date | 2026-12-24 |
-| SDD | [design.md](../design.md) 0.20: D-15, D-16, I-7, I-8, I-15 |
+| Version | 0.6 |
+| Date | 2026-12-29 |
+| SDD | [design.md](../design.md) 0.22: D-15, D-16, I-7, I-8, I-15 |
 | Owner | Arafat Hasan |
 
 The outbox, the relay, the CloudEvents mapping, the delivery port and its adapters, the resolver
@@ -270,7 +270,8 @@ identifier by type name, by that type's channel. The two notices of a support-st
 (TDD-02 §7.2) are the exception: they go to every verified identifier the account had before the change, so a deployment with a phone
 type needs their SMS templates and an SMS gateway, also when `calling_codes` no longer allows a new
 phone: accounts keep the phones they verified (a missing gateway is a start-up warning). A notice to an identifier retired less than
-`delivery.retired_address_window` ago (the old address after a change) is still sent.
+`delivery.retired_address_window` ago (the old address after a change) is still sent. A notice by SMS
+counts in the SMS budget, and is skipped once that is spent (TDD-07 §6).
 
 ## 8. Adapters
 
