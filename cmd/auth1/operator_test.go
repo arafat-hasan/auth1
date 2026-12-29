@@ -29,7 +29,7 @@ func runOperator(t *testing.T, environ []string, args ...string) (string, error)
 	t.Helper()
 	env := func() []string { return environ }
 	root := &cobra.Command{Use: "auth1", SilenceUsage: true, SilenceErrors: true}
-	root.AddCommand(newKeysCmd(env), newSessionsCmd(env), newCryptoCmd(env))
+	root.AddCommand(newKeysCmd(env), newSessionsCmd(env), newCryptoCmd(env), newAccountsCmd(env))
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -263,6 +263,30 @@ func TestRebuildCmd(t *testing.T) {
 	}
 }
 
+func TestAccountsCmd(t *testing.T) {
+	env, su := operatorDB(t)
+	id := uuid.Must(uuid.NewV7())
+	if _, err := su.ExecContext(t.Context(), `
+		INSERT INTO accounts (id, status, status_changed_at, display_name, locale, registered_via, version, created_at, updated_at)
+		VALUES ($1, 'active', now(), 'plain text', 'en', 'web', 1, now(), now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	erase := append([]string{"accounts", "erase", id.String(), "--confirm", id.String()}, asAlice...)
+	if out, err := runOperator(t, env, erase...); !errors.Is(err, app.ErrAccountNotDeleted) {
+		t.Errorf("erase of an active account: %v\n%s", err, out)
+	}
+	if _, err := su.ExecContext(t.Context(), "UPDATE accounts SET status = 'deleted' WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runOperator(t, env, erase...); err != nil || !strings.Contains(out, "erased account "+id.String()) {
+		t.Errorf("erase: %v\n%s", err, out)
+	}
+	want := []string{"accounts.erase failure", "accounts.erase success"}
+	if diff := cmp.Diff(want, operatorAudits(t, su)); diff != "" {
+		t.Errorf("audit (-want +got):\n%s", diff)
+	}
+}
+
 // TestOperatorCmdsRefuse checks the refusals that need no configuration: they come before it is
 // read, with one that could not open a database.
 func TestOperatorCmdsRefuse(t *testing.T) {
@@ -277,6 +301,12 @@ func TestOperatorCmdsRefuse(t *testing.T) {
 		"revoke-all of one and of all":     {"sessions", "revoke-all", "--account", id, "--confirm", "all-accounts", "--actor", "alice"},
 		"revoke-all with a stray argument": {"sessions", "revoke-all", id, "--confirm", "all-accounts", "--actor", "alice"},
 		"revoke-all without an actor":      {"sessions", "revoke-all", "--confirm", "all-accounts"},
+		"erase without an id":              {"accounts", "erase", "--confirm", id, "--actor", "alice"},
+		"erase without --confirm":          {"accounts", "erase", id, "--actor", "alice"},
+		"erase confirming another":         {"accounts", "erase", id, "--confirm", uuid.New().String(), "--actor", "alice"},
+		"erase confirming a word":          {"accounts", "erase", id, "--confirm", "yes", "--actor", "alice"},
+		"erase of a bad id":                {"accounts", "erase", "ada", "--confirm", "ada", "--actor", "alice"},
+		"erase without an actor":           {"accounts", "erase", id, "--confirm", id},
 		"rebuild-bidx without an actor":    {"crypto", "rebuild-bidx"},
 		"reencrypt without an actor":       {"crypto", "reencrypt"},
 		"keys list without actor":          {"keys", "list"},

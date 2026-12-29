@@ -116,7 +116,7 @@ func (r *OperatorIndexes) identifiers(ctx context.Context, tx bun.Tx) (int, erro
 	total := 0
 	for after := uuid.Nil; ; {
 		page, err := readIndexed(ctx, tx, `SELECT id, type, value, value_bidx, verified_at IS NOT NULL AND retired_at IS NULL
-			FROM identifiers WHERE id > ? ORDER BY id LIMIT ?`, after)
+			FROM identifiers WHERE id > ? ORDER BY id LIMIT ?`, after, rebuildBatch)
 		if err != nil {
 			return total, fmt.Errorf("identifiers: %w", err)
 		}
@@ -145,7 +145,7 @@ func (r *OperatorIndexes) targets(ctx context.Context, tx bun.Tx) (int, error) {
 	total := 0
 	for after := uuid.Nil; ; {
 		page, err := readIndexed(ctx, tx, `SELECT id, purpose, target_value, target_bidx, false
-			FROM challenges WHERE id > ? AND identifier_id IS NULL ORDER BY id LIMIT ?`, after)
+			FROM challenges WHERE id > ? AND identifier_id IS NULL ORDER BY id LIMIT ?`, after, rebuildBatch)
 		if err != nil {
 			return total, fmt.Errorf("challenges: %w", err)
 		}
@@ -174,9 +174,9 @@ func (r *OperatorIndexes) targets(ctx context.Context, tx bun.Tx) (int, error) {
 	}
 }
 
-// readIndexed reads a page of query, which takes the last id and the limit.
-func readIndexed(ctx context.Context, tx bun.Tx, query string, after uuid.UUID) ([]indexedValue, error) {
-	rows, err := tx.QueryContext(ctx, query, after, rebuildBatch)
+// readIndexed reads the rows of query.
+func readIndexed(ctx context.Context, tx bun.Tx, query string, args ...any) ([]indexedValue, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
