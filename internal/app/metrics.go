@@ -94,3 +94,9 @@ const (
 func ChallengeLabels() []ChallengeLabel {
 	return []ChallengeLabel{ChallengeSent, ChallengeVerified, ChallengeWrong, ChallengeExhausted, ChallengeExpired}
 }
+
+// countRegistration counts a registration or invitation of client clientID reaching stage, once
+// the transaction ctx is in has committed.
+func countRegistration(ctx context.Context, m Metrics, clientID string, stage RegistrationStage) {
+	AfterCommit(ctx, func() { m.Registration(ctx, clientID, stage) })
+}

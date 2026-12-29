@@ -194,6 +194,7 @@ func (e *FlowExpiry) expire(ctx context.Context, f flow.Flow) (bool, error) {
 		entry := AuditEntry{AccountID: acc.ID, ActorKind: ActorSystem, ActorID: actor.ID,
 			Action: auditRegistrationExpire, Outcome: OutcomeSuccess}
 		entry.withFlow(lf)
+		countRegistration(ctx, e.d.Metrics, lf.ClientID, RegistrationLapsed)
 		return e.d.Audit.Write(ctx, entry)
 	})
 	if err == errSkip { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure

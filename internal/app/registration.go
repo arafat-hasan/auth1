@@ -293,6 +293,7 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 		if len(unsent) > 0 {
 			entry.Details["unsent_types"] = unsent
 		}
+		countRegistration(ctx, r.d.Metrics, cmd.ClientID, RegistrationBegun)
 		return r.d.Audit.Write(ctx, entry)
 	})
 	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
@@ -919,6 +920,7 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 		} else {
 			entry.Details["session_id"] = res.Tokens.SessionID.String()
 		}
+		countRegistration(ctx, r.d.Metrics, f.ClientID, RegistrationDone)
 		return r.auditSuccess(ctx, entry, id)
 	})
 	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure

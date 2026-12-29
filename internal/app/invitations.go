@@ -208,6 +208,7 @@ func (i *Invitations) create(ctx context.Context, by inviter, cmd CreateInvitati
 		Details: map[string]any{"flow_id": nf.ID.String(), "kind": string(nf.Kind), "roles": cmd.Roles}}); err != nil {
 		return DirectoryRecord{}, err
 	}
+	countRegistration(ctx, d.Metrics, cmd.ClientID, RegistrationBegun)
 	return lockedRecord(ctx, i.d.Records, a.ID)
 }
 
