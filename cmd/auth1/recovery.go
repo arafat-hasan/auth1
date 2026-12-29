@@ -55,11 +55,12 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
 	messages := app.NewMessages(p.types)
-	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.ResetTTL))
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), rand.Reader,
+		challengeRules(cfg, cfg.Links.ResetTTL))
 	if err != nil {
 		return nil, err
 	}
-	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock,
+	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock, newSMSBudget(p),
 		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{

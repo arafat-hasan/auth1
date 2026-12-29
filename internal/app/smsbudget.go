@@ -38,6 +38,12 @@ type SMSBudget interface {
 // also the UNAVAILABLE *domain.Error to answer; the mark tells it from a store failure.
 var ErrSMSBudgetSpent = errors.New("sms budget spent")
 
+// refusedSend reports whether err is Challenges' refusal of a send: by the per-address limits
+// (RESEND_TOO_SOON, RATE_LIMITED) or by the SMS budget. Such a refusal wrote nothing.
+func refusedSend(err error) bool {
+	return hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) || errors.Is(err, ErrSMSBudgetSpent)
+}
+
 // smsBudgetSpent is the refusal, to be retried when the next hour's budget starts.
 func smsBudgetSpent(reset time.Duration) error {
 	return fmt.Errorf("%w: %w", ErrSMSBudgetSpent, &domain.Error{Code: domain.CodeUnavailable,

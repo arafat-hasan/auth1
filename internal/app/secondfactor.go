@@ -151,22 +151,49 @@ func (f *SecondFactor) retryAfter(since time.Time) time.Duration {
 	return min(max(ceilSecond(since.Add(f.o.Limit.Window).Sub(f.d.Clock.Now())), time.Second), f.o.Limit.Window)
 }
 
+// FactorPassed is a second factor that Verify passed; the zero value is none.
+type FactorPassed struct {
+	Kind flow.SecondFactor
+	// left is how many recovery codes the account had unused once this one was used.
+	left int
+}
+
 // Verify checks v against account a's factors, in the caller's transaction under its lock on a,
-// and returns the factor passed. A TOTP code passes when the confirmed factor's code of a step
+// and returns the factor passed, which the caller gives to NotifyUsed. A TOTP code passes when the confirmed factor's code of a step
 // within the skew matches and that step is after the last accepted one (I-19), which it then
 // becomes. A recovery code passes when, normalised, it is one of a's unused codes, which it then
-// uses (I-18), sending the recovery-codes notice. Anything else is false, nil: a wrong code. A
+// uses (I-18). Anything else is false, nil: a wrong code. A
 // value holding no factor or both is ErrSecondFactorValue.
-func (f *SecondFactor) Verify(ctx context.Context, a account.Account, v SecondFactorValue) (flow.SecondFactor, bool, error) {
-	switch v.Kind() {
+func (f *SecondFactor) Verify(ctx context.Context, a account.Account, v SecondFactorValue) (FactorPassed, bool, error) {
+	p := FactorPassed{Kind: v.Kind()}
+	var (
+		ok  bool
+		err error
+	)
+	switch p.Kind {
 	case flow.SecondTOTP:
-		ok, err := f.totp(ctx, a.ID, v.TOTP)
-		return flow.SecondTOTP, ok, err
+		ok, err = f.totp(ctx, a.ID, v.TOTP)
 	case flow.SecondRecoveryCode:
-		ok, err := f.recoveryCode(ctx, a, v.RecoveryCode)
-		return flow.SecondRecoveryCode, ok, err
+		p.left, ok, err = f.recoveryCode(ctx, a.ID, v.RecoveryCode)
+	default:
+		err = ErrSecondFactorValue
 	}
-	return flow.SecondNone, false, ErrSecondFactorValue
+	if err != nil || !ok {
+		return FactorPassed{}, false, err
+	}
+	return p, true, nil
+}
+
+// NotifyUsed sends a the recovery-codes notice after p, a recovery code; after any other factor it
+// sends nothing. It is apart from Verify because a notice by SMS locks the SMS budget, which comes
+// last (G-5): a caller whose Verify passed calls it in the same transaction, after its own sends.
+// It returns why no notice went, for the audit.
+func (f *SecondFactor) NotifyUsed(ctx context.Context, a account.Account, p FactorPassed) (NoticeSkip, error) {
+	if p.Kind != flow.SecondRecoveryCode {
+		return "", nil
+	}
+	return f.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeRecoveryCodes,
+		Variables: map[string]any{"change": "used", "remaining_codes": p.left}})
 }
 
 // totp verifies a TOTP code (TDD-03 §3.1).
@@ -188,27 +215,20 @@ func (f *SecondFactor) totp(ctx context.Context, accountID uuid.UUID, code flow.
 	return f.d.Accounts.AcceptTOTPStep(ctx, accountID, step)
 }
 
-// recoveryCode verifies a recovery code (TDD-03 §3.2) and, when it passes, sends the notice.
-func (f *SecondFactor) recoveryCode(ctx context.Context, a account.Account, code flow.Secret) (bool, error) {
+// recoveryCode verifies a recovery code (TDD-03 §3.2) and, when it passes, returns how many are left.
+func (f *SecondFactor) recoveryCode(ctx context.Context, accountID uuid.UUID, code flow.Secret) (left int, ok bool, err error) {
 	norm, ok := mfa.NormaliseRecoveryCode(code)
 	if !ok {
-		return false, nil
+		return 0, false, nil
 	}
-	mac := f.d.MAC.RecoveryCode(a.ID, norm)
+	mac := f.d.MAC.RecoveryCode(accountID, norm)
 	clear(norm)
-	used, err := f.d.Accounts.UseRecoveryCode(ctx, a.ID, mac)
+	used, err := f.d.Accounts.UseRecoveryCode(ctx, accountID, mac)
 	if err != nil || !used {
-		return false, err
+		return 0, false, err
 	}
-	left, err := f.d.Accounts.UnusedRecoveryCodes(ctx, a.ID)
-	if err != nil {
-		return false, err
-	}
-	if _, err := f.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeRecoveryCodes,
-		Variables: map[string]any{"change": "used", "remaining_codes": left}}); err != nil {
-		return false, err
-	}
-	return true, nil
+	left, err = f.d.Accounts.UnusedRecoveryCodes(ctx, accountID)
+	return left, err == nil, err
 }
 
 // Fail counts a wrong code (TDD-07 §3) in a transaction of its own that takes no account lock:

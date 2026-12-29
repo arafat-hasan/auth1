@@ -168,6 +168,7 @@ type Reauthenticated struct {
 	Current CurrentSession
 	Second  flow.SecondFactor
 	Details map[string]any
+	passed  FactorPassed // Second, for its notice
 }
 
 // The part of a reauthentication that failed, in the audit's failed detail.
@@ -391,6 +392,14 @@ func (r *Reauthentication) Do(ctx context.Context, p *PasswordPassed, op func(ct
 		} else if answer != nil {
 			return errRefused
 		}
+		// After op's own messages: the notice may lock the SMS budget, the last lock (G-5).
+		skip, err := r.d.Factors.NotifyUsed(ctx, a, in.passed)
+		if err != nil {
+			return err
+		}
+		if skip != "" {
+			e.Details["recovery_code_notice_skipped"] = string(skip)
+		}
 		return r.d.Audit.Write(ctx, e)
 	})
 	switch {
@@ -439,14 +448,14 @@ func (r *Reauthentication) recheck(ctx context.Context, p *PasswordPassed, a acc
 	if p.req.Proof.SecondFactor == nil {
 		return failedFactorMissing, reauthenticationRequired(), nil // confirmed since Password
 	}
-	kind, ok, err := r.d.Factors.Verify(ctx, a, *p.req.Proof.SecondFactor)
+	passed, ok, err := r.d.Factors.Verify(ctx, a, *p.req.Proof.SecondFactor)
 	if err != nil {
 		return "", nil, err
 	}
 	if !ok {
 		return failedFactor, reauthenticationRequired(), nil
 	}
-	in.Second = kind
+	in.Second, in.passed = passed.Kind, passed
 	return "", nil, nil
 }
 

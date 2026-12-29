@@ -74,6 +74,7 @@ const (
 	otpSkipStatus     = "status"     // the account may not sign in (SDD §8.1)
 	otpSkipRoles      = "roles"      // none of its roles is allowed on the client
 	otpSkipLimit      = "send_limit" // L-7 or L-9
+	otpSkipBudget     = "sms_budget" // L-13, spent since the check before the lookup
 )
 
 // errOTPSkip rolls back a request that sends nothing: it then opens nothing either, and moves no
@@ -90,11 +91,12 @@ func otpFactor(ch message.Channel) (flow.Method, flow.FirstFactor) {
 
 // RequestOTP serves POST /v1/sessions/otp (TDD-02 §5.2 step 1). Before any lookup it checks the
 // client, the Origin, that the client signs in by code and that its otp_channel reaches the
-// identifier type, then L-2 and L-8. From there every answer is the same, a handle and the code's
+// identifier type, then L-2, L-8 and, for a code by SMS, that the hour's budget is not spent
+// (UNAVAILABLE, L-13). From there every answer is the same, a handle and the code's
 // expiry, but for a store failure (I-20). A verified, current identifier of an account that may
 // sign in on the client gets, in one transaction under the account lock, a sign_in flow at
 // first_factor under that handle, with a sign_in challenge, sent. Anything else, a send refused by
-// L-7 or L-9 included, opens and sends nothing, so a sign-in in progress stays as it was whoever
+// L-7, L-9 or a budget spent meanwhile included, opens and sends nothing, so a sign-in in progress stays as it was whoever
 // asks again. Every value that normalises takes the address lock and counts its sends, and every
 // request is audited, or fails, so neither tells a hit from a miss; a hit still does more work.
 func (s *SignIn) RequestOTP(ctx context.Context, cmd RequestSignInOTP) (OTPStarted, error) {
@@ -118,6 +120,9 @@ func (s *SignIn) RequestOTP(ctx context.Context, cmd RequestSignInOTP) (OTPStart
 		if err := s.d.Limits.CheckIP(ctx, rule, cmd.IP); err != nil {
 			return OTPStarted{}, err // not audited: the per-IP limits bound the volume, not audit rows
 		}
+	}
+	if err := s.d.Challenges.SMSAvailable(ctx, c.OTP); err != nil {
+		return OTPStarted{}, s.fail(ctx, entry, op, err)
 	}
 
 	handle, err := flow.NewHandle(s.d.Rand)
@@ -203,8 +208,11 @@ func (s *SignIn) sendOTP(ctx context.Context, c SignInClient, idType, value stri
 			return err
 		}
 		err = s.d.Challenges.Send(ctx, a, ch, cur, c.OTP)
-		if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+		if refusedSend(err) {
 			skipped = otpSkipLimit
+			if errors.Is(err, ErrSMSBudgetSpent) {
+				skipped = otpSkipBudget
+			}
 			return errOTPSkip
 		} else if err != nil {
 			return err

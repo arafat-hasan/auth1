@@ -26,7 +26,7 @@ func newEnrolment(p registrationParts, signIn *app.SignIn) (*app.Enrolment, erro
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
-	notices := app.NewNotices(accounts, outbox, app.NewMessages(p.types), p.registry, clock,
+	notices := app.NewNotices(accounts, outbox, app.NewMessages(p.types), p.registry, clock, newSMSBudget(p),
 		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{

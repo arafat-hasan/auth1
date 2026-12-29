@@ -67,7 +67,8 @@ func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.I
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	flows := postgres.NewFlows(p.db, fc, bidx)
 	outbox := postgres.NewOutbox(p.db, ids)
-	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.VerificationTTL))
+	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, newSMSBudget(p), rand.Reader,
+		challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}

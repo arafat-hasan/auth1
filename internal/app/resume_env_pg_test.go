@@ -100,7 +100,7 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 	}
 	ids, clock := system.UUIDv7{}, system.Clock{}
 	outbox := postgres.NewOutbox(db, ids)
-	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), mac, ids, clock, rand.Reader, challengeRules)
+	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), mac, ids, clock, postgres.NewSMSBudget(db, smsLimit), rand.Reader, challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}

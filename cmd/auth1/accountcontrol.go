@@ -32,7 +32,7 @@ func newAccountControl(p registrationParts) (*app.AccountControl, error) {
 	return app.NewAccountControl(app.AccountControlDeps{
 		Idempotency: idem, Accounts: accounts, Flows: postgres.NewFlows(p.db, fc, bidx),
 		Sessions: postgres.NewSessions(p.db, fc), Outbox: outbox,
-		Notices: app.NewNotices(accounts, outbox, app.NewMessages(p.types), p.registry, clock,
+		Notices: app.NewNotices(accounts, outbox, app.NewMessages(p.types), p.registry, clock, newSMSBudget(p),
 			app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn}),
 		Records: postgres.NewDirectory(p.db, fc, bidx), Audit: postgres.NewAudit(p.db), Clock: clock, Logger: p.logger,
 	}, app.AccountControlOptions{

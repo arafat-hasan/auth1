@@ -323,7 +323,7 @@ func TestRegenerateRecoveryCodes(t *testing.T) {
 	for _, n := range e.notices(t, message.NoticeRecoveryCodes) {
 		changes = append(changes, fmt.Sprint(n["change"], " ", n["remaining_codes"]))
 	}
-	if diff := cmp.Diff([]string{fmt.Sprint("used ", len(mfaCodes)-1), "regenerated 10"}, changes); diff != "" {
+	if diff := cmp.Diff([]string{"regenerated 10", fmt.Sprint("used ", len(mfaCodes)-1)}, changes); diff != "" {
 		t.Errorf("notices (-want +got):\n%s", diff)
 	}
 	if n := e.count(t, "SELECT count(*) FROM outbox WHERE destination = 'event' AND subject = ?", e.accountID); n != 0 {

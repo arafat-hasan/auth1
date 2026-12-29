@@ -66,7 +66,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 	}
 	accounts := postgres.NewAccounts(p.db, fc, bidx)
 	outbox, messages := postgres.NewOutbox(p.db, ids), app.NewMessages(p.types)
-	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock,
+	notices := app.NewNotices(accounts, outbox, messages, p.registry, clock, newSMSBudget(p),
 		app.NoticeOptions{RetiredAddressWindow: cfg.Delivery.RetiredAddressWindow, NewSignIn: cfg.Delivery.Notices.NewSignIn})
 	clients := make(map[string]app.SignInClient, len(cfg.Clients))
 	for _, c := range cfg.Clients {
@@ -94,7 +94,8 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		return nil, err
 	}
 	// Its challenges are codes alone: the link lifetime is not used.
-	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, rand.Reader, challengeRules(cfg, cfg.Links.VerificationTTL))
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), rand.Reader,
+		challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
 	}

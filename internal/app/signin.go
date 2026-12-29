@@ -503,7 +503,7 @@ func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res
 	}
 	if code == "" {
 		signed, err := s.Complete(ctx, Completion{Account: p.Account, ClientID: c.ID, Flow: p.Flow, First: p.First,
-			Second: flow.SecondNone, DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
+			DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
 		if err != nil {
 			return SignInResult{}, nil, err
 		}

@@ -38,7 +38,7 @@ func newCompleteEnv(t *testing.T) *completeEnv {
 	}
 	ids := system.UUIDv7{}
 	outbox := postgres.NewOutbox(e.db, ids)
-	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), e.mac, ids, e.clock, rand.Reader, challengeRules)
+	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), e.mac, ids, e.clock, e.sms, rand.Reader, challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}

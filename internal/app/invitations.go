@@ -502,6 +502,9 @@ func (i *Invitations) accept(ctx context.Context, l locked, cmd AcceptInvitation
 			return nil, nil, err
 		}
 		sent, err := i.r.openAndSend(ctx, a, l.flow.ID, id)
+		if errors.Is(err, ErrSMSBudgetSpent) {
+			return nil, err, nil // not accepted without its code (L-13)
+		}
 		if err != nil {
 			return nil, nil, err
 		}

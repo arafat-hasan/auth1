@@ -78,6 +78,7 @@ type noticesEnv struct {
 	outbox  *recordingOutbox
 	store   *identifierStore
 	clock   *fakes.Clock
+	sms     *fakes.SMSBudget
 }
 
 func newNotices(t *testing.T, policies map[string]identifier.Policy, newSignIn bool, ids ...account.Identifier) *noticesEnv {
@@ -86,8 +87,9 @@ func newNotices(t *testing.T, policies map[string]identifier.Policy, newSignIn b
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &noticesEnv{outbox: &recordingOutbox{}, store: &identifierStore{ids: ids}, clock: fakes.NewClock(now)}
-	e.notices = app.NewNotices(e.store, e.outbox, newMessages(t, nil), reg, e.clock,
+	e := &noticesEnv{outbox: &recordingOutbox{}, store: &identifierStore{ids: ids}, clock: fakes.NewClock(now),
+		sms: fakes.NewSMSBudget(smsLimit)}
+	e.notices = app.NewNotices(e.store, e.outbox, newMessages(t, nil), reg, e.clock, e.sms,
 		app.NoticeOptions{RetiredAddressWindow: window, NewSignIn: newSignIn})
 	return e
 }
@@ -307,12 +309,12 @@ func TestNoticeSendEach(t *testing.T) {
 	e := newNotices(t, map[string]identifier.Policy{"email": emailPol, "phone": phonePol}, false)
 	to := []account.Identifier{ident(1, "email", true, &retired), ident(2, "phone", true, nil), ident(3, "phone", false, nil),
 		ident(4, "email", true, &long), ident(5, "username", true, nil), other}
-	n, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: message.NoticeEmailChangeRequested, Variables: emailChangeVars}, to)
+	n, _, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: message.NoticeEmailChangeRequested, Variables: emailChangeVars}, to)
 	want := []string{"email " + app.IdentifierRef(fakes.ID(1)), "sms " + app.IdentifierRef(fakes.ID(2))}
 	if diff := cmp.Diff(want, e.recipients()); diff != "" || n != 2 || err != nil {
 		t.Errorf("SendEach = %d, %v; recipients (-want +got):\n%s", n, err, diff)
 	}
-	if n, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: message.NoticeIdentifierChanged,
+	if n, _, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: message.NoticeIdentifierChanged,
 		Variables: map[string]any{"type": "email", "occurred_at": occurredAt}}, nil); n != 0 || err != nil {
 		t.Errorf("to nobody: %d, %v; want 0 and no error", n, err)
 	}
@@ -328,19 +330,19 @@ func TestNoticeSendEachRefuses(t *testing.T) {
 		if p == message.NoticeEmailChangeRequested || p == message.NoticeIdentifierChanged {
 			continue
 		}
-		if _, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: p}, []account.Identifier{phone}); !errors.Is(err, app.ErrMessageInvalid) {
+		if _, _, err := e.notices.SendEach(t.Context(), acct, app.Notice{Purpose: p}, []account.Identifier{phone}); !errors.Is(err, app.ErrMessageInvalid) {
 			t.Errorf("%s: %v, want ErrMessageInvalid", p, err)
 		}
 	}
 	n := app.Notice{Purpose: message.NoticeEmailChangeRequested, Variables: emailChangeVars, To: &phone}
-	if _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, app.ErrMessageInvalid) {
+	if _, _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, app.ErrMessageInvalid) {
 		t.Errorf("with To: %v, want ErrMessageInvalid", err)
 	}
 	if len(e.outbox.requests) != 0 {
 		t.Errorf("%d requests written, want none", len(e.outbox.requests))
 	}
 	n.To, e.outbox.err = nil, errors.New("down")
-	if _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, e.outbox.err) {
+	if _, _, err := e.notices.SendEach(t.Context(), acct, n, []account.Identifier{phone}); !errors.Is(err, e.outbox.err) {
 		t.Errorf("outbox down: %v", err)
 	}
 }

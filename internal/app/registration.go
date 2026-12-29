@@ -180,13 +180,14 @@ type RegistrationStarted struct {
 }
 
 // Start starts a registration (TDD-02 §3 steps 1–6). The checks run cheapest first: the client,
-// L-4, the locale, the identifiers, values verified elsewhere, the password policy, then L-8 once
+// L-4, the locale, the identifiers, the SMS budget (L-13), values verified elsewhere, the password policy, then L-8 once
 // per identifier; the password is hashed only after every one of them passed (TDD-07 §2), outside
 // the transaction. Refusals by L-4 and L-8 are not audited; the others are. In the transaction:
 // the pending account with its unverified identifiers and its password, the registration flow,
 // and one verify_identifier challenge per identifier, by the type's method, each sent. A send the
 // per-address limits refuse is skipped: the challenge stays open, unsent, for a resend (TDD-02 §3
-// step 5), and the success audit names the unsent types.
+// step 5), and the success audit names the unsent types. The SMS budget spent meanwhile is
+// UNAVAILABLE and rolls everything back.
 func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (RegistrationStarted, error) {
 	const op = "start registration"
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditRegistrationStart, ClientID: cmd.ClientID,
@@ -208,6 +209,12 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 		return RegistrationStarted{}, r.fail(ctx, entry, op, err)
 	}
 	types := slices.Sorted(maps.Keys(values))
+	for _, t := range types {
+		typ, _ := r.d.Registry.Type(t) // configured: NormaliseSet normalised by it
+		if err := r.d.Challenges.SMSAvailable(ctx, typ.Channel()); err != nil {
+			return RegistrationStarted{}, r.fail(ctx, entry, op, err)
+		}
+	}
 	var variants []string
 	for _, t := range types {
 		if err := r.notTaken(ctx, t, values[t], uuid.Nil); hasCode(err, domain.CodeIdentifierTaken) {
@@ -245,6 +252,7 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 	}
 	flowID := r.d.IDs.New()
 	h := sha256.Sum256(handle)
+	var answer error
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		if err := r.d.Accounts.Create(ctx, na); err != nil {
 			return err
@@ -263,6 +271,10 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 		for _, ni := range na.Identifiers {
 			id := account.Identifier{ID: ni.ID, AccountID: a.ID, Type: ni.Type, Value: ni.Value}
 			sent, err := r.openAndSend(ctx, a, flowID, id)
+			if errors.Is(err, ErrSMSBudgetSpent) {
+				answer = err
+				return errRefused // roll back: no registration without its code (L-13)
+			}
 			if err != nil {
 				return err
 			}
@@ -277,15 +289,19 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 		}
 		return r.d.Audit.Write(ctx, entry)
 	})
-	if err != nil {
-		return RegistrationStarted{}, fmt.Errorf("%s: %w", op, err)
+	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
+		err = nil
+	}
+	if err := r.settle(ctx, entry, op, err, answer); err != nil {
+		return RegistrationStarted{}, err
 	}
 	return RegistrationStarted{FlowID: flowID, Handle: handle, PendingTypes: types, ExpiresAt: expires}, nil
 }
 
 // openAndSend opens a verify_identifier challenge on id in the flow, by the type's method, and
 // sends it. A send the per-address limits refuse is skipped: the challenge stays open and unsent,
-// and sent is false.
+// and sent is false. One over the SMS budget is an error, ErrSMSBudgetSpent, for the caller to roll
+// the step back and answer.
 func (r *Registration) openAndSend(ctx context.Context, a account.Account, flowID uuid.UUID, id account.Identifier) (sent bool, err error) {
 	t, tok := r.d.Registry.Type(id.Type)
 	p, pok := r.d.Registry.Policy(id.Type)
@@ -645,7 +661,7 @@ func (r *Registration) Resend(ctx context.Context, cmd ResendRegistration) error
 			return nil
 		}
 		if err := r.d.Challenges.Send(ctx, l.account, ch, id, t.Channel()); err != nil {
-			if hasCode(err, domain.CodeResendTooSoon, domain.CodeRateLimited) {
+			if refusedSend(err) {
 				answer = err
 				return errRefused // roll back: a refused send changes nothing
 			}
