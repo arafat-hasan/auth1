@@ -111,16 +111,17 @@ func TestMetricsComplete(t *testing.T) {
 	// The workers record their gauges as they start.
 	histograms := []string{"auth1_hash_duration_seconds", "auth1_hash_queue_seconds"}
 	var fresh series
-	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		fresh = s.scrapeSeries(t)
 		left := slices.DeleteFunc(fresh.missing(), func(n string) bool {
 			return slices.Contains(histograms, n) || n == exposed["http.server.request.duration"]
 		})
+		left = append(left, unselected(t, fresh)...) // each job ends its first run in its own time
 		if len(left) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("a fresh start has no %v", left)
+			t.Fatalf("a fresh start lacks: %s", strings.Join(left, "; "))
 		}
 	}
 	for key, v := range fresh.counters() {
@@ -139,8 +140,6 @@ func TestMetricsComplete(t *testing.T) {
 	if left, limit := fresh["auth1_sms_budget_remaining"], fresh["auth1_sms_budget_limit"]; left != 100 || limit != 100 {
 		t.Errorf("SMS budget %v of %v; want 100 of 100", left, limit)
 	}
-
-	s.checkSelectors(t, fresh)
 
 	id, token, cookie := s.webSignIn(t, "ada@example.org")
 	s.signIn(t, "web", "ada@example.org", "not the password", "").want(t, http.StatusUnauthorized, "INVALID_CREDENTIALS")
@@ -217,32 +216,34 @@ func (s series) like(key string) []string {
 	})
 }
 
-// checkSelectors holds the label values that the alert rules select to the series of a fresh start,
-// and the jobs that the rules watch to those that serve runs.
-func (s regServer) checkSelectors(t *testing.T, fresh series) {
+// unselected compares the alert rules with the series of a fresh start: it returns the label values
+// they select that nothing exposes, and the jobs that serve runs and they do not watch.
+func unselected(t *testing.T, fresh series) []string {
 	t.Helper()
 	rules, err := os.ReadFile("deploy/prometheus/alerts.rules.yaml") // serve runs in the repository's root
 	if err != nil {
 		t.Fatal(err)
 	}
-	selectors := regexp.MustCompile(`(auth1_[a-z_]+)\{([a-z_]+)=~?"([^"]+)"\}`).FindAllStringSubmatch(string(rules), -1)
+	var out []string
 	watched := map[string]bool{}
-	for _, m := range selectors {
+	for _, m := range regexp.MustCompile(`(auth1_[a-z_]+)\{([a-z_]+)=~?"([^"]+)"\}`).FindAllStringSubmatch(string(rules), -1) {
 		for _, value := range strings.Split(m[3], "|") {
+			label := m[2] + `="` + value + `"`
 			if m[2] == "job_name" {
-				watched[m[1]+`{job_name="`+value+`"}`] = true
+				watched[m[1]+"{"+label+"}"] = true
 			}
 			if value == "event" {
 				continue // the relay of events is off without a broker
 			}
-			label := m[2] + `="` + value + `"`
 			if !slices.ContainsFunc(fresh.like(m[1]), func(k string) bool { return strings.Contains(k, label) }) {
-				t.Errorf("the alert rules select %s{%s}, which nothing exposes", m[1], label)
+				out = append(out, "the selected "+m[1]+"{"+label+"}")
 			}
 		}
 	}
-	jobs := fresh.like("auth1_job_last_success_timestamp")
-	if got := slices.Sorted(maps.Keys(watched)); !slices.Equal(got, jobs) {
-		t.Errorf("the alert rules watch %v; serve runs %v", got, jobs)
+	for _, job := range fresh.like("auth1_job_last_success_timestamp") {
+		if !watched[job] {
+			out = append(out, "an alert on "+job)
+		}
 	}
+	return out
 }

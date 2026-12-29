@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,12 +28,13 @@ func TestRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		var (
+			mu   sync.Mutex
 			age  = 90 * time.Second
 			fail error
 			logs bytes.Buffer
 		)
 		s, err := stats.New(stats.Options{
-			ExpiredFlow:    func(context.Context) (time.Duration, error) { return age, fail },
+			ExpiredFlow:    func(context.Context) (time.Duration, error) { mu.Lock(); defer mu.Unlock(); return age, fail },
 			ExpiredFlowAge: g, Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 		})
 		if err != nil {
@@ -41,6 +43,7 @@ func TestRun(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- s.Run(ctx) }()
+		set := func(a time.Duration, err error) { mu.Lock(); defer mu.Unlock(); age, fail = a, err }
 		want := func(what string, v float64) {
 			t.Helper()
 			synctest.Wait()
@@ -49,10 +52,10 @@ func TestRun(t *testing.T) {
 			}
 		}
 		want("at the start", 90)
-		age = 0
+		set(0, nil)
 		time.Sleep(15 * time.Second)
 		want("after an interval", 0)
-		age, fail = time.Hour, errors.New("down")
+		set(time.Hour, errors.New("down"))
 		time.Sleep(15 * time.Second)
 		want("a failed read", 0)
 		if !strings.Contains(logs.String(), "read expired flows") {
