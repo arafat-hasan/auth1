@@ -1,0 +1,143 @@
+# The local stack: auth1 in development with everything it needs. See README.md. Its keys and
+# passwords are public; never expose it beyond this machine.
+name: auth1
+
+x-auth1: &auth1
+  image: ${AUTH1_IMAGE:-auth1:dev}
+  build:
+    context: ../..
+    args:
+      VERSION: ${VERSION:-dev}
+      COMMIT: ${COMMIT:-unknown}
+  # As in deploy/k8s: the image needs no more than this.
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  volumes:
+    - ./auth1:/etc/auth1:ro
+    - ../../testdata/example/config:/config:ro
+    # A directory, not files: a keyring replaced by rename on the host is seen in the container.
+    - ${AUTH1_SECRETS_DIR:-../../testdata/example/secrets}:/secrets:ro
+
+services:
+  auth1:
+    <<: *auth1
+    command: [serve, --config, /etc/auth1/config.yaml]
+    environment:
+      # On a fresh database a signing key first waits this long, and /readyz fails until it signs.
+      AUTH1_KEYS_MIN_PUBLISH_BEFORE_USE: ${AUTH1_KEYS_MIN_PUBLISH_BEFORE_USE:-0s}
+    ports:
+      - 127.0.0.1:${AUTH1_HTTP_PORT:-8080}:8080
+      - 127.0.0.1:${AUTH1_METRICS_PORT:-9090}:9090
+    stop_grace_period: 30s # the stop sequence takes at most 25 s (TDD-08 §8)
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # Healthy when auth1 is ready: the auth1 image has nothing to run a health check with. Waiting
+  # for this service ("up --wait") is waiting for auth1.
+  ready:
+    image: redis:8.2.13-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3
+    entrypoint: [sleep, infinity]
+    init: true
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://auth1:8080/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    depends_on:
+      auth1: { condition: service_started }
+
+  migrate:
+    <<: *auth1
+    command: [migrate, up, --config, /etc/auth1/config.yaml, --dsn-file, /etc/auth1/migrator-dsn]
+    depends_on:
+      roles: { condition: service_completed_successfully }
+
+  # What a DBA does once per database (deploy/postgres/README.md). It is safe to run again.
+  roles:
+    image: &postgres postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: auth1
+    entrypoint:
+      - psql
+      - --set=ON_ERROR_STOP=1
+      - --quiet
+      - --file=/roles.sql
+      - --command=ALTER ROLE auth1_migrator PASSWORD 'auth1_migrator'
+      - --command=ALTER ROLE auth1_app PASSWORD 'auth1_app'
+    volumes:
+      - ../postgres/roles.sql:/roles.sql:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: *postgres
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: auth1
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: while the image initialises the database it listens on the socket only.
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=postgres, --dbname=auth1]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+
+  redis:
+    image: redis:8.2.13-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3
+    command: [redis-server, --save, "", --appendonly, "no"] # rate-limit windows only
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  rabbitmq:
+    image: rabbitmq:4.4.2-alpine@sha256:6b36488af8179e0b1abf9141d6997abfb01001e10942beca17944a019f3e398c
+    hostname: rabbitmq # the node's name, which its data directory is kept under
+    environment:
+      RABBITMQ_DEFAULT_USER: auth1
+      RABBITMQ_DEFAULT_PASS: auth1
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, --quiet, check_port_connectivity]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+      start_interval: 2s
+
+  notification:
+    image: ${NOTIFICATION_IMAGE:-auth1-fake-notification:dev}
+    build:
+      context: ../..
+      dockerfile: deploy/compose/notification/Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      AUTH1_URL: http://auth1:8080
+      CALLER_IDENTITY: spiffe://cluster.local/ns/example/sa/notification
+    ports:
+      - 127.0.0.1:${NOTIFICATION_PORT:-8025}:8025
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8025/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+volumes:
+  postgres:

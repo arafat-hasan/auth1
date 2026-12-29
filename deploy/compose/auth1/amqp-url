@@ -1,0 +1,1 @@
+amqp://auth1:auth1@rabbitmq:5672/

@@ -1,0 +1,49 @@
+# auth1's configuration in the local stack (../README.md): development only. What it leaves out has
+# the default of config.example.yaml, so the keys and keyrings are read from /secrets.
+app:
+  environment: development
+http:
+  issuer: http://localhost:8080
+  # Docker's networks. Behind one, X-Forwarded-For sets the client IP, so that a test can choose
+  # the address that the per-IP limits count.
+  trusted_proxies: &docker [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+clients:
+  - id: web
+    audience: example-web
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: true
+    refresh_transport: cookie
+    origins: [http://localhost:3000]
+    link_base_url: http://localhost:3000/account
+  - id: native
+    audience: example-native
+    allowed_roles: [user, admin]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: true
+    refresh_transport: body
+    link_base_url: http://localhost:3000/account
+identifiers:
+  email: { required: true, verify: email_code, sign_in: true }
+  phone: { required: false, verify: sms_otp, sign_in: false, calling_codes: ["44"] }
+mfa:
+  totp: { issuer: Example }
+delivery:
+  adapter: notification
+  notification:
+    request_url: http://notification:8025/v1/requests
+service_auth:
+  mode: mesh
+  mesh:
+    # There is no mesh here: whoever reaches auth1 through Docker may name itself a service, with
+    # "X-Forwarded-Client-Cert: URI=<identity>". compose.yaml publishes auth1 on the loopback only.
+    trusted_sidecar_cidrs: *docker
+  callers:
+    - identity: spiffe://cluster.local/ns/example/sa/notification
+      scopes: [delivery:resolve]
+rate_limits:
+  sms_budget_per_hour: 100
+database: { dsn_file: /etc/auth1/dsn }
+amqp:     { url_file: /etc/auth1/amqp-url }
