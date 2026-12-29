@@ -45,6 +45,7 @@ make spec-diff             # oasdiff breaking against the newest v* tag (warn-on
 AUTH1_APP_ENVIRONMENT=development AUTH1_DELIVERY_ADAPTER=capture ./bin/auth1 serve --config config.example.yaml   # API on :8080, metrics on :9090
 AUTH1_APP_ENVIRONMENT=development make migrate ARGS="status --config config.example.yaml --dsn-file testdata/example/secrets/db/migrator-dsn"   # also up, down [N]
 ./bin/auth1 migrate create <name>   # next numbered empty pair in migrations/
+./bin/auth1 keys list --config … --actor <name>   # operator commands: keys, sessions, outbox, crypto, accounts (TDD-08 §1)
 make compose-up            # the whole stack in Docker, ready on :8080; make compose-down removes it and its data
 make image                 # container image auth1:dev (IMAGE=… to name it), stamped like make build
 make check-image check-compose check-k8s   # the CI checks of the image, the stack and deploy/k8s
@@ -1066,3 +1067,21 @@ the runs of every service write. Tests: `internal/app/accountclose_pg_test.go`, 
 (`newResetEnv`; `inTurn` runs two transactions in a set order), `supportchange_pg_test.go`
 (`newSupportEnv`) and `cmd/auth1/supportoperations_test.go` (T-27, T-33; `controlServer.write` with an
 empty operation closes the account).
+
+Operator commands (TDD-08 §1, TDD-01 §3, §5.1, TDD-04 §2, §5.3): `internal/ops` over the ports in
+`internal/app/operator.go`, whose stores are `internal/adapters/postgres/operator_*.go`; a new command is
+wrapped in `operatorCmd` (`cmd/auth1/operator.go`: `--config`, `--actor`, and a `check` that runs before
+the configuration is read, where `--confirm` is judged) and audited through `ops.run`: `succeeded` in the
+change's transaction, `failed` after it, on a context that outlives an interruption, with a fixed text from
+`reason`, never the error's. `Keys.ForceActivate` only moves `first_published_at` back, for a key `active`
+or `next` in the file. `Sessions.RevokeAll` takes the sessions live at its start, 100 accounts a
+transaction, each with its event and audit row; `lockAccounts` locks accounts for a store without opening
+their names. `Fields.Reencrypt` reads without a lock, seals outside any transaction and replaces a value
+only if it is still the one read (`FOR NO KEY UPDATE SKIP LOCKED`), so it moves no version; it repeats
+until a pass finds nothing and is `ErrStillSealing` when that never comes. **A new encrypted column goes in
+`sealedColumns`, a new blind index in `OperatorIndexes.Rebuild`** (`TestEveryEncryptedColumnCovered`,
+`TestEveryBlindIndexCovered`), and a new place for personal data in `OperatorAccounts.Erase`.
+`Indexes.Rebuild` is one transaction, refused while another connection of the service's role exists.
+`Accounts.Erase` takes `deleted` accounts only and keeps a registration or invitation flow, which the purge
+finds the account by. Tests: `internal/ops/*_test.go` (`newOpsEnv`, real repositories; `withKeys` is a
+replica under other keys; `newRebuild` closes the service's pool) and `cmd/auth1/operator_test.go`.
