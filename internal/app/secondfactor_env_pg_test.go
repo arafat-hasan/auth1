@@ -54,6 +54,8 @@ func (mfaHasher) Verify(_ context.Context, phc, _ string, pw []byte) (bool, bool
 	return phc == "phc:"+string(pw), false, nil
 }
 
+func (mfaHasher) VerifyDummy(context.Context, []byte) (bool, error) { return false, nil }
+
 // syncAccess is fakeAccess safe for concurrent sign-ins.
 type syncAccess struct {
 	mu sync.Mutex
