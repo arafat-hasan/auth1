@@ -1,0 +1,14 @@
+# The API only: metrics (9090) stay inside the cluster, scraped from the pods (TDD-08 §3).
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth1
+  labels: { app.kubernetes.io/name: auth1 }
+spec:
+  selector:
+    app.kubernetes.io/name: auth1
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

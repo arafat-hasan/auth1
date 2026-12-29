@@ -55,3 +55,32 @@ jobs:
       - name: Breaking changes
         continue-on-error: true # warn-only until v1.0.0 (TDD-08 §10)
         run: make spec-diff
+
+  # The deployment artefacts (TDD-08 §8), beside the job above so that they do not lengthen it.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Image runs non-root and read-only
+        run: make check-image
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Local stack comes up and works
+        run: make check-compose
+
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: tools/go.sum
+      - name: Kubernetes manifests
+        run: make check-k8s
