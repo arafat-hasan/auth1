@@ -523,6 +523,10 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 - **First deployment:** on a new database no signing key may sign until it has been published for
   `keys.min_publish_before_use` (TDD-04 §5.2), and no replica is ready until then, so a
   Deployment's `progressDeadlineSeconds` is above that wait.
+- **TLS:** auth1 serves plain HTTP. The proxy in front ends TLS (1.2 or later), redirects no API
+  request from HTTP to HTTPS but refuses it, and sets `Strict-Transport-Security` with a `max-age` of
+  at least one year on the public host. Whether it covers the subdomains is the host's decision. The
+  other response headers are auth1's (TDD-04 §4.3).
 - **Environment:** Kubernetes' service links are off (`enableServiceLinks: false`). For a Service
   named `auth1` they would add variables such as `AUTH1_PORT`, which auth1 reads as overrides (§3)
   and refuses.

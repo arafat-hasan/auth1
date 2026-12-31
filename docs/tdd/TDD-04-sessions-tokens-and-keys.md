@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
+| Version | 0.6 |
 | Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.24: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
+| SDD | [design.md](../design.md) 0.25: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
 | Owner | Arafat Hasan |
 
 Access tokens, sessions, refresh rotation, browser transport, the signing keyring, the JWKS,
@@ -118,6 +118,19 @@ answer clear the cookie (`Max-Age=0`).
 - **Native clients** (`refresh_transport: body`) send no cookie and need no `Origin`.
 - **Preflight** is answered by the middleware, before the rate limits, like the probes outside the contract. A disallowed origin gets `204` with no `Access-Control-*` headers.
 - Every API answer carries `Vary: Origin`, and, for an allowed `Origin`, `Access-Control-Allow-Origin` (the origin itself, never `*`) and `Access-Control-Allow-Credentials: true`, so a browser can read errors and `429`s.
+
+### 4.3 Response headers
+
+Every answer of the API listener has them, the probes, the errors and the preflights included:
+
+| Header | Value | Why |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | A browser takes JSON for nothing else |
+| `Content-Security-Policy` | `default-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` | auth1 serves no page: an answer opened as one loads, runs and is framed by nothing |
+| `Referrer-Policy` | `no-referrer` | A path can hold an id |
+| `Cache-Control` | `no-store`, unless the answer sets its own | Answers hold tokens, secrets and personal data. The JWKS (§5.4) sets its own |
+
+auth1 never sends `Strict-Transport-Security`: the proxy does (TDD-08 §8).
 
 ## 5. Signing keyring
 

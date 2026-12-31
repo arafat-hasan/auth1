@@ -5,7 +5,7 @@
 | Status | Draft |
 | Version | 0.6 |
 | Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.24: D-2, D-3, D-5, D-18, D-19, §11 |
+| SDD | [design.md](../design.md) 0.25: D-2, D-3, D-5, D-18, D-19, §11 |
 | Owner | Arafat Hasan |
 
 How auth1 identifies records, models accounts and identifiers, protects personal data at rest, and
