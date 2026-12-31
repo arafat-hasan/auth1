@@ -54,7 +54,7 @@ func newRefreshEnv(t *testing.T) *refreshEnv {
 	e := &refreshEnv{mfaEnv: newMFAEnv(t), access: &syncAccess{}}
 	e.sessions = postgres.NewSessions(e.db, e.fc)
 	e.rdeps = app.RefreshDeps{UnitOfWork: e.uow, Sessions: e.sessions, Accounts: e.repo, Access: e.access,
-		Audit: e.audit, Rand: rand.Reader, Clock: e.clock, Logger: slog.New(slog.NewTextHandler(e.logs, nil))}
+		Audit: e.audit, Metrics: e.metrics, Rand: rand.Reader, Clock: e.clock, Logger: slog.New(slog.NewTextHandler(e.logs, nil))}
 	e.ropts = app.RefreshOptions{Clients: refreshClients, Grace: refreshGrace, IdleTTL: 168 * time.Hour}
 	var err error
 	if e.refresh, err = app.NewRefresh(e.rdeps, e.ropts); err != nil {

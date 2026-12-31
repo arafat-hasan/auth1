@@ -1,0 +1,64 @@
+# The SLIs of TDD-08 §5.4: the share of sign-in, refresh and JWKS requests answered without a 5xx and
+# within 500 ms, 300 ms and 200 ms. auth1:sli_error_ratio is the share that was not; without a
+# request in the window it has no value.
+#
+# otel_scope_name keeps out the other services whose HTTP server metrics have the same name.
+groups:
+  - name: auth1-sli-1h
+    rules:
+      - record: auth1:sli_requests:rate1h
+        labels: { sli: sign_in }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions(/otp|/otp/verify|/mfa)?"}[1h]))
+      - record: auth1:sli_good:rate1h
+        labels: { sli: sign_in }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_bucket{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions(/otp|/otp/verify|/mfa)?", http_response_status_code!~"5..", le="0.5"}[1h]))
+      - record: auth1:sli_requests:rate1h
+        labels: { sli: refresh }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions/refresh"}[1h]))
+      - record: auth1:sli_good:rate1h
+        labels: { sli: refresh }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_bucket{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions/refresh", http_response_status_code!~"5..", le="0.3"}[1h]))
+      - record: auth1:sli_requests:rate1h
+        labels: { sli: jwks }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="GET", http_route=~".*/[.]well-known/jwks[.]json"}[1h]))
+      - record: auth1:sli_good:rate1h
+        labels: { sli: jwks }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_bucket{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="GET", http_route=~".*/[.]well-known/jwks[.]json", http_response_status_code!~"5..", le="0.2"}[1h]))
+      # With every request failed there may be no good series at all: that is 0, not nothing.
+      - record: auth1:sli_error_ratio:rate1h
+        expr: 1 - (auth1:sli_good:rate1h or auth1:sli_requests:rate1h * 0) / (auth1:sli_requests:rate1h > 0)
+
+  - name: auth1-sli-6h
+    rules:
+      - record: auth1:sli_requests:rate6h
+        labels: { sli: sign_in }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions(/otp|/otp/verify|/mfa)?"}[6h]))
+      - record: auth1:sli_good:rate6h
+        labels: { sli: sign_in }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_bucket{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions(/otp|/otp/verify|/mfa)?", http_response_status_code!~"5..", le="0.5"}[6h]))
+      - record: auth1:sli_requests:rate6h
+        labels: { sli: refresh }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions/refresh"}[6h]))
+      - record: auth1:sli_good:rate6h
+        labels: { sli: refresh }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_bucket{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="POST", http_route=~".*/v1/sessions/refresh", http_response_status_code!~"5..", le="0.3"}[6h]))
+      - record: auth1:sli_requests:rate6h
+        labels: { sli: jwks }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="GET", http_route=~".*/[.]well-known/jwks[.]json"}[6h]))
+      - record: auth1:sli_good:rate6h
+        labels: { sli: jwks }
+        expr: |
+          sum(rate(http_server_request_duration_seconds_bucket{otel_scope_name=~".*/auth1/internal/telemetry", http_request_method="GET", http_route=~".*/[.]well-known/jwks[.]json", http_response_status_code!~"5..", le="0.2"}[6h]))
+      - record: auth1:sli_error_ratio:rate6h
+        expr: 1 - (auth1:sli_good:rate6h or auth1:sli_requests:rate6h * 0) / (auth1:sli_requests:rate6h > 0)

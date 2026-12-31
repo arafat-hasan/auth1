@@ -108,7 +108,7 @@ func newIdentifierEnv(t *testing.T, opts ...identifierOption) *identifierEnv {
 	e.regDeps = app.RegistrationDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: e.ideps.Challenges, Outbox: e.ideps.Outbox,
 		Audit: e.audit, Hasher: e.hasher, Registry: e.ideps.Registry, Limits: e.deps.Limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: e.clock,
-		Rand: rand.Reader, MAC: e.mac, Logger: e.ideps.Logger, SignIn: noSignIn{}, EmailChange: e.change,
+		Rand: rand.Reader, MAC: e.mac, Logger: e.ideps.Logger, SignIn: noSignIn{}, EmailChange: e.change, Metrics: e.metrics,
 	}
 	e.regOpts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{"web": {ID: "web", SelfRegistration: true}}, Origins: testOrigins,

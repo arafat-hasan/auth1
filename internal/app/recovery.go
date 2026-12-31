@@ -667,7 +667,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 				return errResetSkip
 			}
 		}
-		if ok, err := r.d.Flows.CloseChallenge(ctx, link.ID, true); err != nil {
+		if ok, err := r.d.Challenges.consume(ctx, link); err != nil {
 			return err
 		} else if !ok {
 			answer = challengeClosed()
@@ -711,7 +711,7 @@ func (r *Recovery) Complete(ctx context.Context, cmd CompleteReset) error {
 	})
 	switch {
 	case err == errResetWrongCode: //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
-		failure, ferr := r.d.Factors.Fail(ctx, f.AccountID, &f)
+		failure, ferr := r.d.Factors.FailCode(ctx, f.AccountID, &f, cmd.Factor.Kind())
 		if ferr != nil {
 			return fmt.Errorf("%s: %w", op, ferr)
 		}
@@ -809,7 +809,7 @@ func (r *Recovery) verifySMS(ctx context.Context, f flow.Flow, link flow.Challen
 			answer = challengeClosed()
 			return errResetSkip
 		}
-		if try, err = tryOTP(ctx, r.d.Flows, r.d.MAC, ch, code, r.d.Clock.Now()); err != nil {
+		if try, err = r.d.Challenges.tryOTP(ctx, ch, code, r.d.Clock.Now()); err != nil {
 			return err
 		}
 		if try.closed {

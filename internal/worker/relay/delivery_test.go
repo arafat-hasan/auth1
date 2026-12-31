@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -41,13 +42,29 @@ type fakeOutbox struct {
 	stats    app.OutboxStats
 	recorded chan struct{} // signalled after each outcome write
 	claimErr error
+	stall    bool // Claim and Stats answer only when their context ends
 }
 
 func newFakeOutbox(rows ...app.ClaimedDelivery) *fakeOutbox {
 	return &fakeOutbox{queue: rows, recorded: make(chan struct{}, 100)}
 }
 
-func (f *fakeOutbox) Claim(_ context.Context, n int, _ time.Duration) (app.DeliveryClaim, error) {
+// stalled waits for ctx when the outbox is stalled.
+func (f *fakeOutbox) stalled(ctx context.Context) error {
+	f.mu.Lock()
+	stall := f.stall
+	f.mu.Unlock()
+	if !stall {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeOutbox) Claim(ctx context.Context, n int, _ time.Duration) (app.DeliveryClaim, error) {
+	if err := f.stalled(ctx); err != nil {
+		return app.DeliveryClaim{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claims = append(f.claims, n)
@@ -85,7 +102,10 @@ func (f *fakeOutbox) Park(_ context.Context, c app.ClaimedDelivery, reason strin
 	return f.record(call{Op: "park", ID: c.Row.ID, Text: reason, Attempt: c.Attempt})
 }
 
-func (f *fakeOutbox) Stats(context.Context) (app.OutboxStats, error) {
+func (f *fakeOutbox) Stats(ctx context.Context) (app.OutboxStats, error) {
+	if err := f.stalled(ctx); err != nil {
+		return app.OutboxStats{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.stats, nil
@@ -404,13 +424,13 @@ func TestDeliveriesRecordsMetrics(t *testing.T) {
 
 // smsMetrics collects the relay's SMS metrics: the messages sent, and the budget left, -1 when it
 // was not recorded.
-func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left float64) {
+func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left, limit float64) {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &rm); err != nil {
 		t.Fatal(err)
 	}
-	left = -1
+	left, limit = -1, -1
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			switch d := m.Data.(type) {
@@ -420,20 +440,31 @@ func smsMetrics(t *testing.T, reader *sdkmetric.ManualReader) (sent int64, left 
 				}
 			case metricdata.Gauge[float64]:
 				for _, dp := range d.DataPoints {
-					left = dp.Value
+					if m.Name == "auth1_sms_budget_limit" {
+						limit = dp.Value
+					} else {
+						left = dp.Value
+					}
 				}
 			}
 		}
 	}
-	return sent, left
+	return sent, left, limit
+}
+
+// smsBudget is an hour's budget of limit messages with left of them left.
+func smsBudget(left, limit int) *fakes.SMSBudget {
+	b := fakes.NewSMSBudget(limit)
+	b.Set(left)
+	return b
 }
 
 // TestDeliveriesSMSMetrics (TDD-08 §5.2): an SMS counts once the adapter has accepted it, an email or
-// any other outcome does not; what is left of the budget is read with the backlog, and a deployment
-// without a budget records none.
+// any other outcome does not; what is left of the budget, and the whole of it, are read with the backlog, and a deployment
+// without a budget records neither.
 func TestDeliveriesSMSMetrics(t *testing.T) {
 	t.Parallel()
-	for _, budget := range []*fakes.SMSBudget{fakes.NewSMSBudget(17), nil} {
+	for _, budget := range []*fakes.SMSBudget{smsBudget(17, 20), nil} {
 		var rows []app.ClaimedDelivery
 		for i, c := range []struct{ channel, result string }{
 			{"sms", "sent"}, {"sms", "sent"}, {"email", "sent"}, {"sms", "retry"}, {"sms", "dropped"}, {"sms", "parked"},
@@ -457,6 +488,9 @@ func TestDeliveriesSMSMetrics(t *testing.T) {
 		if opt.SMSLeft, err = meter.Float64Gauge("auth1_sms_budget_remaining"); err != nil {
 			t.Fatal(err)
 		}
+		if opt.SMSLimit, err = meter.Float64Gauge("auth1_sms_budget_limit"); err != nil {
+			t.Fatal(err)
+		}
 		want := -1.0
 		if budget != nil {
 			opt.SMSBudget, want = budget, 17
@@ -466,8 +500,9 @@ func TestDeliveriesSMSMetrics(t *testing.T) {
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}
-		if sent, left := smsMetrics(t, reader); sent != 2 || left != want {
-			t.Errorf("budget %v: %d sent, %v left; want 2 and %v", budget != nil, sent, left, want)
+		sent, left, limit := smsMetrics(t, reader)
+		if wantLimit := map[bool]float64{true: 20, false: -1}[budget != nil]; sent != 2 || left != want || limit != wantLimit {
+			t.Errorf("budget %v: %d sent, %v left of %v; want 2, %v and %v", budget != nil, sent, left, limit, want, wantLimit)
 		}
 	}
 }
@@ -545,4 +580,41 @@ func TestDeliveriesLogsInvalidBodies(t *testing.T) {
 			t.Fatalf("no log line %s", want)
 		}
 	}
+}
+
+// TestDeliveriesSurvivesStalledDatabase: a claim and a read of the gauges that get no answer end by
+// themselves and are logged, and the relay goes on once the database answers.
+func TestDeliveriesSurvivesStalledDatabase(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		out := newFakeOutbox(claimed(1, 1))
+		out.stall = true
+		logs := &syncBuffer{}
+		o := options(out, answer(app.DeliveryOutcome{Result: app.DeliverySent}))
+		o.PollInterval, o.Logger = time.Second, slog.New(slog.NewTextHandler(logs, nil))
+		r, err := relay.NewDeliveries(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		time.Sleep(time.Minute)
+		if logs.count("claim deliveries") != 1 || logs.count("read delivery backlog") == 0 {
+			t.Error("the stall was not logged")
+		}
+		out.mu.Lock()
+		out.stall = false
+		out.mu.Unlock()
+		time.Sleep(time.Minute)
+		out.mu.Lock()
+		if len(out.calls) != 1 {
+			t.Errorf("%d outcomes after the stall; want 1", len(out.calls))
+		}
+		out.mu.Unlock()
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 }

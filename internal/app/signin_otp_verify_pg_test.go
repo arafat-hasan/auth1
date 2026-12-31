@@ -642,7 +642,7 @@ func TestVerifyOTPOneMAC(t *testing.T) {
 	e := newOTPEnv(t)
 	c := e.sent(t, ask("sms-optional", plainPhone))
 	mac := &countingMAC{MAC: e.deps.MAC}
-	e.deps.MAC = mac
+	e.deps.MAC, e.deps.Challenges = mac, challengesMAC(t, e.mfaEnv, e.flows, challengeRules, mac)
 	e.rebuild(t)
 	for what, handle := range map[string]flow.Secret{"known": c.Handle, "unknown": flow.Secret("nobody's handle")} {
 		mac.n = 0

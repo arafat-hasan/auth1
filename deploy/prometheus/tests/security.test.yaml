@@ -1,0 +1,33 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: the first call denied, on one of two replicas
+    interval: 1m
+    input_series:
+      - { series: 'auth1_service_calls_denied_total{caller="unknown", scope="accounts:write", instance="a"}', values: '0 0 1 1x20' }
+      - { series: 'auth1_service_calls_denied_total{caller="unknown", scope="accounts:write", instance="b"}', values: '0x23' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts:
+          - exp_labels: { severity: "warning", caller: "unknown", scope: "accounts:write" }
+            exp_annotations: { summary: "unknown was denied accounts:write", runbook: docs/runbooks/denied-service-calls.md }
+      - eval_time: 10m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+
+  - name: a replica that starts again from 0
+    interval: 1m
+    input_series:
+      - { series: 'auth1_service_calls_denied_total{caller="reports", scope="directory:read", instance="a"}', values: '4x5 0x20' }
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: Auth1ServiceCallsDenied
+        exp_alerts: []

@@ -1,0 +1,171 @@
+# The alerts of TDD-08 §5.4. Each has a severity (critical: act now; warning: act today) and a
+# runbook, a path in this repository. The thresholds are defaults: change them to suit a deployment.
+#
+# Every counter used here starts at 0 (TDD-08 §5.2), so its first increment is an increase.
+groups:
+  - name: auth1-slo
+    rules:
+      # 99.9% a month leaves an error budget of 0.001: 14 times that spends 2% of it in an hour.
+      - alert: Auth1SLOBurnFast
+        expr: auth1:sli_error_ratio:rate1h > 14 * 0.001
+        labels: { severity: critical }
+        annotations:
+          summary: "The {{ $labels.sli }} error budget burns more than 14 times too fast over 1 h"
+          runbook: docs/runbooks/slo-burn.md
+      - alert: Auth1SLOBurnSlow
+        expr: auth1:sli_error_ratio:rate6h > 6 * 0.001
+        labels: { severity: warning }
+        annotations:
+          summary: "The {{ $labels.sli }} error budget burns more than 6 times too fast over 6 h"
+          runbook: docs/runbooks/slo-burn.md
+
+  - name: auth1-outbox
+    rules:
+      - alert: Auth1DeliveryOutboxAge
+        expr: max(auth1_outbox_age_seconds{destination="delivery"}) > 30
+        labels: { severity: critical }
+        annotations:
+          summary: "A message has waited more than 30 s to be sent"
+          runbook: docs/runbooks/outbox-backlog.md
+      - alert: Auth1EventOutboxAge
+        expr: max(auth1_outbox_age_seconds{destination="event"}) > 300
+        labels: { severity: warning }
+        annotations:
+          summary: "An event has waited more than 5 min to be published"
+          runbook: docs/runbooks/outbox-backlog.md
+      - alert: Auth1OutboxParked
+        expr: max by (destination) (auth1_outbox_parked) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Outbox rows for {{ $labels.destination }} are parked and wait for an operator"
+          runbook: docs/runbooks/outbox-backlog.md
+
+  - name: auth1-security
+    rules:
+      # At least 5, since after a quiet week, or on a new deployment, one would pass 3 times the average.
+      - alert: Auth1RefreshReuse
+        expr: |
+          sum(increase(auth1_refresh_total{result="reuse"}[1h])) > 3 * sum(increase(auth1_refresh_total{result="reuse"}[7d])) / 168
+            and sum(increase(auth1_refresh_total{result="reuse"}[1h])) >= 5
+        labels: { severity: warning }
+        annotations:
+          summary: "Refresh tokens are reused more than 3 times as often as in the last 7 days"
+          runbook: docs/runbooks/refresh-reuse.md
+      - alert: Auth1ServiceCallsDenied
+        expr: sum by (caller, scope) (increase(auth1_service_calls_denied_total[5m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.caller }} was denied {{ $labels.scope }}"
+          runbook: docs/runbooks/denied-service-calls.md
+
+  - name: auth1-keys
+    rules:
+      - alert: Auth1SigningKeyNotPromotable
+        expr: max(auth1_signing_key_problem{problem="not_promotable"}) == 1
+        labels: { severity: warning }
+        annotations:
+          summary: "The active signing key was published too late to sign yet"
+          runbook: docs/runbooks/signing-key-rotation.md
+      - alert: Auth1SigningKeyringInvalid
+        expr: max(auth1_signing_key_problem{problem="file_invalid"}) == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "The signing keyring file is invalid; the last valid one is in use"
+          runbook: docs/runbooks/signing-key-rotation.md
+      - alert: Auth1NoSigningKey
+        expr: min(auth1_dependency_up{dependency="keyring"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "A replica has no key that may sign: it is not ready"
+          runbook: docs/runbooks/signing-key-rotation.md
+
+  - name: auth1-dependencies
+    rules:
+      # With no replica scraped, every other expression here has no series, and so no alert.
+      - alert: Auth1Down
+        expr: absent(auth1_dependency_up)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No replica of auth1 is scraped"
+          runbook: docs/runbooks/service-down.md
+      # Not ready, a replica gets no requests, and the gauges read from the database keep their last
+      # value: neither the SLO nor the outbox and expiry alerts see this outage.
+      - alert: Auth1PostgresDown
+        expr: min(auth1_dependency_up{dependency="postgres"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL does not answer a replica: it is not ready"
+          runbook: docs/runbooks/postgres-down.md
+      # The errors of the limiter show a Redis that answers the probe and fails the requests.
+      - alert: Auth1RedisDown
+        expr: min(auth1_dependency_up{dependency="redis"}) == 0 or sum(rate(auth1_rate_limiter_errors_total[2m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "The per-IP rate limits fail open: Redis does not answer"
+          runbook: docs/runbooks/redis-down.md
+      - alert: Auth1HashingSaturated
+        expr: sum(rate(auth1_hash_rejected_total[2m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Requests are refused because every password-hashing slot is busy"
+          runbook: docs/runbooks/hashing-saturated.md
+      - alert: Auth1SMSBudgetLow
+        expr: min(auth1_sms_budget_remaining) < 0.1 * max(auth1_sms_budget_limit) and min(auth1_sms_budget_remaining) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% of this hour's SMS budget is left"
+          runbook: docs/runbooks/sms-budget.md
+      - alert: Auth1SMSBudgetExhausted
+        expr: min(auth1_sms_budget_remaining) <= 0
+        labels: { severity: critical }
+        annotations:
+          summary: "This hour's SMS budget is spent: no text message is sent"
+          runbook: docs/runbooks/sms-budget.md
+
+  # The periodic jobs of TDD-08 §7. Bootstrap runs once and is left out. Any replica may lead, so the
+  # newest timestamp counts; `for` gives the next leader more than an interval to run after the last one
+  # stopped.
+  # cadence only tells the two rules of an alert apart.
+  - name: auth1-jobs
+    rules:
+      - alert: Auth1ExpiryJobStalled
+        expr: max(auth1_expired_flow_age_seconds) > 3600
+        labels: { severity: critical }
+        annotations:
+          summary: "A flow that expired more than 1 h ago is still open"
+          runbook: docs/runbooks/expiry-job-stalled.md
+      - alert: Auth1JobStalled
+        expr: time() - max by (job_name) (auth1_job_last_success_timestamp{job_name=~"flow-expiry|successor-erasure"}) > 3600
+        for: 5m
+        labels: { severity: warning, cadence: minutes }
+        annotations: &stalled
+          summary: "The job {{ $labels.job_name }} last succeeded too long ago"
+          runbook: docs/runbooks/job-stalled.md
+      - alert: Auth1JobStalled
+        expr: time() - max by (job_name) (auth1_job_last_success_timestamp{job_name=~"purge|audit-detail-clearing|audit-partitions"}) > 10800
+        for: 75m
+        labels: { severity: warning, cadence: hours }
+        annotations: *stalled
+      # A job that has never succeeded has no timestamp to be old.
+      - alert: Auth1JobNeverSucceeded
+        expr: |
+          absent(auth1_job_last_success_timestamp{job_name="flow-expiry"})
+            or absent(auth1_job_last_success_timestamp{job_name="successor-erasure"})
+        for: 1h
+        labels: { severity: warning, cadence: minutes }
+        annotations: &never
+          summary: "No replica reports a success of the job {{ $labels.job_name }}"
+          runbook: docs/runbooks/job-stalled.md
+      - alert: Auth1JobNeverSucceeded
+        expr: |
+          absent(auth1_job_last_success_timestamp{job_name="purge"})
+            or absent(auth1_job_last_success_timestamp{job_name="audit-detail-clearing"})
+            or absent(auth1_job_last_success_timestamp{job_name="audit-partitions"})
+        for: 3h
+        labels: { severity: warning, cadence: hours }
+        annotations: *never

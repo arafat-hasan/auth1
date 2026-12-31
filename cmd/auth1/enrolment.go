@@ -24,7 +24,7 @@ func newEnrolment(p registrationParts, signIn *app.SignIn) (*app.Enrolment, erro
 		return nil, err
 	}
 	ids, clock := system.UUIDv7{}, system.Clock{}
-	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx)
+	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	outbox := postgres.NewOutbox(p.db, ids)
 	notices, err := newNotices(p, accounts, outbox)
 	if err != nil {
@@ -32,7 +32,7 @@ func newEnrolment(p registrationParts, signIn *app.SignIn) (*app.Enrolment, erro
 	}
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
-		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Metrics: p.outcomes, Clock: clock,
 	})
 	if err != nil {
 		return nil, err

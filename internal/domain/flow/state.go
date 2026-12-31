@@ -38,6 +38,9 @@ const (
 
 var steps = []Step{StepFirstFactor, StepSecondFactor, StepEnrolment}
 
+// Steps returns every sign-in step, in order.
+func Steps() []Step { return slices.Clone(steps) }
+
 // Proof is what a password reset asks for besides the link (TDD-02 §6).
 type Proof string
 

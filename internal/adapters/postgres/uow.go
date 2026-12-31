@@ -32,8 +32,9 @@ type txn struct {
 	flows      map[uuid.UUID]flow.Kind
 	challenges []uuid.UUID
 	sessions   []uuid.UUID
-	smsBudget  bool // the hour's SMS budget is locked, after which no account and no address may be
-	savepoints int  // savepoints taken so far, which names the next one
+	smsBudget  bool             // the hour's SMS budget is locked, after which no account and no address may be
+	savepoints int              // savepoints taken so far, which names the next one
+	hooks      *app.CommitHooks // run after the commit
 }
 
 // txnRecords is what a txn has recorded at a savepoint, restored when the savepoint rolls back.
@@ -43,11 +44,12 @@ type txnRecords struct {
 	challenges int
 	sessions   int
 	smsBudget  bool
+	hooks      int // app.CommitHooks.Mark
 }
 
 // records returns a copy of what the transaction has recorded so far.
 func (t *txn) records() txnRecords {
-	r := txnRecords{flows: maps.Clone(t.flows), challenges: len(t.challenges), sessions: len(t.sessions), smsBudget: t.smsBudget}
+	r := txnRecords{flows: maps.Clone(t.flows), challenges: len(t.challenges), sessions: len(t.sessions), smsBudget: t.smsBudget, hooks: t.hooks.Mark()}
 	for _, a := range t.locked {
 		r.locked = append(r.locked, *a)
 	}
@@ -63,6 +65,7 @@ func (t *txn) restore(r txnRecords) {
 	}
 	t.flows = r.flows
 	t.challenges = t.challenges[:r.challenges]
+	t.hooks.Rewind(r.hooks)
 	t.sessions = t.sessions[:r.sessions]
 	t.smsBudget = r.smsBudget
 }
@@ -153,7 +156,7 @@ func NewUnitOfWork(db *bun.DB, acquireTimeout time.Duration, tp trace.TracerProv
 
 // Do runs fn in a transaction, which repositories reach through Conn. When fn returns nil, Do
 // moves the version of every account fn locked with Accounts.GetForUpdate (TDD-06 §2) and commits
-// once. It rolls back when fn or that update returns an error, or fn panics; the panic continues
+// once, then runs what app.AfterCommit registered in fn. It rolls back when fn or that update returns an error, or fn panics; the panic continues
 // after the rollback. A Do inside fn joins the open transaction. Do returns UNAVAILABLE wrapping
 // the cause when no connection is free within the acquire timeout, when the transaction cannot
 // begin, or when COMMIT could not be sent; when ctx ends first, ctx's error. A COMMIT that fails after it
@@ -196,8 +199,9 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 		}
 	}()
 
-	t := &txn{tx: tx}
-	err = fn(context.WithValue(ctx, txKey{}, t))
+	hctx, hooks := app.WithCommitHooks(ctx)
+	t := &txn{tx: tx, hooks: hooks}
+	err = fn(context.WithValue(hctx, txKey{}, t))
 	panicked = false
 	if err != nil {
 		return err
@@ -212,13 +216,14 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 		}
 		return fmt.Errorf("commit: %w", err)
 	}
+	hooks.Run(ctx)
 	return nil
 }
 
 // Savepoint implements app.Savepoints: it runs fn under a savepoint of the transaction Do opened.
-// When fn returns an error, it rolls back to the savepoint, restores the locks and events the
-// transaction had recorded there (the rollback released the later row locks and discarded the
-// later events), and returns fn's error; when that rollback fails, fn's error joined with one
+// When fn returns an error, it rolls back to the savepoint, restores the locks, events
+// and app.AfterCommit functions the transaction had recorded there (the rollback released the later
+// row locks and discarded the later events), and returns fn's error; when that rollback fails, fn's error joined with one
 // matching app.ErrSavepointRollback. Otherwise it releases the savepoint. Outside a
 // transaction it returns ErrNoTransaction without calling fn.
 func (u *UnitOfWork) Savepoint(ctx context.Context, fn func(ctx context.Context) error) error {

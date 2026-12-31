@@ -146,7 +146,7 @@ is stored for a challenge, and this is what exhausted means (TDD-02 §2.2).
 - A row per hour (UTC) in `sms_budget` (TDD-01 §4). The transaction that writes an SMS delivery row first takes its unit with one `INSERT … ON CONFLICT DO UPDATE … WHERE sent < limit`, so concurrent replicas never pass the budget, and a transaction that rolls back gives its unit back.
 - **It is the last lock of a transaction**, after the address locks (§5): one row serves the whole deployment, so a transaction holding it must not wait for a lock another sender may hold (TDD-01 §4.2). Nothing but messages by SMS takes it.
 - A resume that sends several messages takes a unit for each, and sends as many as the budget has.
-- Over budget, the send is refused: the user sees `UNAVAILABLE` with `Retry-After`, the time to the next hour, and the alert `sms_budget_exhausted` fires. The step rolls back: a registration or an invitation's acceptance is not made without its code.
+- Over budget, the send is refused: the user sees `UNAVAILABLE` with `Retry-After`, the time to the next hour, and the alert `Auth1SMSBudgetExhausted` (TDD-08 §5.4) fires. The step rolls back: a registration or an invitation's acceptance is not made without its code.
 - **Before any lookup** (I-20), a request for a sign-in code or a resume by SMS reads the budget, without a lock, and answers `UNAVAILABLE` when it is spent, whoever the number belongs to. Registration reads it there too, before it hashes. When the budget runs out between that check and the send, a sign-in code or a resume answers its usual `202`, sends nothing, and the audit says so.
 - **Accepted risk.** With exactly one unit left, somebody who asks for a code and then finds the budget spent learns that the number has an account. Learning it takes the whole budget of an hour, and raises the alert.
 - **A security notice** by SMS (TDD-06 §7) takes a unit too. Over budget it is skipped: what it is about goes on, and the audit entry says so. *(accepted risk)* Somebody who spends the budget silences these notices until the hour ends; only a deployment without email, or a change made by support, sends any by SMS.
@@ -154,7 +154,7 @@ is stored for a challenge, and this is what exhausted means (TDD-02 §2.2).
 
 ## 7. Overload
 
-- **Argon2id semaphore** (TDD-03 §1.3). Waiting past `queue_timeout` answers `503 UNAVAILABLE` with `Retry-After: 1`. The metric `auth1_hash_queue_seconds` and the alert `hashing_saturated` follow it.
+- **Argon2id semaphore** (TDD-03 §1.3). Waiting past `queue_timeout` answers `503 UNAVAILABLE` with `Retry-After: 1`. The metric `auth1_hash_queue_seconds` and the alert `Auth1HashingSaturated` (TDD-08 §5.4) follow it.
 - **HTTP server timeouts:** read header 5 s, read 10 s, write 15 s, idle 60 s. Bodies are limited to 64 KiB.
 - **Database pool:** a bounded pool. A request waits at most `database.acquire_timeout` (2 s) for a connection, for a single statement as for a transaction, then gets `UNAVAILABLE` with `Retry-After: 1`. That is a failure, not a refusal: it is logged with its cause and not audited, since the audit would wait for the same pool. An attempt to connect ends after the DSN's `connect_timeout`, by default 5 s, so attempts to a host that does not answer do not hold the pool once it is back.
 

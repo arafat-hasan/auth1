@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/uptrace/bun"
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -103,6 +105,9 @@ func (e *env) replicaWith(t *testing.T, store app.SigningKeyStore, mp *sdkmetric
 			t.Fatal(err)
 		}
 		o.Keys = g
+		if o.Problems, err = mp.Meter("test").Float64Gauge("auth1_signing_key_problem"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	k, err := New(t.Context(), e.path, store, o)
 	if err != nil {
@@ -619,22 +624,7 @@ func TestJWKSKeysGauge(t *testing.T) {
 	k := e.replicaWith(t, e.store, sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	e.promotable(t, kidOf(t, r[1]))
 	reload(t, k)
-	gauge := func() map[string]float64 {
-		var rm metricdata.ResourceMetrics
-		if err := reader.Collect(t.Context(), &rm); err != nil {
-			t.Fatal(err)
-		}
-		out := map[string]float64{}
-		for _, sm := range rm.ScopeMetrics {
-			for _, m := range sm.Metrics {
-				for _, dp := range m.Data.(metricdata.Gauge[float64]).DataPoints {
-					st, _ := dp.Attributes.Value("state")
-					out[st.AsString()] = dp.Value
-				}
-			}
-		}
-		return out
-	}
+	gauge := func() map[string]float64 { return gaugeBy(t, reader, "auth1_jwks_keys", "state") }
 	if got := gauge(); got["next"] != 1 || got["active"] != 1 || got["retired"] != 1 {
 		t.Errorf("auth1_jwks_keys = %v, want 1 each", got)
 	}
@@ -643,6 +633,68 @@ func TestJWKSKeysGauge(t *testing.T) {
 	if got := gauge(); got["retired"] != 0 || got["active"] != 1 {
 		t.Errorf("after the window: auth1_jwks_keys = %v, want retired 0", got)
 	}
+}
+
+// gaugeBy returns the values of the gauge name by its label.
+func gaugeBy(t *testing.T, reader sdkmetric.Reader, name string, label attribute.Key) map[string]float64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]float64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != name {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Gauge[float64]).DataPoints {
+				v, _ := dp.Attributes.Value(label)
+				out[v.AsString()] = dp.Value
+			}
+		}
+	}
+	return out
+}
+
+// TestProblemGauge (TDD-08 §5.2): both problems are 0 without one, each is 1 while the last read of
+// the keyring has it, and a database outage changes neither.
+func TestProblemGauge(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	r := rsaKeys()
+	e.write(t, []spec{{alg: AlgRS256, state: StateActive, key: r[0]}})
+	reader := sdkmetric.NewManualReader()
+	store := &failingStore{SigningKeyStore: e.store, fail: true}
+	k := e.replicaWith(t, store, sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	want := func(what string, invalid, waiting float64) {
+		t.Helper()
+		got := gaugeBy(t, reader, "auth1_signing_key_problem", "problem")
+		if w := map[string]float64{"file_invalid": invalid, "not_promotable": waiting}; !maps.Equal(got, w) {
+			t.Errorf("%s: %v; want %v", what, got, w)
+		}
+	}
+	want("never synced", 0, 0)
+	store.set(false)
+	reload(t, k)
+	want("published too late", 0, 1)
+	store.set(true)
+	_ = k.Reload(t.Context())
+	want("database down", 0, 1)
+	store.set(false)
+	e.promotable(t, kidOf(t, r[0]))
+	reload(t, k)
+	want("signing", 0, 0)
+	e.write(t, []spec{{alg: AlgRS256, state: StateActive, key: r[0]}, {alg: AlgRS256, state: StateActive, key: r[1]}})
+	for range 2 {
+		if err := k.Reload(t.Context()); err == nil {
+			t.Fatal("reloaded an invalid file")
+		}
+		want("invalid file", 1, 0)
+	}
+	e.write(t, []spec{{alg: AlgRS256, state: StateActive, key: r[0]}})
+	reload(t, k)
+	want("repaired", 0, 0)
 }
 
 func TestSignHeader(t *testing.T) {

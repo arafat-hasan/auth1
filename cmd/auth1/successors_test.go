@@ -43,7 +43,7 @@ func TestSuccessorErasureJob(t *testing.T) {
 		t.Error("the job erased a successor rotated inside the window")
 	}
 	_, body := get(t, s.metrics+"/metrics")
-	if !strings.Contains(body, `auth1_job_last_success_timestamp{job="successor-erasure"`) {
+	if !strings.Contains(body, `auth1_job_last_success_timestamp{job_name="successor-erasure"`) {
 		t.Error("no auth1_job_last_success_timestamp for successor-erasure")
 	}
 }

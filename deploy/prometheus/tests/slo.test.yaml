@@ -1,0 +1,183 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: a fifth of the sign-ins fail with a 5xx
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200"}', values: '0+8x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200", le="0.5"}', values: '0+8x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="503"}', values: '0+2x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="503", le="0.5"}', values: '0+2x420' }
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: Auth1SLOBurnFast
+        exp_alerts:
+          - exp_labels: { severity: "critical", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts:
+          - exp_labels: { severity: "warning", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: refreshes and JWKS requests that are too slow, and sign-ins by code
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/refresh", http_response_status_code="200"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/refresh", http_response_status_code="200", le="0.3"}', values: '0+9x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/refresh", http_response_status_code="200", le="0.5"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="GET", http_route="/auth/.well-known/jwks.json", http_response_status_code="200"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="GET", http_route="/auth/.well-known/jwks.json", http_response_status_code="200", le="0.2"}', values: '0+9x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/otp/verify", http_response_status_code="200"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/otp/verify", http_response_status_code="200", le="0.5"}', values: '0+9x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts:
+          - exp_labels: { severity: "critical", sli: "jwks" }
+            exp_annotations: { summary: "The jwks error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+          - exp_labels: { severity: "critical", sli: "refresh" }
+            exp_annotations: { summary: "The refresh error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+          - exp_labels: { severity: "critical", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts:
+          - exp_labels: { severity: "warning", sli: "jwks" }
+            exp_annotations: { summary: "The jwks error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+          - exp_labels: { severity: "warning", sli: "refresh" }
+            exp_annotations: { summary: "The refresh error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+          - exp_labels: { severity: "warning", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: every sign-in fails, and none is good
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="500"}', values: '0+1x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="500", le="0.5"}', values: '0+1x420' }
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: Auth1SLOBurnFast
+        exp_alerts:
+          - exp_labels: { severity: "critical", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: refusals in time are good, other routes and other services do not count
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="401"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="401", le="0.5"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/registrations", http_response_status_code="500"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="GET", http_route="/auth/v1/sessions", http_response_status_code="500"}', values: '0+10x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/example/other", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="500"}', values: '0+10x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+
+  - name: no requests
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200"}', values: '5x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200", le="0.5"}', values: '4x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+
+  - name: 5 times the budget
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200"}', values: '0+995x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200", le="0.5"}', values: '0+995x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="503"}', values: '0+5x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts: []
+
+  - name: 7 times the budget
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200"}', values: '0+993x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200", le="0.5"}', values: '0+993x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="503"}', values: '0+7x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts:
+          - exp_labels: { severity: "warning", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: 13 times the budget
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200"}', values: '0+987x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200", le="0.5"}', values: '0+987x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="503"}', values: '0+13x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts:
+          - exp_labels: { severity: "warning", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: 15 times the budget
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200"}', values: '0+985x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="200", le="0.5"}', values: '0+985x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions", http_response_status_code="503"}', values: '0+15x420' }
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: Auth1SLOBurnFast
+        exp_alerts:
+          - exp_labels: { severity: "critical", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+      - eval_time: 7h
+        alertname: Auth1SLOBurnSlow
+        exp_alerts:
+          - exp_labels: { severity: "warning", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 6 times too fast over 6 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: sign-ins on /otp fail
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/otp", http_response_status_code="200"}', values: '0+9x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/otp", http_response_status_code="200", le="0.5"}', values: '0+9x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/otp", http_response_status_code="503"}', values: '0+1x420' }
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: Auth1SLOBurnFast
+        exp_alerts:
+          - exp_labels: { severity: "critical", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }
+
+  - name: sign-ins on /mfa fail
+    interval: 1m
+    input_series:
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/mfa", http_response_status_code="200"}', values: '0+9x420' }
+      - { series: 'http_server_request_duration_seconds_bucket{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/mfa", http_response_status_code="200", le="0.5"}', values: '0+9x420' }
+      - { series: 'http_server_request_duration_seconds_count{otel_scope_name="github.com/arafat-hasan/auth1/internal/telemetry", http_request_method="POST", http_route="/auth/v1/sessions/mfa", http_response_status_code="503"}', values: '0+1x420' }
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: Auth1SLOBurnFast
+        exp_alerts:
+          - exp_labels: { severity: "critical", sli: "sign_in" }
+            exp_annotations: { summary: "The sign_in error budget burns more than 14 times too fast over 1 h", runbook: docs/runbooks/slo-burn.md }

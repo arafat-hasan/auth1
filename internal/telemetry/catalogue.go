@@ -36,8 +36,8 @@ type spec struct {
 }
 
 // httpDurationBuckets are the OpenTelemetry semantic-convention boundaries for
-// http.server.request.duration, in seconds.
-var httpDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
+// http.server.request.duration, in seconds, with 0.2 and 0.3 for the SLIs of TDD-08 §5.4.
+var httpDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.2, 0.25, 0.3, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
 
 // hashBuckets are the boundaries, in seconds, of the hashing histograms: around the 100–250 ms an
 // Argon2id hash is tuned to take (SDD O-3), up to the queue timeout and beyond.
@@ -65,7 +65,11 @@ var catalogue = map[string]spec{
 	"auth1_rate_limiter_errors_total":  {kind: KindCounter},
 	"auth1_sms_sent_total":             {kind: KindCounter},
 	"auth1_sms_budget_remaining":       {kind: KindGauge},
+	"auth1_sms_budget_limit":           {kind: KindGauge},
+	"auth1_expired_flow_age_seconds":   {kind: KindGauge},
+	"auth1_dependency_up":              {kind: KindGauge},
 	"auth1_jwks_keys":                  {kind: KindGauge},
+	"auth1_signing_key_problem":        {kind: KindGauge},
 	"auth1_job_last_success_timestamp": {kind: KindGauge},
 	"http.server.request.duration":     {kind: KindHistogram, unit: "s", buckets: httpDurationBuckets},
 }

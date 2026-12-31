@@ -3,7 +3,9 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -254,8 +256,8 @@ func TestCloseExpiredChallenges(t *testing.T) {
 	e.openChallenges(t, f, live)
 
 	n, err := e.flows.CloseExpiredChallenges(t.Context(), 10)
-	if err != nil || n != 1 {
-		t.Fatalf("CloseExpiredChallenges = %d, %v; want 1", n, err)
+	if err != nil || !maps.Equal(n, map[flow.Purpose]int{flow.PurposeVerifyIdentifier: 1}) {
+		t.Fatalf("CloseExpiredChallenges = %v, %v; want 1 verify_identifier", n, err)
 	}
 	if open, secrets := e.openSecrets(t, f.ID); open != 1 || secrets != 1 {
 		t.Errorf("challenges open %d, with secrets %d; want the live one only (I-5)", open, secrets)
@@ -269,7 +271,28 @@ func TestCloseExpiredChallenges(t *testing.T) {
 	if cancelled, completed, _, _ := e.flowCols(t, f.ID); cancelled || completed {
 		t.Error("the flow closed with its challenge")
 	}
-	if n, err := e.flows.CloseExpiredChallenges(t.Context(), 10); err != nil || n != 0 {
-		t.Fatalf("again = %d, %v; want 0", n, err)
+	if n, err := e.flows.CloseExpiredChallenges(t.Context(), 10); err != nil || len(n) != 0 {
+		t.Fatalf("again = %v, %v; want none", n, err)
 	}
+}
+
+// TestOldestExpired: how long ago the oldest flow still open expired, for auth1_expired_flow_age_seconds.
+func TestOldestExpired(t *testing.T) {
+	t.Parallel()
+	e := flowsDB(t)
+	want := func(what string, low, high time.Duration) {
+		t.Helper()
+		if got, err := e.flows.OldestExpired(t.Context()); err != nil || got < low || got > high {
+			t.Errorf("%s: %v, %v; want %v to %v", what, got, err, low, high)
+		}
+	}
+	want("no flow", 0, 0)
+	e.openFlow(t, flow.KindRegistration)
+	want("a live flow", 0, 0)
+	older, newer := e.openFlow(t, flow.KindRegistration), e.openFlow(t, flow.KindSignIn)
+	e.expire(t, older.ID, 7200)
+	e.expire(t, newer.ID, 60)
+	want("two expired", 2*time.Hour, 2*time.Hour+time.Minute)
+	e.exec(t, "UPDATE flows SET cancelled_at = now(), close_reason = 'expired' WHERE id = ?", older.ID)
+	want("the older closed", time.Minute, 2*time.Minute)
 }

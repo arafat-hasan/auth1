@@ -30,12 +30,18 @@ func (s slowLocks) SendCounts(ctx context.Context, typ, value string, w app.Send
 // challengesOn returns challenges on e's database, through flows, under rules.
 func challengesOn(t *testing.T, e *mfaEnv, flows app.Flows, rules app.ChallengeRules) *app.Challenges {
 	t.Helper()
+	return challengesMAC(t, e, flows, rules, e.mac)
+}
+
+// challengesMAC is challengesOn with the MAC given.
+func challengesMAC(t *testing.T, e *mfaEnv, flows app.Flows, rules app.ChallengeRules, mac app.MAC) *app.Challenges {
+	t.Helper()
 	types, errs := message.NewTypes(nil)
 	if errs != nil {
 		t.Fatal(errs)
 	}
 	ids := system.UUIDv7{}
-	c, err := app.NewChallenges(flows, postgres.NewOutbox(e.db, ids), app.NewMessages(types), e.mac, ids, e.clock, e.sms, rand.Reader, rules)
+	c, err := app.NewChallenges(flows, postgres.NewOutbox(e.db, ids), app.NewMessages(types), mac, ids, e.clock, e.sms, e.metrics, rand.Reader, rules)
 	if err != nil {
 		t.Fatal(err)
 	}

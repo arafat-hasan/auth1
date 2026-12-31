@@ -32,6 +32,7 @@ type SecondFactorDeps struct {
 	Flows      Flows
 	MAC        MAC
 	Notices    *Notices
+	Metrics    Metrics
 	Clock      Clock
 }
 
@@ -108,7 +109,7 @@ func NewSecondFactor(d SecondFactorDeps, o SecondFactorOptions) (*SecondFactor, 
 		nil  bool
 	}{
 		{"UnitOfWork", d.UnitOfWork == nil}, {"Accounts", d.Accounts == nil}, {"Flows", d.Flows == nil},
-		{"MAC", d.MAC == nil}, {"Notices", d.Notices == nil}, {"Clock", d.Clock == nil},
+		{"MAC", d.MAC == nil}, {"Notices", d.Notices == nil}, {"Metrics", d.Metrics == nil}, {"Clock", d.Clock == nil},
 	} {
 		if f.nil {
 			missing = append(missing, f.name)
@@ -163,7 +164,8 @@ type FactorPassed struct {
 // within the skew matches and that step is after the last accepted one (I-19), which it then
 // becomes. A recovery code passes when, normalised, it is one of a's unused codes, which it then
 // uses (I-18). Anything else is false, nil: a wrong code. A
-// value holding no factor or both is ErrSecondFactorValue.
+// value holding no factor or both is ErrSecondFactorValue. A code that passes counts in
+// auth1_second_factor_total once the transaction commits; the caller counts a wrong one with FailCode.
 func (f *SecondFactor) Verify(ctx context.Context, a account.Account, v SecondFactorValue) (FactorPassed, bool, error) {
 	p := FactorPassed{Kind: v.Kind()}
 	var (
@@ -181,6 +183,7 @@ func (f *SecondFactor) Verify(ctx context.Context, a account.Account, v SecondFa
 	if err != nil || !ok {
 		return FactorPassed{}, false, err
 	}
+	AfterCommit(ctx, func(ctx context.Context) { f.d.Metrics.SecondFactor(ctx, p.Kind, true) })
 	return p, true, nil
 }
 
@@ -265,6 +268,17 @@ func (f *SecondFactor) Fail(ctx context.Context, accountID uuid.UUID, fl *flow.F
 		return FactorFailure{}, fmt.Errorf("count second-factor failure: %w", err)
 	}
 	return out, nil
+}
+
+// FailCode is Fail for a TOTP or recovery code that Verify refused, of kind, which it also counts in
+// auth1_second_factor_total. A missing factor, a code by SMS and one that confirms a new factor are
+// not second factors checked: Fail alone.
+func (f *SecondFactor) FailCode(ctx context.Context, accountID uuid.UUID, fl *flow.Flow, kind flow.SecondFactor) (FactorFailure, error) {
+	out, err := f.Fail(ctx, accountID, fl)
+	if err == nil {
+		f.d.Metrics.SecondFactor(ctx, kind, false)
+	}
+	return out, err
 }
 
 // Answer is the refusal of a wrong code, given what Fail counted: CHALLENGE_CLOSED when the flow

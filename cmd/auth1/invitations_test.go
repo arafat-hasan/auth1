@@ -326,7 +326,7 @@ func TestBootstrapThroughServe(t *testing.T) {
 		t.Helper()
 		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 			for _, m := range metrics {
-				if _, body := get(t, m+"/metrics"); strings.Contains(body, `auth1_job_last_success_timestamp{job="bootstrap"`) {
+				if _, body := get(t, m+"/metrics"); strings.Contains(body, `auth1_job_last_success_timestamp{job_name="bootstrap"`) {
 					return
 				}
 			}

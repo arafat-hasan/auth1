@@ -13,6 +13,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 )
 
 // expireNow opens a registration on a new account and expires it with the flow-expiry job.
@@ -21,7 +22,7 @@ func (e *retentionEnv) expireNow(t *testing.T, kind flow.Kind) uuid.UUID {
 	f := e.openFlow(t, kind)
 	e.expire(t, f.ID, 60)
 	job, err := app.NewFlowExpiry(app.FlowExpiryDeps{UnitOfWork: e.uow, Accounts: e.repo, Flows: e.flows, Expiring: e.flows,
-		Outbox: postgres.NewOutbox(e.app, e.ids), Audit: postgres.NewAudit(e.app)}, 0)
+		Outbox: postgres.NewOutbox(e.app, e.ids), Audit: postgres.NewAudit(e.app), Metrics: fakes.NewMetrics()}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

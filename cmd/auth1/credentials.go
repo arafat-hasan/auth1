@@ -37,7 +37,7 @@ func newCredentialPorts(p registrationParts) (*credentialPorts, error) {
 		return nil, err
 	}
 	c := &credentialPorts{
-		accounts: postgres.NewAccounts(p.db, fc, bidx), flows: postgres.NewFlows(p.db, fc, bidx),
+		accounts: postgres.NewAccounts(p.db, fc, bidx), flows: postgres.NewFlows(p.db, fc, bidx, p.outcomes),
 		sessions: postgres.NewSessions(p.db, fc), uow: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		outbox: postgres.NewOutbox(p.db, system.UUIDv7{}), audit: postgres.NewAudit(p.db), mac: mac,
 	}
@@ -46,7 +46,7 @@ func newCredentialPorts(p registrationParts) (*credentialPorts, error) {
 		return nil, err
 	}
 	c.factors, err = newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
-		UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Notices: c.notices, Clock: system.Clock{},
+		UnitOfWork: c.uow, Accounts: c.accounts, Flows: c.flows, Notices: c.notices, Metrics: p.outcomes, Clock: system.Clock{},
 	})
 	if err != nil {
 		return nil, err

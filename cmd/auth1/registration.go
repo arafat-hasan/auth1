@@ -50,6 +50,7 @@ type registrationParts struct {
 	limits   *app.RateLimits
 	tracing  trace.TracerProvider
 	logger   *slog.Logger
+	outcomes app.Metrics
 }
 
 // newRegistration builds the registration flow and resume (TDD-02 §3, §4) on PostgreSQL; signIn
@@ -66,9 +67,9 @@ func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.I
 		return nil, err
 	}
 	ids, clock := system.UUIDv7{}, system.Clock{}
-	flows := postgres.NewFlows(p.db, fc, bidx)
+	flows := postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	outbox := postgres.NewOutbox(p.db, ids)
-	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, newSMSBudget(p), rand.Reader,
+	challenges, err := app.NewChallenges(flows, outbox, app.NewMessages(p.types), mac, ids, clock, newSMSBudget(p), p.outcomes, rand.Reader,
 		challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
@@ -81,7 +82,7 @@ func newRegistration(p registrationParts, signIn *app.SignIn, emailChange *app.I
 		UnitOfWork: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		Accounts:   postgres.NewAccounts(p.db, fc, bidx), Flows: flows, Challenges: challenges, Outbox: outbox,
 		Audit: postgres.NewAudit(p.db), Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{},
-		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn, EmailChange: emailChange,
+		IDs: ids, Clock: clock, Rand: rand.Reader, MAC: mac, Logger: p.logger, SignIn: signIn, EmailChange: emailChange, Metrics: p.outcomes,
 	}, app.RegistrationOptions{
 		Clients: clients, Origins: clientOrigins(cfg), Locales: cfg.Locales.Allowed, FlowTTL: cfg.Flows.PendingRegistrationTTL, Password: p.policy,
 		FactorLimit: account.FactorLimit{Limit: cfg.RateLimits.FactorFailures.Limit, Window: cfg.RateLimits.FactorFailures.Window},

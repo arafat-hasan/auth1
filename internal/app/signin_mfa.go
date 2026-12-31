@@ -53,7 +53,7 @@ func (c SignInSecondFactor) LogValue() slog.Value { return slog.StringValue(c.St
 // is counted without the account lock (TDD-07 §3), and the answer is CODE_INVALID with the
 // attempts left, CHALLENGE_CLOSED once the flow has closed, or RATE_LIMITED when the failure
 // took the account past L-11. Refusals are audited outside any transaction, without a value.
-func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (SignedIn, error) {
+func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (_ SignedIn, refusal error) {
 	const op = "sign-in second factor"
 	ua := userAgent(cmd.UserAgent)
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditSignInSecondFactor, IP: cmd.IP, UserAgent: ua,
@@ -84,6 +84,7 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 	if !ok {
 		return SignedIn{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)
 	}
+	defer func() { s.countRefusal(ctx, c.ID, flow.StepSecondFactor, refusal) }()
 	a, err := s.d.Accounts.Get(ctx, f.AccountID)
 	if hasCode(err, domain.CodeNotFound) {
 		return SignedIn{}, s.fail(ctx, entry, op, challengeClosed())
@@ -133,7 +134,7 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 		return err
 	})
 	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
-		failure, ferr := s.d.Factors.Fail(ctx, f.AccountID, &f)
+		failure, ferr := s.d.Factors.FailCode(ctx, f.AccountID, &f, cmd.Value.Kind())
 		if ferr != nil {
 			return SignedIn{}, fmt.Errorf("%s: %w", op, ferr)
 		}
@@ -142,5 +143,6 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (Sign
 	if err := s.settle(ctx, entry, op, err, answer); err != nil {
 		return SignedIn{}, err
 	}
+	s.countSignedIn(ctx, c.ID, flow.StepSecondFactor, out)
 	return out, nil
 }

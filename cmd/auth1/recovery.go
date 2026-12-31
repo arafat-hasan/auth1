@@ -53,10 +53,10 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 		return nil, err
 	}
 	ids, clock := system.UUIDv7{}, system.Clock{}
-	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx)
+	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	outbox := postgres.NewOutbox(p.db, ids)
 	messages := app.NewMessages(p.types)
-	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), rand.Reader,
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), p.outcomes, rand.Reader,
 		challengeRules(cfg, cfg.Links.ResetTTL))
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 	}
 	uow := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
-		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Metrics: p.outcomes, Clock: clock,
 	})
 	if err != nil {
 		return nil, err
