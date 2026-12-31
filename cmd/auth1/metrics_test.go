@@ -141,6 +141,7 @@ func TestMetricsComplete(t *testing.T) {
 	}
 	for _, key := range []string{
 		`auth1_signing_key_problem{problem="file_invalid"}`, `auth1_signing_key_problem{problem="not_promotable"}`,
+		`auth1_keyring_invalid{keyring="fields"}`, `auth1_keyring_invalid{keyring="pepper"}`,
 		`auth1_expired_flow_age_seconds`,
 	} {
 		if v, ok := fresh[key]; !ok || v != 0 {

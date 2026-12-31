@@ -23,7 +23,7 @@ func newCryptoCmd(environ func() []string) *cobra.Command {
 	// withKeys is operatorCmd with the configured keys.
 	withKeys := func(c *cobra.Command, check func(args []string) error, run func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error) *cobra.Command {
 		return operatorCmd(environ, c, check, func(c *cobra.Command, _ []string, e operatorEnv) error {
-			keys, problems := loadCryptoKeys(e.cfg, slog.New(slog.NewTextHandler(c.ErrOrStderr(), nil)))
+			keys, problems := loadCryptoKeys(e.cfg, slog.New(slog.NewTextHandler(c.ErrOrStderr(), nil)), nil)
 			if len(problems) > 0 {
 				return printProblems(c.ErrOrStderr(), problems)
 			}

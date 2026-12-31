@@ -153,7 +153,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	warnResolverCallers(logger, cfg)
 	otel.SetTextMapPropagator(tel.Propagator())
 
-	keys, problems := loadCryptoKeys(cfg, logger)
+	keys, problems := loadCryptoKeys(cfg, logger, nil)
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}

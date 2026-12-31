@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
 )
 
 // DefaultReloadInterval is how often a WatchedKeyring re-reads its file (TDD-08 §7: keyring sync,
@@ -42,6 +44,10 @@ func WithInterval(d time.Duration) WatchOption {
 			w.interval = d
 		}
 	}
+}
+
+func WithInvalidGauge(g metric.Float64Gauge, keyring string) WatchOption {
+	return func(w *WatchedKeyring) {}
 }
 
 // NewWatchedKeyring loads the keyring file at path (see ParseKeyring for otherState). A file that

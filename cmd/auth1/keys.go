@@ -3,6 +3,8 @@ package main
 import (
 	"log/slog"
 
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/config"
 )
@@ -21,7 +23,7 @@ type cryptoKeys struct {
 // loadCryptoKeys loads and checks the encryption section's keyring and key files and the pepper
 // keyring, so that a bad one stops start-up (TDD-08 §3.1). Each failure is a problem at its key
 // path; none shows a key. logger receives the keyrings' reload messages.
-func loadCryptoKeys(cfg *config.Config, logger *slog.Logger) (*cryptoKeys, []*config.Problem) {
+func loadCryptoKeys(cfg *config.Config, logger *slog.Logger, invalid metric.Float64Gauge) (*cryptoKeys, []*config.Problem) {
 	c := cfg.Encryption
 	var keys cryptoKeys
 	var problems []*config.Problem
