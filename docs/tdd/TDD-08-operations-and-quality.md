@@ -3,8 +3,8 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.14 |
-| Date | 2026-12-31 |
+| Version | 0.15 |
+| Date | 2027-01-01 |
 | SDD | [design.md](../design.md) 0.26: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
@@ -148,7 +148,7 @@ mfa:
   replacement_flow_ttl: 10m
 otp:
   length: 6                            # floor 6
-  ttl: 5m
+  ttl: 5m                              # at most 10m
   max_attempts: 3                      # at most 5
   cooldown: 15m
   resend_after: 60s
@@ -259,6 +259,7 @@ telemetry:
 | `passwords.argon2.memory` | ≥ 19MiB |
 | `passwords.argon2.iterations` | ≥ 2 |
 | `otp.length` | ≥ 6 |
+| `otp.ttl` | ≤ 10m |
 | `otp.max_attempts` | ≤ 5 |
 | `mfa.totp.skew_steps` | ≤ 2 |
 | `links.reset_ttl` | ≤ 2h |
@@ -336,9 +337,12 @@ telemetry:
 - an `http.listen` that is not `host:port` with a port from 1 to 65535; an `http.base_path` that is
   not empty and not `/segment[/segment…]`, each segment of letters, digits, `-`, `.`, `_` or `~`
   and not `.` or `..`. These apply in every environment.
-- outside `development`, a `database.dsn_file` DSN that allows a connection without TLS: `sslmode`
-  `disable`, `allow` or `prefer`, or no `sslmode` (which means `prefer`). `serve` and `migrate`
-  check this when they open the pool; the DSN itself never appears in an error or a log line.
+- outside `development`, a `database.dsn_file` DSN that allows a connection without TLS, or to a server
+  whose certificate is not verified: `sslmode` `disable`, `allow`, `prefer` or `require`, or no `sslmode`
+  (which means `prefer`). `verify-full` is the one to use. `verify-ca` is accepted, but takes any host's
+  certificate from the CA, so it is only for a CA of the database's own; `require` with an `sslrootcert`
+  means the same. `serve` and `migrate` check this when they open the pool; the DSN itself never appears
+  in an error or a log line.
 - outside `development`, an `amqp.url_file` that is empty or whose URL is not `amqps://`. As for
   the DSN, `serve` checks this when it builds the publisher; the URL never appears in an error or
   a log line. In `development` an empty file turns the event relay off with a warning: events wait

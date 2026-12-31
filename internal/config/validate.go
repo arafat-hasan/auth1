@@ -391,6 +391,7 @@ func (v *validator) floors() {
 		atLeast("passwords.argon2.iterations", c.Passwords.Argon2.Iterations, 2)
 	}
 	atLeast("otp.length", c.OTP.Length, 6)
+	atMost("otp.ttl", c.OTP.TTL, 10*time.Minute)
 	if c.OTP.MaxAttempts > 5 {
 		v.add("otp.max_attempts", "%d is above the floor of at most 5", c.OTP.MaxAttempts)
 	}

@@ -67,6 +67,18 @@ func TestParseDenyListEmpty(t *testing.T) {
 	}
 }
 
+// TestDenyListWithin counts code points, each password once, at both bounds.
+func TestDenyListWithin(t *testing.T) {
+	t.Parallel()
+	d, err := ParseDenyList(strings.NewReader("abc\nabcd\nABCD\néééé\nabcdef\nabcdefg\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Within(4, 6); got != 3 {
+		t.Errorf("Within(4, 6) = %d, want 3: abcd, éééé and abcdef", got)
+	}
+}
+
 // TestParseDenyListInvalid: a bad file is refused, naming the line and never its contents.
 func TestParseDenyListInvalid(t *testing.T) {
 	t.Parallel()

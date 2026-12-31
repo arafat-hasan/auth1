@@ -163,7 +163,7 @@ VALIDATION_FAILED` (`413` for a body found over the limit while decoding; `probl
 `tools/go.mod` (`go -C tools tool …`).
 
 PostgreSQL (TDD-01 §4, §6): `postgres.Open` builds the bun pool on pgx from `database.dsn_file`
-(read at start-up, never logged; outside `development` it refuses a DSN without TLS). It is a
+(read at start-up, never logged; outside `development` it refuses a DSN that does not verify the server's certificate). It is a
 `pgxpool` under `database/sql`, so its settings are the pgxpool's (not `SetMaxOpenConns`), and every
 wait for a connection, in a transaction or not, ends after `database.acquire_timeout` with
 `UNAVAILABLE`, `Retry-After: 1` (R-5); code that answers a store failure with an error of its own
@@ -292,7 +292,8 @@ error. The caller passes the account's identifier variants (`Registry.Variants`)
 points of the NFKC form; the password, variants and deny-list entries are compared as
 `NFKC(fold(NFKC(s)))` with full case folding, and variants under 4 code points are ignored.
 `ParseDenyList(io.Reader)` is pure; `loadPasswordPolicy` in `cmd/auth1` opens
-`passwords.deny_list_file` for `config check` and `serve`, so a bad file fails start-up.
+`passwords.deny_list_file` for `config check` and `serve`, so a bad file fails start-up; `warnDenyList` warns of
+one with under 3000 entries that the lengths allow.
 
 Delivery (TDD-06 §5–§9): `internal/domain/message` holds the purposes of TDD-06 §7 as constants
 (`message.SignInCode` …, each the default type without `auth.`) with their channel, secret and

@@ -56,7 +56,7 @@ identifiers:                              # identifier policy by type; a file th
 passwords:
   min_length: 12                          # floor: at least 8; 15 for strict NIST SP 800-63B-4 conformance
   max_length: 128                         # floor: at least 64
-  deny_list_file: testdata/example/config/common-passwords.txt   # default /config/common-passwords.txt; one refused password per line
+  deny_list_file: testdata/example/config/common-passwords.txt   # default /config/common-passwords.txt; one refused password per line; warns under 3000 that the lengths allow
   pepper_keyring_file: testdata/example/secrets/pepper/keyring.yaml # default /secrets/pepper/keyring.yaml; pepper keys
   argon2:
     memory: 64MiB                         # floor: at least 19MiB
@@ -77,7 +77,7 @@ mfa:
 
 otp:
   length: 6                               # floor: at least 6
-  ttl: 5m                                 # a code expires after this
+  ttl: 5m                                 # floor: at most 10m; a code expires after this
   max_attempts: 3                         # floor: at most 5; wrong tries per code
   cooldown: 15m                           # pause after the attempts are used up
   resend_after: 60s                       # earliest resend

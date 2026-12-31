@@ -3,14 +3,17 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
@@ -37,7 +40,7 @@ const closeWait = 5 * time.Second
 
 // Open builds the connection pool from the DSN in cfg.DSNFile. It does not connect, so it
 // succeeds while PostgreSQL is down. Outside development it refuses a DSN that allows a
-// connection without TLS. Errors name the file, never its contents.
+// connection without TLS or to a server it does not verify. Errors name the file, never its contents.
 //
 // The pool is pgx's, under database/sql: a statement outside a transaction waits for a connection as
 // a transaction does, at most cfg.AcquireTimeout (0: without a bound), then fails with UNAVAILABLE
@@ -141,24 +144,23 @@ func poolConfig(cfg config.Database, env config.Environment) (*pgxpool.Config, e
 		// pgx's message quotes the DSN, so the cause is left out.
 		return nil, fmt.Errorf("database.dsn_file %s: invalid DSN", path)
 	}
-	if env != config.EnvDevelopment && !tlsOnly(pc.ConnConfig) {
-		return nil, fmt.Errorf("database.dsn_file %s: sslmode must be require, verify-ca or verify-full outside development", path)
+	if env != config.EnvDevelopment && !verified(pc.ConnConfig) {
+		return nil, fmt.Errorf("database.dsn_file %s: sslmode must be verify-full or verify-ca outside development", path)
 	}
 	return pc, nil
 }
 
-// tlsOnly reports whether every connection attempt the config allows uses TLS. sslmode disable
-// has no TLS config; allow and prefer (pgx's default) have a fallback without one.
-func tlsOnly(pc *pgx.ConnConfig) bool {
-	if pc.TLSConfig == nil {
-		return false
+// verified reports whether every connection attempt the config allows uses TLS and verifies the
+// server's certificate. sslmode disable has no TLS config; allow and prefer (pgx's default) have a
+// fallback without one; require verifies nothing, unless the DSN has an sslrootcert.
+func verified(pc *pgx.ConnConfig) bool {
+	verifies := func(c *tls.Config) bool {
+		// For verify-ca pgx turns off Go's check, which includes the host's name, and sets its own.
+		return c != nil && (!c.InsecureSkipVerify || c.VerifyPeerCertificate != nil)
 	}
-	for _, f := range pc.Fallbacks {
-		if f.TLSConfig == nil {
-			return false
-		}
-	}
-	return true
+	return verifies(pc.TLSConfig) && !slices.ContainsFunc(pc.Fallbacks, func(f *pgconn.FallbackConfig) bool {
+		return !verifies(f.TLSConfig)
+	})
 }
 
 // Ping returns the readiness check: a ping of probe, from OpenProbe, bounded by timeout.

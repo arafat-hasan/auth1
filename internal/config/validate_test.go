@@ -243,6 +243,9 @@ func TestValidateFloors(t *testing.T) {
 		{"otp.length",
 			func(c *Config) { c.OTP.Length = 6 },
 			func(c *Config) { c.OTP.Length = 5 }},
+		{"otp.ttl",
+			func(c *Config) { c.OTP.TTL = 10 * time.Minute },
+			func(c *Config) { c.OTP.TTL = 10*time.Minute + time.Second }},
 		{"otp.max_attempts",
 			func(c *Config) { c.OTP.MaxAttempts = 5 },
 			func(c *Config) { c.OTP.MaxAttempts = 6 }},
@@ -530,7 +533,7 @@ func TestValidateRules(t *testing.T) {
 		{name: "sign-in flow shorter than its code", change: func(c *Config) {
 			c.Clients[0].FirstFactors = []Factor{FactorPassword, FactorOTP}
 			c.Clients[0].OTPChannel = OTPChannelEmail
-			c.OTP.TTL, c.MFA.SignInFlowTTL, c.Flows.PhoneChangeTTL = 11*time.Minute, 10*time.Minute, 15*time.Minute
+			c.OTP.TTL, c.MFA.SignInFlowTTL = 10*time.Minute, 9*time.Minute
 		}, want: []string{"mfa.sign_in_flow_ttl"}},
 		{name: "sign-in flow as long as its code", change: func(c *Config) {
 			c.Clients[0].FirstFactors = []Factor{FactorPassword, FactorOTP}
@@ -538,7 +541,7 @@ func TestValidateRules(t *testing.T) {
 			c.OTP.TTL, c.MFA.SignInFlowTTL = 10*time.Minute, 10*time.Minute
 		}},
 		{name: "sign-in flow shorter than a code no client signs in with", change: func(c *Config) {
-			c.OTP.TTL, c.MFA.SignInFlowTTL, c.Flows.PhoneChangeTTL = 11*time.Minute, 10*time.Minute, 15*time.Minute
+			c.OTP.TTL, c.MFA.SignInFlowTTL = 10*time.Minute, 9*time.Minute
 		}},
 		{name: "refresh transport", change: func(c *Config) { c.Clients[0].RefreshTransport = "" },
 			want: []string{"clients[0].refresh_transport"}},

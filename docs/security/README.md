@@ -16,10 +16,10 @@ it is no independent audit and no penetration test.
 
 | Status | Level 1 | Level 2 | Both |
 |---|---|---|---|
-| Met | 44 | 94 | 138 |
-| Not met | 6 | 18 | 24 |
+| Met | 44 | 95 | 139 |
+| Not met | 5 | 14 | 19 |
 | Not applicable | 13 | 53 | 66 |
-| Duty | 7 | 18 | 25 |
+| Duty | 8 | 21 | 29 |
 
 - **Met**: the row names a file, a test or an acceptance case that was opened and read. A design document
   alone is not evidence, except for a requirement that asks for a document.
@@ -45,15 +45,15 @@ and its impact:
 | [#144](https://github.com/arafat-hasan/auth1/issues/144) | No security headers on auth1's answers | Low | Fixed |
 | [#145](https://github.com/arafat-hasan/auth1/issues/145) | A registration's display name has no length check | Low | Fixed |
 | [#146](https://github.com/arafat-hasan/auth1/issues/146) | A NUL in a request loses its audit entry | Low | Fixed |
-| [#148](https://github.com/arafat-hasan/auth1/issues/148) | `sslmode=require` is accepted in production | Medium | Open |
-| [#149](https://github.com/arafat-hasan/auth1/issues/149) | An empty or short password deny-list is accepted | Medium | Open |
+| [#148](https://github.com/arafat-hasan/auth1/issues/148) | `sslmode=require` is accepted in production | Medium | Fixed |
+| [#149](https://github.com/arafat-hasan/auth1/issues/149) | An empty or short password deny-list is accepted without a word | Medium | Fixed: warned of |
 | [#158](https://github.com/arafat-hasan/auth1/issues/158) | No time limits for updating vulnerable dependencies | Medium | Open |
 | [#147](https://github.com/arafat-hasan/auth1/issues/147) | Redis cannot use TLS, and traces may go over http | Low | Open |
 | [#150](https://github.com/arafat-hasan/auth1/issues/150) | The default signing algorithm is RS256, with 2048-bit keys allowed | Low | Open |
 | [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Open |
 | [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending other sessions does not ask for a factor again | Low | Open |
 | [#159](https://github.com/arafat-hasan/auth1/issues/159) | Security documents are missing or scattered | Low | Open |
-| [#151](https://github.com/arafat-hasan/auth1/issues/151) | TOTP codes and links live longer than the standard's limits | Low | Accepted in part; open for a ceiling on `otp.ttl` |
+| [#151](https://github.com/arafat-hasan/auth1/issues/151) | TOTP codes and links live longer than the standard's limits | Low | Accepted; `otp.ttl` has a ceiling |
 | [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as a keyed HMAC | Low | Accepted |
 | [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix | Low | Accepted |
 | [#155](https://github.com/arafat-hasan/auth1/issues/155) | Suspending an account leaves its sessions, restricted | Low | Accepted |

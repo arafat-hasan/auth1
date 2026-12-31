@@ -75,8 +75,11 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 			_, directProblems := loadDirect(cfg, registry, types, nil, warnings(cmd.ErrOrStderr()))
 			problems = append(problems, directProblems...)
 		}
-		_, passwordProblems := loadPasswordPolicy(cfg)
+		policy, passwordProblems := loadPasswordPolicy(cfg)
 		problems = append(problems, passwordProblems...)
+		if len(passwordProblems) == 0 {
+			warnDenyList(warnings(cmd.ErrOrStderr()), cfg, policy)
+		}
 		_, serviceProblems := loadServiceAuth(cfg)
 		problems = append(problems, serviceProblems...)
 		warnResolverCallers(warnings(cmd.ErrOrStderr()), cfg)
@@ -174,6 +177,21 @@ func loadPasswordPolicy(cfg *config.Config) (password.Policy, []*config.Problem)
 		return password.Policy{}, []*config.Problem{{Path: "passwords.deny_list_file", Message: err.Error()}}
 	}
 	return p, nil
+}
+
+// minDenyList is how many entries that the length policy allows the deny-list should have (TDD-03 §2).
+const minDenyList = 3000
+
+// warnDenyList warns of a deny-list too short to refuse the commonest passwords. Development, whose
+// list is usually empty, gets no warning.
+func warnDenyList(logger *slog.Logger, cfg *config.Config, p password.Policy) {
+	if cfg.App.Environment == config.EnvDevelopment {
+		return
+	}
+	if n := p.DenyList.Within(p.MinLength, p.MaxLength); n < minDenyList {
+		logger.Warn("passwords.deny_list_file has too few passwords that the length policy allows: common passwords are accepted",
+			slog.Int("entries", n), slog.Int("want", minDenyList))
+	}
 }
 
 // loadMessageTypes applies delivery.types to the message purposes (TDD-06 §7). It runs after
