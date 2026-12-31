@@ -145,7 +145,7 @@ func TestT37SelfServiceMFA(t *testing.T) {
 	if how := c.message(p.email, "auth.notice_mfa_changed").variable("change"); how != "enrolled" {
 		t.Errorf("notice of %q; want enrolled", how)
 	}
-	c.secondFactor(c.step("native", p, "MFA_REQUIRED"), recovery(app.recovery())).want(http.StatusOK, "")
+	elsewhere := c.secondFactor(c.step("native", p, "MFA_REQUIRED"), recovery(app.recovery())).want(http.StatusOK, "").str("refresh_token")
 
 	c.me(http.MethodDelete, "/v1/me/totp", p.token, proof(p.password, nil, nil)).want(http.StatusForbidden, "REAUTHENTICATION_REQUIRED")
 	c.me(http.MethodDelete, "/v1/me/totp", p.token, proof(p.password, recovery(app.recovery()), nil)).want(http.StatusNoContent, "")
@@ -156,6 +156,8 @@ func TestT37SelfServiceMFA(t *testing.T) {
 		t.Errorf("notice of %q; want removed", how)
 	}
 	c.event(p.id, "account.mfa_removed")
+	c.refresh(elsewhere).want(http.StatusUnauthorized, "SESSION_INVALID") // only the session that removed it is left
+	c.refresh(p.refresh).want(http.StatusOK, "")
 	c.signIn("native", p).want(http.StatusOK, "")
 }
 
