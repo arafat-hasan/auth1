@@ -278,7 +278,7 @@ func drive(c *client) (accounts []string) {
 }
 
 // complete fails unless the places have all that was written about the accounts: each event and
-// each delivery request that was sent.
+// each delivery request that was sent, the latter as the contract has it.
 func complete(c *client, accounts []string, places map[string][]string) {
 	c.Helper()
 	rows, err := s.db.QueryContext(c.Context(), `SELECT destination, CASE destination WHEN 'event' THEN id::text ELSE body->>'request_id' END
@@ -295,8 +295,14 @@ func complete(c *client, accounts []string, places map[string][]string) {
 		}
 		n[destination]++
 		place := map[string]string{"event": inEvents, "delivery": inRequests}[destination]
-		if !slices.ContainsFunc(places[place], func(text string) bool { return strings.Contains(text, `"`+id+`"`) }) {
+		i := slices.IndexFunc(places[place], func(text string) bool { return strings.Contains(text, `"`+id+`"`) })
+		switch {
+		case i < 0:
 			c.Errorf("the %s have no %s", place, id)
+		case place == inRequests:
+			s.contractMu.Lock()
+			s.contract.CheckSchema(c, "DeliveryRequest", []byte(places[place][i]))
+			s.contractMu.Unlock()
 		}
 	}
 	if err := rows.Err(); err != nil {
