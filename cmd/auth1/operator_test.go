@@ -191,23 +191,29 @@ func TestReencryptCmd(t *testing.T) {
 	}
 	env = append(env, "AUTH1_ENCRYPTION_KEYRING_FILE="+ring)
 	fieldKeyring(t, ring, 2)
+	reencrypt := append([]string{"crypto", "reencrypt", "--key", "2"}, asAlice...)
 	run := func(want string) {
 		t.Helper()
-		out, err := runOperator(t, env, append([]string{"crypto", "reencrypt"}, asAlice...)...)
-		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "Ada") {
+		out, err := runOperator(t, env, reencrypt...)
+		if err != nil || !strings.HasPrefix(out, want) || strings.Contains(out, "Ada") {
 			t.Errorf("reencrypt = %v, want %q\n%s", err, want, out)
 		}
 	}
 	run("moved 1 value to key 2")
 	run("moved 0 values to key 2")
+	fieldKeyring(t, ring, 1)
+	if out, err := runOperator(t, env, reencrypt...); !errors.Is(err, ops.ErrKeyNotActive) || strings.Contains(out, "moved") {
+		t.Errorf("with the old key active: %v, want ErrKeyNotActive\n%s", err, out)
+	}
+	fieldKeyring(t, ring, 2)
 	if _, err := su.ExecContext(t.Context(), "UPDATE accounts SET display_name = '\\x0100' WHERE id = $1", id); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runOperator(t, env, append([]string{"crypto", "reencrypt"}, asAlice...)...)
-	if !errors.Is(err, ops.ErrUnreadable) || !strings.Contains(out, "accounts.display_name "+id.String()) {
+	out, err := runOperator(t, env, reencrypt...)
+	if !errors.Is(err, ops.ErrUnreadable) || !strings.HasPrefix(out, "INCOMPLETE, keep the old key: moved 0 values") || !strings.Contains(out, "accounts.display_name "+id.String()) {
 		t.Errorf("with an unreadable value: %v\n%s", err, out)
 	}
-	want := []string{"crypto.reencrypt success", "crypto.reencrypt success", "crypto.reencrypt failure"}
+	want := []string{"crypto.reencrypt success", "crypto.reencrypt success", "crypto.reencrypt failure", "crypto.reencrypt failure"}
 	if diff := cmp.Diff(want, operatorAudits(t, su)); diff != "" {
 		t.Errorf("audit (-want +got):\n%s", diff)
 	}
@@ -308,7 +314,9 @@ func TestOperatorCmdsRefuse(t *testing.T) {
 		"erase of a bad id":                {"accounts", "erase", "ada", "--confirm", "ada", "--actor", "alice"},
 		"erase without an actor":           {"accounts", "erase", id, "--confirm", id},
 		"rebuild-bidx without an actor":    {"crypto", "rebuild-bidx"},
-		"reencrypt without an actor":       {"crypto", "reencrypt"},
+		"reencrypt without an actor":       {"crypto", "reencrypt", "--key", "2"},
+		"reencrypt without a key":          {"crypto", "reencrypt", "--actor", "alice"},
+		"reencrypt to key 0":               {"crypto", "reencrypt", "--key", "0", "--actor", "alice"},
 		"keys list without actor":          {"keys", "list"},
 		"keys list with an empty actor":    {"keys", "list", "--actor", ""},
 		"force-activate without a kid":     {"keys", "force-activate", "--actor", "alice"},

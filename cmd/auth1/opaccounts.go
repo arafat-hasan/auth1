@@ -20,7 +20,7 @@ func newAccountsCmd(environ func() []string) *cobra.Command {
 	erase := operatorCmd(environ, &cobra.Command{
 		Use:   "erase <id> --confirm <id>",
 		Short: "Erase the personal data of a deleted account, for good",
-		Long: "It replaces the display name and the identifiers, deletes the account's flows, sessions and messages, " +
+		Long: "It replaces the display name and the identifiers, deletes the account's credentials, flows, sessions and messages, " +
 			"and clears the addresses and user agents of its audit rows. It cannot be undone. The account must be " +
 			"deleted first; the account row, its roles, its events and its audit rows stay.",
 		Args: cobra.ExactArgs(1),
@@ -50,9 +50,9 @@ func newAccountsCmd(environ func() []string) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(c.OutOrStdout(), "erased account %s: replaced the display name and %s; deleted %s, %s, %s, %s and %s (%d unsent); cleared %s\n",
+		_, err = fmt.Fprintf(c.OutOrStdout(), "erased account %s: replaced the display name and %s; deleted %s, %s, %s, %s, %s and %s (%d unsent); cleared %s\n",
 			id, plural(n.Identifiers, "identifier"), plural(n.Flows, "flow"), plural(n.Challenges, "challenge"), plural(n.Sessions, "session"),
-			plural(n.Throttles, "throttle"), plural(n.Messages, "message"), n.Unsent, plural(n.AuditRows, "audit row"))
+			plural(n.Throttles, "throttle"), plural(n.Credentials, "credential"), plural(n.Messages, "message"), n.Unsent, plural(n.AuditRows, "audit row"))
 		return err
 	})
 	erase.Flags().StringVar(&confirm, "confirm", "", "the account id again (required)")

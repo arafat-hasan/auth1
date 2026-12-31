@@ -149,7 +149,7 @@ func TestErase(t *testing.T) {
 	if got, err := a.Erase(t.Context(), "alice", id); err != nil || got != (app.ErasedAccount{}) {
 		t.Errorf("again: Erase = %+v, %v; want nothing", got, err)
 	}
-	if got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice"); err != nil || got.Resealed != 2 {
+	if got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2); err != nil || got.Resealed != 2 {
 		t.Errorf("Reencrypt after the erasure = %+v, %v; want the two placeholders", got, err)
 	}
 	e.replica = e.withKeys(e.rings.during, e.oldIndex)
@@ -179,17 +179,22 @@ func TestEraseLeavesOthers(t *testing.T) {
 		for table, rows := range out {
 			out[table] = slices.DeleteFunc(rows, func(r string) bool { return strings.Contains(r, id.String()) })
 		}
-		delete(out, "auth_audit")
+		// The erasure adds its own row, which names the erased account.
 		for _, table := range []string{"challenge_sends", "challenges", "refresh_tokens"} {
 			delete(out, table) // its rows name no account: counted below
 		}
 		return out
 	}
 	alone := of()
-	e.personal(t)
+	other, _ := e.personal(t)
 	before := of()
 	if cmp.Equal(alone, before) {
 		t.Fatal("the second account stored nothing")
+	}
+	if !slices.ContainsFunc(before["auth_audit"], func(r string) bool {
+		return strings.Contains(r, other.String()) && strings.Contains(r, "203.0.113.77") && strings.Contains(r, "Mozilla")
+	}) {
+		t.Fatal("the second account has no audit row with an address and a user agent")
 	}
 	challenges := e.count(t, "SELECT count(*) FROM challenges c JOIN flows f ON f.id = c.flow_id WHERE f.account_id <> ?", id)
 	if _, err := newAccounts(t, e, e.audit).Erase(t.Context(), "alice", id); err != nil {
@@ -280,14 +285,16 @@ func TestEraseClaimedMessage(t *testing.T) {
 	}
 }
 
-// TestEraseKeepsPurge erases an account closed while pending, which the purge must still find.
-func TestEraseKeepsPurge(t *testing.T) {
-	t.Parallel()
-	e := newOpsEnv(t)
+// pendingAccount creates an account that nobody completed, with a password and an
+// open registration flow.
+func (e *opsEnv) pendingAccount(t *testing.T) uuid.UUID {
+	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	e.do(t, func(ctx context.Context) error {
 		if err := e.accounts.Create(ctx, account.NewAccount{ID: id, DisplayName: "Ada", Locale: "en", RegisteredVia: "web",
-			Identifiers: []account.NewIdentifier{{ID: uuid.Must(uuid.NewV7()), Type: "email", Value: "ada@example.org"}}, GrantedBy: "system"}); err != nil {
+			Identifiers: []account.NewIdentifier{{ID: uuid.Must(uuid.NewV7()), Type: "email", Value: "ada@example.org"}},
+			Password:    &account.PasswordCredential{Hash: "$argon2id$v=19$m=65536,t=2,p=1$c2FsdA$aGFzaA", PepperKID: "3"},
+			GrantedBy:   "system"}); err != nil {
 			return err
 		}
 		if _, err := e.accounts.GetForUpdate(ctx, id); err != nil {
@@ -296,6 +303,51 @@ func TestEraseKeepsPurge(t *testing.T) {
 		return e.flows.Open(ctx, flow.NewFlow{ID: uuid.Must(uuid.NewV7()), Kind: flow.KindRegistration, AccountID: id, ClientID: "web",
 			HandleHash: crypto.SHA256(id[:]), State: flow.RegistrationState{PendingTypes: []string{"email"}}, ExpiresAt: time.Now().Add(time.Hour)})
 	})
+	return id
+}
+
+// TestEraseExpiredAccount erases an account whose registration expired, which keeps its credentials
+// until the purge (account.Expire).
+func TestEraseExpiredAccount(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	id := e.pendingAccount(t)
+	e.do(t, func(ctx context.Context) error {
+		a, err := e.accounts.GetForUpdate(ctx, id)
+		if err != nil {
+			return err
+		}
+		d, ok := account.Expire(a.Status)
+		if !ok {
+			t.Errorf("a %s account does not expire", a.Status)
+		}
+		if _, err := e.flows.CancelOpen(ctx, id, flow.KindRegistration, flow.CloseExpired); err != nil {
+			return err
+		}
+		return e.accounts.ApplyStatus(ctx, id, d)
+	})
+	// Nothing gives a pending account these today; an erasure does not rely on that.
+	e.exec(t, "INSERT INTO totp_factors (account_id, secret, created_at) VALUES (?, '\\x0100', now())", id)
+	e.exec(t, "INSERT INTO recovery_codes (id, account_id, code_mac, batch, created_at) VALUES (?, ?, '\\x01', ?, now())", uuid.New(), id, uuid.New())
+	credentials := func() int {
+		return e.count(t, `SELECT (SELECT count(*) FROM password_credentials) + (SELECT count(*) FROM totp_factors) + (SELECT count(*) FROM recovery_codes)`)
+	}
+	if n := credentials(); n != 3 {
+		t.Fatalf("%d credentials before the erasure, want 3", n)
+	}
+	if got, err := newAccounts(t, e, e.audit).Erase(t.Context(), "alice", id); err != nil || got.Credentials != 3 {
+		t.Fatalf("Erase = %+v, %v; want 3 credentials deleted", got, err)
+	}
+	if n := credentials(); n != 0 {
+		t.Errorf("%d credentials are still stored", n)
+	}
+}
+
+// TestEraseKeepsPurge erases an account closed while pending, which the purge must still find.
+func TestEraseKeepsPurge(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	id := e.pendingAccount(t)
 	e.closeAccount(t, id)
 	if got, err := newAccounts(t, e, e.audit).Erase(t.Context(), "alice", id); err != nil || got.Identifiers != 1 || got.Flows != 0 {
 		t.Fatalf("Erase = %+v, %v; want the registration flow kept", got, err)

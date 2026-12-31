@@ -74,7 +74,7 @@ text, and the policy is validated at start-up against the registry.
 | Format | `0x01` (format version) ‖ key id (2 bytes, big-endian) ‖ nonce (12) ‖ ciphertext ‖ tag (16) |
 | Associated data | `auth1|<table>|<column>|<row id>`. The row id is the row's primary key: its uuid in canonical lower-case hyphenated form, or, for `refresh_tokens` (keyed by `token_hash`), the lower-case hex of `token_hash`, and for `idempotency_keys` (keyed by `caller` and `key`), the lower-case hex of `sha256(caller ‖ 0x00 ‖ key)`. A ciphertext moved to another row or column fails to open |
 | Keyring | File `encryption.keyring_file`: a YAML list `keys:` of `{id (1…65535, unique), key (base64, 32 bytes), state: active|decrypt}`, as the signing keyring (TDD-04 §5.1). Exactly one `active` |
-| Rotation | 1) add the key as `decrypt` to every replica; 2) make it `active` (old one `decrypt`); 3) once every replica has it active (the 30 s poll; each logs `keyring reloaded`), `auth1 crypto reencrypt` rewrites every field under the new key (below); 4) run it again: when it reports nothing rewritten, remove the old key |
+| Rotation | 1) add the key as `decrypt` to every replica; 2) make it `active` (old one `decrypt`); 3) once every replica has it active (the 30 s poll; each logs `keyring reloaded`), `auth1 crypto reencrypt --key <new id>` rewrites every field under the new key (below); 4) run it again: when it **succeeds** and reports nothing rewritten, remove the old key. A run that failed says `INCOMPLETE`, whatever it counted: the old key is still needed |
 | Encrypted columns | `accounts.display_name`, `identifiers.value`, `challenges.secret`, `challenges.target_value`, `flows.pending_secret`, `totp_factors.secret`, `refresh_tokens.successor_enc`, `idempotency_keys.response` |
 
 **Re-encryption** runs beside live traffic. It reads each table by primary key, a page at a time,
@@ -85,7 +85,9 @@ account's version. A row it had to leave is taken by the next pass over the tabl
 a pass finds nothing under another key. It keeps no position: an interrupted run is run again, and
 skips what is done. It fails, having rewritten what it could, when a value cannot be opened (named
 by table, column and row id, never by content), or when values under another key keep appearing: a
-replica then still seals with the old key. It cannot know what key each replica has active, so
+replica then still seals with the old key. It refuses to start when its own keyring has another
+active key than `--key`: with a stale file it would move values back to the old key, or find nothing
+to do. It cannot know what key each replica has active, so
 step 3's wait and step 4's second run are the operator's.
 
 *(guideline)* One `FieldCrypto` port with `Seal(place Place, plaintext)` and `Open(place, ciphertext)`, where
@@ -454,6 +456,7 @@ erasure is one transaction under the account's lock, and running it again is har
 | `accounts.display_name` | Replaced by an empty name |
 | `identifiers.value`, `value_bidx` | Replaced by `erased:<identifier id>` and its index. Each stays distinct, and §3.2's rebuild still finds the index it expects. The unique indexes do not apply: a deleted account's identifiers are retired |
 | Challenges and their sends; flows | Deleted. A registration or invitation flow stays until its own purge, since the purge of never-completed accounts finds them by it (§5); it holds identifier types and roles only |
+| Password, TOTP factor, recovery codes | Deleted. Closing an account has done so already; one whose registration or invitation expired keeps them until its purge (§5) |
 | Sessions, refresh tokens, sign-in throttles | Deleted: user agents and device ids |
 | Delivery rows of the outbox, sent or not | Deleted. A message still waiting is not sent: its references would resolve to the replaced values |
 | `auth_audit.ip`, `user_agent` of its rows | Set to null, as the retention does later (I-11) |

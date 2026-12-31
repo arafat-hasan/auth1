@@ -21,7 +21,7 @@ testing and CI.
 | `auth1 keys list \| force-activate <kid>` | Keyring state; skip the publication wait (audited) |
 | `auth1 sessions revoke-all --account <id> \| --confirm all-accounts` | Revoke one account's sessions, or everybody's in batches (audited; TDD-04 §2) |
 | `auth1 outbox list --parked \| retry <id> \| skip <id>` | Parked rows (audited) |
-| `auth1 crypto reencrypt \| rebuild-bidx` | Field-key rotation, beside live traffic; blind-index key rotation, with every replica stopped (audited; TDD-01 §3) |
+| `auth1 crypto reencrypt --key <id> \| rebuild-bidx` | Field-key rotation, beside live traffic; blind-index key rotation, with every replica stopped (audited; TDD-01 §3) |
 | `auth1 accounts erase <id> --confirm <id>` | Erase a deleted account's personal data (audited; TDD-01 §5.1) |
 
 Operator commands run as a Kubernetes job or `kubectl exec`, with the same configuration. They

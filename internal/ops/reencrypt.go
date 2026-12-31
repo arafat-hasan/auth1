@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/arafat-hasan/auth1/internal/app"
@@ -12,8 +13,8 @@ import (
 const ActionReencrypt = "crypto.reencrypt"
 
 const (
-	// resealBatch is how many rows a step reads, and at most rewrites in one statement.
-	resealBatch = 200
+	// ResealBatch is how many rows a step reads, and at most rewrites in one statement.
+	ResealBatch = 200
 	// resealPasses bounds the passes over the columns.
 	resealPasses = 5
 	// ResealWait is how long to wait between passes.
@@ -23,6 +24,9 @@ const (
 )
 
 var (
+	// ErrKeyNotActive is returned by Reencrypt when the keyring's active key is not the one the
+	// operator named: the command would move the values back to the old key, or find none to move.
+	ErrKeyNotActive = errors.New("the field keyring this command reads has another active key")
 	// ErrStillSealing is returned by Reencrypt when values under another key keep turning up.
 	ErrStillSealing = errors.New("values are still under another key: a replica has not loaded the new active key yet, " +
 		"or a transaction holds their rows; check both and run it again")
@@ -56,16 +60,19 @@ func NewFields(store app.OperatorFields, keys app.FieldResealer, audit app.Audit
 	return &Fields{store: store, keys: keys, audit: audit, wait: wait}, nil
 }
 
-// Reencrypt moves every encrypted value to the active key, beside live traffic: it goes over the
+// Reencrypt moves every encrypted value to the key id, beside live traffic: it goes over the
 // columns until a pass finds nothing under another key. Every replica must have the new key active
-// first; it cannot see that they do, only (as ErrStillSealing) that values under another key keep
+// first; the command checks its own keyring (ErrKeyNotActive), but cannot see that they do, only (as ErrStillSealing) that values under another key keep
 // appearing. What an interrupted run rewrote stays, and the next run does the rest.
-func (f *Fields) Reencrypt(ctx context.Context, actor string) (Reencrypted, error) {
+func (f *Fields) Reencrypt(ctx context.Context, actor string, id uint16) (Reencrypted, error) {
 	if err := CheckActor(actor); err != nil {
 		return Reencrypted{}, err
 	}
 	r := run{audit: f.audit, actor: actor, action: ActionReencrypt}
-	id, _ := f.keys.ActiveKey()
+	if active, _ := f.keys.ActiveKey(); active != id {
+		return Reencrypted{}, r.failed(ctx, map[string]any{"key_id": id, "active_key_id": active},
+			fmt.Errorf("%w: key %d, not %d", ErrKeyNotActive, active, id))
+	}
 	total := Reencrypted{Key: id, Columns: map[string]int{}}
 	err := f.reencrypt(ctx, &total)
 	if err == nil && total.UnreadableCount > 0 {
@@ -104,7 +111,7 @@ func (f *Fields) pass(ctx context.Context, total *Reencrypted) (found bool, err 
 			if err := ctx.Err(); err != nil {
 				return found, err
 			}
-			page, err := f.store.Reseal(ctx, column, after, resealBatch)
+			page, err := f.store.Reseal(ctx, column, after, ResealBatch)
 			if page.Resealed > 0 {
 				total.Resealed += page.Resealed
 				total.Columns[column] += page.Resealed

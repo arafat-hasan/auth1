@@ -771,7 +771,7 @@ The full table is in TDD-07. The principles:
 
 - **Field encryption.** AES-256-GCM. The ciphertext carries a format version and a key id. The **associated data binds it to its place** (table, column, row id), so a ciphertext copied to another row or column fails to decrypt.
 - **Encrypted fields:** identifier values, display names, TOTP secrets, open challenge secrets, a refresh successor in its grace window.
-- **Keyring.** One `active` key encrypts; older keys only decrypt. Rotation adds a key, makes it active, and runs `auth1 crypto reencrypt` to rewrite old ciphertext. Then the old key is removed.
+- **Keyring.** One `active` key encrypts; older keys only decrypt. Rotation adds a key, makes it active on every replica, and runs `auth1 crypto reencrypt` to rewrite old ciphertext. The old key is removed after a run that succeeds and finds nothing to rewrite.
 - **Blind index.** HMAC-SHA256 under its own key, over the type and the normalised value. It is long-lived: rotating it means recomputing every index from decrypted values, with every replica stopped (`auth1 crypto rebuild-bidx`): a replica holds one key, and two keys in use at once would break uniqueness.
 - **MACs.** OTPs and recovery codes are MAC'd under their own key. The device cookie has its own key.
 - **Pepper.** The password pepper is a separate keyring (D-7).

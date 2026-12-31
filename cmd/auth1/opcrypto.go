@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,8 +20,8 @@ import (
 func newCryptoCmd(environ func() []string) *cobra.Command {
 	cmd := &cobra.Command{Use: "crypto", Short: "Re-encrypt the stored values, or rebuild the blind indexes, after a key change"}
 	// withKeys is operatorCmd with the configured keys.
-	withKeys := func(c *cobra.Command, run func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error) *cobra.Command {
-		return operatorCmd(environ, c, noCheck, func(c *cobra.Command, _ []string, e operatorEnv) error {
+	withKeys := func(c *cobra.Command, check func(args []string) error, run func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error) *cobra.Command {
+		return operatorCmd(environ, c, check, func(c *cobra.Command, _ []string, e operatorEnv) error {
 			keys, problems := loadCryptoKeys(e.cfg, slog.New(slog.NewTextHandler(c.ErrOrStderr(), nil)))
 			if len(problems) > 0 {
 				return printProblems(c.ErrOrStderr(), problems)
@@ -28,26 +29,37 @@ func newCryptoCmd(environ func() []string) *cobra.Command {
 			return run(c, keys, e)
 		})
 	}
+	var key uint16
 	reencrypt := withKeys(&cobra.Command{
-		Use:   "reencrypt",
+		Use:   "reencrypt --key <id>",
 		Short: "Move every encrypted value to the active field key",
 		Long: "Run it beside the running service once every replica has loaded the keyring with the new " +
-			"active key (each logs \"keyring reloaded\" within 30 s of the change). An interrupted run keeps " +
+			"active key (each logs \"keyring reloaded\" within 30 s of the change). --key is that key's id: the " +
+			"command refuses to run when its own keyring has another active. An interrupted run keeps " +
 			"what it did, and running it again does the rest. Remove the old key from the keyring only " +
-			"after a run that moved 0 values.",
+			"after a run that succeeded and moved 0 values; one that says INCOMPLETE did not.",
 		Args: cobra.NoArgs,
+	}, func([]string) error {
+		if key == 0 {
+			return errors.New("give --key <id>, the id of the new active field key")
+		}
+		return nil
 	}, func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error {
 		fc := crypto.NewFieldCrypto(keys.fields)
 		f, err := ops.NewFields(postgres.NewOperatorFields(e.db, fc), fc, e.audit, ops.ResealWait)
 		if err != nil {
 			return err
 		}
-		got, err := f.Reencrypt(c.Context(), e.actor)
-		if perr := printReencrypted(c.OutOrStdout(), got); err == nil {
+		got, err := f.Reencrypt(c.Context(), e.actor, key)
+		if errors.Is(err, ops.ErrKeyNotActive) {
+			return err // nothing ran
+		}
+		if perr := printReencrypted(c.OutOrStdout(), got, err == nil); err == nil {
 			err = perr
 		}
 		return err
 	})
+	reencrypt.Flags().Uint16Var(&key, "key", 0, "the id of the new active field key (required)")
 	rebuild := withKeys(&cobra.Command{
 		Use:   "rebuild-bidx",
 		Short: "Recompute every blind index under the configured key",
@@ -55,7 +67,7 @@ func newCryptoCmd(environ func() []string) *cobra.Command {
 			"with the new key. It refuses while the service's database role has another connection. It is one " +
 			"transaction: an interrupted run changes nothing.",
 		Args: cobra.NoArgs,
-	}, func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error {
+	}, noCheck, func(c *cobra.Command, keys *cryptoKeys, e operatorEnv) error {
 		bidx, err := crypto.NewBlindIndex(keys.blindIndex)
 		if err != nil {
 			return err
@@ -76,9 +88,14 @@ func newCryptoCmd(environ func() []string) *cobra.Command {
 	return cmd
 }
 
-// printReencrypted writes what a run did: columns, counts and row ids, never a value.
-func printReencrypted(out io.Writer, r ops.Reencrypted) error {
-	if _, err := fmt.Fprintf(out, "moved %s to key %d\n", plural(r.Resealed, "value"), r.Key); err != nil {
+// printReencrypted writes what a run did: columns, counts and row ids, never a value. A run that did
+// not complete says so first, since "moved 0 values" is what lets an operator remove the old key.
+func printReencrypted(out io.Writer, r ops.Reencrypted, complete bool) error {
+	text := "moved %s to key %d\n"
+	if !complete {
+		text = "INCOMPLETE, keep the old key: moved %s to key %d\n"
+	}
+	if _, err := fmt.Fprintf(out, text, plural(r.Resealed, "value"), r.Key); err != nil {
 		return err
 	}
 	for _, column := range slices.Sorted(maps.Keys(r.Columns)) {

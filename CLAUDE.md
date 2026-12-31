@@ -1078,7 +1078,9 @@ or `next` in the file. `Sessions.RevokeAll` takes the sessions live at its start
 transaction, each with its event and audit row; `lockAccounts` locks accounts for a store without opening
 their names. `Fields.Reencrypt` reads without a lock, seals outside any transaction and replaces a value
 only if it is still the one read (`FOR NO KEY UPDATE SKIP LOCKED`), so it moves no version; it repeats
-until a pass finds nothing and is `ErrStillSealing` when that never comes. **A new encrypted column goes in
+until a pass finds nothing and is `ErrStillSealing` when that never comes. It takes the new key's id (`--key`)
+and refuses a keyring with another active (`ErrKeyNotActive`). Its pages must come from the primary key
+(`TestReencryptPlans`). **A new encrypted column goes in
 `sealedColumns`, a new blind index in `OperatorIndexes.Rebuild`** (`TestEveryEncryptedColumnCovered`,
 `TestEveryBlindIndexCovered`), and a new place for personal data in `OperatorAccounts.Erase`.
 `Indexes.Rebuild` is one transaction, refused while another connection of the service's role exists.

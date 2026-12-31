@@ -67,6 +67,14 @@ func (r *OperatorAccounts) Erase(ctx context.Context, id uuid.UUID) (app.ErasedA
 	if n.Throttles, err = affected(t.tx.ExecContext(ctx, "DELETE FROM sign_in_throttles WHERE account_id = ?", id)); err != nil {
 		return n, fmt.Errorf("%s: throttles: %w", op, err)
 	}
+	// Closing an account erased these; one that expired while pending keeps them until its purge.
+	for _, table := range []string{"password_credentials", tableTOTP, "recovery_codes"} {
+		gone, err := affected(t.tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE account_id = ?", id))
+		if err != nil {
+			return n, fmt.Errorf("%s: delete %s: %w", op, table, err)
+		}
+		n.Credentials += gone
+	}
 	if err := r.names(ctx, t.tx, id, &n); err != nil {
 		return n, fmt.Errorf("%s: %w", op, err)
 	}

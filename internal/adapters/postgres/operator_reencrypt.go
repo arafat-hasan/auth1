@@ -161,13 +161,13 @@ func (c sealedColumn) row(key []string) string {
 	return c.name()
 }
 
-// stale reads the next page of c past after and returns its values that are not under the active
-// key, and the page with its Next.
-func (r *OperatorFields) stale(ctx context.Context, c sealedColumn, after []string, limit int) ([]staleValue, app.ResealedPage, error) {
-	_, header := r.fc.ActiveKey()
+// pageQuery is the read of up to limit rows of c past after (nil: from the start), in key order: each
+// row's key as text and its value, or null for a value that starts with header. ORDER BY names the
+// table: a bare id there is the output column id::text, whose order no index has.
+func (c sealedColumn) pageQuery(header []byte, after []string, limit int) (string, []any) {
 	names, reads, args := make([]string, len(c.key)), make([]string, len(c.key)), make([]string, len(c.key))
 	for i, k := range c.key {
-		names[i], reads[i], args[i] = k.name, k.read, k.arg
+		names[i], reads[i], args[i] = c.table+"."+k.name, k.read, k.arg
 	}
 	q := fmt.Sprintf("SELECT %s, CASE WHEN substring(%s FROM 1 FOR %d) <> ? THEN %[2]s END FROM %[4]s WHERE %[2]s IS NOT NULL",
 		strings.Join(reads, ", "), c.column, len(header), c.table)
@@ -178,8 +178,15 @@ func (r *OperatorFields) stale(ctx context.Context, c sealedColumn, after []stri
 			params = append(params, a)
 		}
 	}
-	q += " ORDER BY " + strings.Join(names, ", ") + " LIMIT ?"
-	rows, err := Conn(ctx, r.db).QueryContext(ctx, q, append(params, limit)...)
+	return q + " ORDER BY " + strings.Join(names, ", ") + " LIMIT ?", append(params, limit)
+}
+
+// stale reads the next page of c past after and returns its values that are not under the active
+// key, and the page with its Next.
+func (r *OperatorFields) stale(ctx context.Context, c sealedColumn, after []string, limit int) ([]staleValue, app.ResealedPage, error) {
+	_, header := r.fc.ActiveKey()
+	q, params := c.pageQuery(header, after, limit)
+	rows, err := Conn(ctx, r.db).QueryContext(ctx, q, params...)
 	if err != nil {
 		return nil, app.ResealedPage{}, fmt.Errorf("read: %w", err)
 	}

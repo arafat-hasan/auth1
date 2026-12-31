@@ -42,7 +42,7 @@ func (a *Accounts) Erase(ctx context.Context, actor string, id uuid.UUID) (app.E
 			return err
 		}
 		return r.succeeded(ctx, map[string]any{"identifiers": n.Identifiers, "flows": n.Flows, "challenges": n.Challenges,
-			"sessions": n.Sessions, "throttles": n.Throttles, "messages": n.Messages, "unsent": n.Unsent, "audit_rows": n.AuditRows})
+			"sessions": n.Sessions, "throttles": n.Throttles, "credentials": n.Credentials, "messages": n.Messages, "unsent": n.Unsent, "audit_rows": n.AuditRows})
 	})
 	if err != nil {
 		return app.ErasedAccount{}, r.failed(ctx, nil, err)

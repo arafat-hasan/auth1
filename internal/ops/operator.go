@@ -76,6 +76,7 @@ func reason(ctx context.Context, err error) string {
 		{ErrKeyNotUsable, "key not active or next"},
 		{app.ErrAccountUnknown, "no such account"},
 		{app.ErrAccountNotDeleted, "account not deleted"},
+		{ErrKeyNotActive, "key not active"},
 		{ErrStillSealing, "values left under another key"},
 		{app.ErrServiceRunning, "the service is running"},
 		{app.ErrIndexConflict, "two accounts hold one identifier"},

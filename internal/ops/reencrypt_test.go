@@ -183,7 +183,7 @@ func TestReencrypt(t *testing.T) {
 	}
 	versions := e.strings(t, "SELECT id || ' ' || version || ' ' || updated_at FROM accounts")
 
-	got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice")
+	got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2)
 	if err != nil || got.Resealed != len(before) || got.Key != 2 {
 		t.Fatalf("Reencrypt = %+v, %v; want %d values under key 2", got, err, len(before))
 	}
@@ -215,11 +215,90 @@ func TestReencrypt(t *testing.T) {
 	}
 
 	sealed := e.ciphertexts(t)
-	if got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice"); err != nil || got.Resealed != 0 {
+	if got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2); err != nil || got.Resealed != 0 {
 		t.Errorf("again: Reencrypt = %+v, %v; want nothing left", got, err)
 	}
 	if diff := cmp.Diff(sealed, e.ciphertexts(t)); diff != "" {
 		t.Error("the second run rewrote values")
+	}
+}
+
+// TestReencryptPages goes over every column in pages of 2, whose cursor is the key of the last row.
+func TestReencryptPages(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	const rows = 5
+	for range rows {
+		e.fill(t)
+	}
+	before := e.plaintexts(t, e.rings.before)
+	store := postgres.NewOperatorFields(e.db, e.rings.during)
+	for _, column := range store.Columns() {
+		var after []string
+		resealed, pages := 0, 0
+		for {
+			page, err := store.Reseal(t.Context(), column, after, 2)
+			if err != nil || page.Left != 0 || len(page.Unreadable) != 0 {
+				t.Fatalf("%s: Reseal past %v = %+v, %v", column, after, page, err)
+			}
+			resealed += page.Resealed
+			if pages++; pages > rows {
+				t.Fatalf("%s: the pages do not end", column)
+			}
+			if page.Next == nil {
+				break
+			}
+			after = page.Next
+		}
+		if resealed != rows || pages != 3 {
+			t.Errorf("%s: %d values in %d pages, want %d in 3", column, resealed, pages, rows)
+		}
+	}
+	if n := e.underKey(t, 1); n != 0 {
+		t.Errorf("%d values are under the old key", n)
+	}
+	if diff := cmp.Diff(before, e.plaintexts(t, e.rings.after)); diff != "" {
+		t.Errorf("values changed (-before +after):\n%s", diff)
+	}
+}
+
+// TestReencryptManyRows runs the command over more rows than one page of it holds.
+func TestReencryptManyRows(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	const rows = 2*ops.ResealBatch + 1
+	for range rows {
+		e.someone(t)
+	}
+	got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2)
+	if err != nil || got.Columns["accounts.display_name"] != rows || got.Columns["identifiers.value"] != rows {
+		t.Errorf("Reencrypt = %+v, %v; want %d names and identifiers", got, err, rows)
+	}
+	if n := e.underKey(t, 1); n != 0 {
+		t.Errorf("%d values are under the old key", n)
+	}
+}
+
+// TestReencryptKeyNotActive runs with a keyring that has not got the new key active yet: it must not
+// move a value back to the old key, nor report that nothing is left to move.
+func TestReencryptKeyNotActive(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	e.fill(t)
+	if _, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2); err != nil {
+		t.Fatal(err)
+	}
+	before := e.ciphertexts(t)
+	got, err := newReencrypt(t, e, e.rings.prepared).Reencrypt(t.Context(), "alice", 2)
+	if !errors.Is(err, ops.ErrKeyNotActive) || got.Resealed != 0 {
+		t.Errorf("Reencrypt = %+v, %v; want ErrKeyNotActive", got, err)
+	}
+	if diff := cmp.Diff(before, e.ciphertexts(t)); diff != "" {
+		t.Error("a refused run rewrote values")
+	}
+	a := e.lastAudit(t, "crypto.reencrypt", app.OutcomeFailure)
+	if a.Details["reason"] != "key not active" || a.Details["key_id"] != 2.0 || a.Details["active_key_id"] != 1.0 {
+		t.Errorf("audit = %+v", a)
 	}
 }
 
@@ -265,7 +344,7 @@ func TestReencryptInterrupted(t *testing.T) {
 		if n == 8 {
 			cancel()
 		}
-	}}).Reencrypt(ctx, "alice")
+	}}).Reencrypt(ctx, "alice", 2)
 	if !errors.Is(err, context.Canceled) || got.Resealed == 0 || got.Resealed == len(before) {
 		t.Fatalf("Reencrypt = %+v, %v; want it cancelled part of the way", got, err)
 	}
@@ -275,7 +354,7 @@ func TestReencryptInterrupted(t *testing.T) {
 	if diff := cmp.Diff(before, e.plaintexts(t, e.rings.during)); diff != "" {
 		t.Errorf("values changed (-before +after):\n%s", diff)
 	}
-	second, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice")
+	second, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2)
 	if err != nil || second.Resealed != len(before)-got.Resealed || e.underKey(t, 1) != 0 {
 		t.Errorf("second run = %+v, %v; want the other %d", second, err, len(before)-got.Resealed)
 	}
@@ -328,7 +407,7 @@ func TestReencryptLockedRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newReencrypt(t, e, e.rings.during)
-	if got, err := r.Reencrypt(t.Context(), "alice"); !errors.Is(err, ops.ErrStillSealing) || got.Resealed != 3 {
+	if got, err := r.Reencrypt(t.Context(), "alice", 2); !errors.Is(err, ops.ErrStillSealing) || got.Resealed != 3 {
 		t.Fatalf("Reencrypt = %+v, %v; want all but the locked row and ErrStillSealing", got, err)
 	}
 	if a := e.lastAudit(t, "crypto.reencrypt", app.OutcomeFailure); a.Details["reason"] != "values left under another key" {
@@ -337,7 +416,7 @@ func TestReencryptLockedRow(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.Reencrypt(t.Context(), "alice"); err != nil || got.Resealed != 1 {
+	if got, err := r.Reencrypt(t.Context(), "alice", 2); err != nil || got.Resealed != 1 {
 		t.Errorf("once unlocked: Reencrypt = %+v, %v; want the one row", got, err)
 	}
 }
@@ -349,7 +428,7 @@ func TestReencryptUnreadable(t *testing.T) {
 	// Moved from another row, so it does not open here (T-35).
 	e.exec(t, "UPDATE accounts SET display_name = (SELECT display_name FROM accounts WHERE id = ?) WHERE id = ?", good, bad)
 	e.exec(t, "INSERT INTO idempotency_keys (caller, key, request_hash, response, created_at) VALUES ('mesh:secret-caller', 'secret-key', '', '\\x0100', now())")
-	got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice")
+	got, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2)
 	if !errors.Is(err, ops.ErrUnreadable) || got.Resealed != 3 {
 		t.Fatalf("Reencrypt = %+v, %v; want the readable values and ErrUnreadable", got, err)
 	}
@@ -415,7 +494,7 @@ func TestReencryptLive(t *testing.T) {
 
 	was := versions()
 	names, writes := beside(e.withKeys(e.rings.during, e.oldIndex), func() {
-		if _, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice"); err != nil {
+		if _, err := newReencrypt(t, e, e.rings.during).Reencrypt(t.Context(), "alice", 2); err != nil {
 			t.Errorf("Reencrypt beside reloaded replicas: %v", err)
 		}
 	})
@@ -433,7 +512,7 @@ func TestReencryptLive(t *testing.T) {
 	}
 	was = versions()
 	names, writes = beside(old, func() {
-		if _, err := newReencryptWait(t, e, e.rings.during, 200*time.Millisecond).Reencrypt(t.Context(), "alice"); !errors.Is(err, ops.ErrStillSealing) {
+		if _, err := newReencryptWait(t, e, e.rings.during, 200*time.Millisecond).Reencrypt(t.Context(), "alice", 2); !errors.Is(err, ops.ErrStillSealing) {
 			t.Errorf("Reencrypt beside a replica on the old key = %v, want ErrStillSealing", err)
 		}
 	})

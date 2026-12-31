@@ -119,6 +119,9 @@ var ErrAccountNotDeleted = errors.New("the account is not deleted: close it firs
 // ErasedAccount counts the rows an erasure replaced, deleted and cleared.
 type ErasedAccount struct {
 	Identifiers, Flows, Challenges, Sessions, Throttles, Messages, AuditRows int
+	// Credentials are the password, the TOTP factor and the recovery codes, which only an account
+	// that expired while pending still has.
+	Credentials int
 	// Unsent are those of Messages that had not been sent.
 	Unsent int
 }
