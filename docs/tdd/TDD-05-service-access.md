@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
-| Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-13, D-14, I-9 |
+| Version | 0.6 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 0.27: D-13, D-14, I-9 |
 | Owner | Arafat Hasan |
 
 How backend services authenticate to auth1, how scopes are enforced, how idempotency works, and the
@@ -53,8 +53,8 @@ They run in this order:
    outlives clock skew between replicas. No row inserted means a replay.
 
 **Client keys.** Each client has exactly one of `jwks_file` and `jwks_uri`. A key is used when it
-has a `kid`, its `use` is absent or `sig`, it is RSA of at least 2048 bits (`RS256`) or P-256
-(`ES256`), and its `alg`, if given, matches; another key is skipped, and a warning names its `kid`.
+has a `kid`, its `use` is absent or `sig`, it is P-256 (`ES256`) or RSA of at least 3072 bits
+(`RS256`), and its `alg`, if given, matches; another key is skipped, and a warning names its `kid`.
 A set over 64 KiB, that is not a JWKS, with no usable key, or with a `kid` repeated among the keys
 that parse, is refused.
 - **`jwks_file`** is read at start-up (`config check` and `serve` refuse a bad one) and re-read

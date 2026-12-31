@@ -13,8 +13,8 @@ deployment. `config check` and `serve` parse them as they would real keys.
 generated for this repository. It is a public development key, for the example and the tests
 only; never use it anywhere else.
 
-`secrets/signing/` holds the signing keyring (WP-12): an RS256 key, `active`, and an ES256
-key, `next`, generated for this repository. They too are public development keys, for the
+`secrets/signing/` holds the signing keyring (WP-12): an ES256 key, `active`, and an RS256
+key, `next`, to show both, generated for this repository. They too are public development keys, for the
 example and the tests only; never use them anywhere else.
 
 `secrets/mac/device.key` holds the device-cookie MAC key (WP-52, TDD-07 §4), a public

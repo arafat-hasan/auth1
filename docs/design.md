@@ -4,8 +4,8 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.26 (design of auth1 1.0) |
-| Date | 2026-12-31 |
+| Version | 0.27 (design of auth1 1.0) |
+| Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
 | Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.21 |
@@ -579,7 +579,9 @@ rotates the token.
 - **Accepted residual risk:** an access token stays valid at relying services for up to 15 minutes after its session is revoked. A relying service that needs immediacy introspects.
 
 **Signing keys.** A keyring loaded from a mounted secret. Each key has a `kid` (its RFC 7638
-thumbprint), an algorithm (`RS256` by default, 2048 or 3072 bits; `ES256` allowed), and a state:
+thumbprint), an algorithm and a state. The algorithm is `ES256`, or `RS256` with at least 3072 bits for
+a deployment with a relying service that cannot verify `ES256`. The same two are taken from service
+clients (D-13).
 
 | State | In the JWKS | Signs |
 |---|---|---|
@@ -607,6 +609,7 @@ caller: the caller decides which audiences its routes accept.
 | Opaque refresh tokens, hashed, rotated and chained per session | JWT refresh tokens with blacklists in Redis (today's code) | An opaque token carries nothing to leak; revocation is a row, not a blacklist Redis can lose; reuse detection needs the chain |
 | Returning the stored successor inside the grace window | Issuing a second successor | Two live successors would fork the chain |
 | A keyring with `next`, `active`, `retired` | One key from a file (today's code) | Rotation without a gap in which relying services meet an unknown `kid` |
+| `ES256` as the default | `RS256`, from 2048 bits (the default until 0.27) | Common libraries and gateways verify both. `RS256` is RSASSA-PKCS1-v1_5, which OWASP ASVS 5.0 no longer approves, and 2048 bits give 112 bits of security; `ES256` gives 128, with shorter tokens. No attack on either is known, so `RS256` stays for those that need it |
 | Access tokens without personal data | The email in every token (today's code) | Tokens are cached by browsers and logged by proxies |
 
 *Detail: TDD-04.*
@@ -1275,3 +1278,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.24 | 2026-12-31 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |
 | 0.25 | 2026-12-31 | §14: an invalid field or pepper keyring has an alert, as an invalid signing keyring has; before, §13 promised one and §14 named the signing keyring alone |
 | 0.26 | 2026-12-31 | D-12: every answer carries the response headers that keep a browser from sniffing, rendering, framing or storing it; `Strict-Transport-Security` is the proxy's. Before, neither was said, and answers had only `Cache-Control`, where they held a secret or a state. §12: a recovery code is found by its keyed MAC, not compared in constant time |
+| 0.27 | 2027-01-01 | D-12: signing keys are `ES256` by default, and RSA keys, of auth1 and of service clients, have at least 3072 bits. Before, the default was `RS256`, from 2048 bits |

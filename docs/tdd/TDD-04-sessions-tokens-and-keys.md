@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
-| Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.26: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
+| Version | 0.7 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 0.27: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
 | Owner | Arafat Hasan |
 
 Access tokens, sessions, refresh rotation, browser transport, the signing keyring, the JWKS,
@@ -142,10 +142,10 @@ auth1 never sends `Strict-Transport-Security`: the proxy does (TDD-08 §8).
 
 ```yaml
 keys:
-  - alg: RS256
+  - alg: ES256
     state: retired
     private_key_file: /secrets/signing/k1.pem
-  - alg: RS256
+  - alg: ES256
     state: active
     private_key_file: /secrets/signing/k2.pem
   - alg: ES256
@@ -157,7 +157,7 @@ keys:
 and the entry). The file is one YAML document with no unknown field, and:
 - exactly one `active` key;
 - `alg` is `RS256` or `ES256`, and `state` is `next`, `active` or `retired`;
-- RSA keys of at least 2048 bits for `RS256`; P-256 for `ES256`;
+- P-256 for `ES256`; RSA keys of at least 3072 bits for `RS256`. A `retired` key is held to it too;
 - no duplicate keys (the same thumbprint twice).
 
 `private_key_file` is resolved against the keyring file's directory when it is not absolute. The
@@ -194,7 +194,9 @@ order. Response headers:
 
 ### 5.3 Rotation
 
-The operator procedure is in TDD-08 §6. `auth1 keys force-activate <kid>` sets
+The operator procedure is in TDD-08 §6. A rotation may change the algorithm. Relying services often accept a
+fixed list of algorithms, and publishing the key does not change that list: each must accept the new one
+before the key is `active`. `auth1 keys force-activate <kid>` sets
 `first_published_at = now() - min_publish_before_use` for that key, so it can sign at once. It is
 audited, and it is the only way to skip the wait (I-14). The key must be `active` or `next` in the
 keyring file the command reads; it need not have been published by a replica yet. The command never

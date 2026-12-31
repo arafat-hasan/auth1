@@ -19,11 +19,11 @@ var (
 	rsaKeys = sync.OnceValue(func() []*rsa.PrivateKey {
 		out := make([]*rsa.PrivateKey, 3)
 		for i := range out {
-			out[i] = mustRSA(2048)
+			out[i] = mustRSA(minRSABits)
 		}
 		return out
 	})
-	rsa1024 = sync.OnceValue(func() *rsa.PrivateKey { return mustRSA(1024) })
+	rsa2048 = sync.OnceValue(func() *rsa.PrivateKey { return mustRSA(2048) })
 	ecKeys  = sync.OnceValue(func() []*ecdsa.PrivateKey {
 		return []*ecdsa.PrivateKey{mustEC(elliptic.P256()), mustEC(elliptic.P256())}
 	})

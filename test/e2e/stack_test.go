@@ -290,12 +290,12 @@ func (st *stack) up(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	kid, err := keyID("rs256.pem")
+	kid, err := keyID("es256.pem")
 	if err != nil {
 		return err
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO signing_keys (kid, alg, first_published_at)
-		VALUES ($1, 'RS256', now() - interval '1 hour') ON CONFLICT DO NOTHING`, kid); err != nil {
+		VALUES ($1, 'ES256', now() - interval '1 hour') ON CONFLICT DO NOTHING`, kid); err != nil {
 		return err
 	}
 	_, err = st.compose(ctx, "up", "--no-build", "--detach", "--wait")

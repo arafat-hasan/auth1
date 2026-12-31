@@ -48,7 +48,7 @@ Do nothing: it clears within 30 s of `WAIT` becoming `over`. If `Auth1NoSigningK
 2. Correct what the log names, or put the last keyring back
    ([how](README.md#change-a-secret-or-the-configuration)). The usual causes: not exactly one `active`
    key; a PEM file named in the keyring and missing from the Secret; the same key twice; an RSA key
-   under 2048 bits.
+   under 3072 bits.
 3. The replicas read it again by themselves. Go to [Verify](#verify).
 
 ### `Auth1NoSigningKey`
@@ -74,17 +74,21 @@ the Secret `auth1-signing` ([how](README.md#change-a-secret-or-the-configuration
 1. Make the new key, and keep the file private. Its name must be new in the Secret.
 
    ```bash
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-new.pem
+   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signing-new.pem
    ```
+
+   For a deployment on `RS256` (SDD D-12) use `-algorithm RSA -pkeyopt rsa_keygen_bits:3072`, and `alg: RS256`
+   below. **To change the algorithm**, first make sure that every service that checks tokens accepts the new
+   one: many have a fixed list, and refuse every token once the key is `active`.
 
 2. Add the PEM to the Secret, and the key to `keyring.yaml` as `next`. Change nothing else.
 
    ```yaml
    keys:
-     - alg: RS256
+     - alg: ES256
        state: active
        private_key_file: signing-old.pem
-     - alg: RS256
+     - alg: ES256
        state: next
        private_key_file: signing-new.pem
    ```

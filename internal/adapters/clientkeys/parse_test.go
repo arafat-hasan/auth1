@@ -6,9 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
-	"math/big"
 	"strings"
 	"testing"
 
@@ -19,8 +17,8 @@ import (
 
 // Keys made once: generating RSA keys is slow.
 var (
-	rsa2048, _ = rsa.GenerateKey(rand.Reader, 2048)
-	rsa1024, _ = rsa.GenerateKey(rand.Reader, 1024) //nolint:gosec // a key Parse must skip
+	rsa3072, _ = rsa.GenerateKey(rand.Reader, 3072)
+	rsa2048, _ = rsa.GenerateKey(rand.Reader, 2048) //nolint:gosec // a key Parse must skip
 	p256, _    = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	p384, _    = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 )
@@ -47,18 +45,10 @@ func jwkOf(t testing.TB, key any, params map[string]any) json.RawMessage {
 	return b
 }
 
-// shortRSA is a 1024-bit RSA JWK, written by hand: jwx refuses to build one.
+// shortRSA is a 2048-bit RSA key, which a client may not sign with.
 func shortRSA(t testing.TB) json.RawMessage {
 	t.Helper()
-	b, err := json.Marshal(map[string]string{
-		"kty": "RSA", "kid": "short",
-		"n": base64.RawURLEncoding.EncodeToString(rsa1024.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(rsa1024.E)).Bytes()),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+	return jwkOf(t, rsa2048.Public(), map[string]any{"kid": "short"})
 }
 
 // set returns a JWKS of keys.
@@ -74,7 +64,7 @@ func set(t testing.TB, keys ...json.RawMessage) []byte {
 func TestParse(t *testing.T) {
 	t.Parallel()
 	good := func(t testing.TB) json.RawMessage {
-		return jwkOf(t, rsa2048.Public(), map[string]any{"kid": "good", "alg": "RS256", "use": "sig"})
+		return jwkOf(t, rsa3072.Public(), map[string]any{"kid": "good", "alg": "RS256", "use": "sig"})
 	}
 	tests := []struct {
 		name    string
@@ -83,12 +73,12 @@ func TestParse(t *testing.T) {
 		skipped int
 		wantErr bool
 	}{
-		{name: "RSA 2048", data: func(t testing.TB) []byte { return set(t, good(t)) }, want: map[string]string{"good": "RS256"}},
+		{name: "RSA 3072", data: func(t testing.TB) []byte { return set(t, good(t)) }, want: map[string]string{"good": "RS256"}},
 		{name: "P-256 without alg or use", data: func(t testing.TB) []byte {
 			return set(t, jwkOf(t, p256.Public(), map[string]any{"kid": "ec"}))
 		}, want: map[string]string{"ec": "ES256"}},
 		{name: "private key published as public", data: func(t testing.TB) []byte {
-			return set(t, jwkOf(t, rsa2048, map[string]any{"kid": "priv"}))
+			return set(t, jwkOf(t, rsa3072, map[string]any{"kid": "priv"}))
 		}, want: map[string]string{"priv": "RS256"}},
 		{name: "unusable keys skipped", data: func(t testing.TB) []byte {
 			return set(t, good(t),
@@ -96,7 +86,7 @@ func TestParse(t *testing.T) {
 				jwkOf(t, p256.Public(), map[string]any{"kid": "enc", "use": "enc"}),
 				shortRSA(t),
 				jwkOf(t, p384.Public(), map[string]any{"kid": "p384"}),
-				jwkOf(t, rsa2048.Public(), map[string]any{"kid": "mismatch", "alg": "ES256"}),
+				jwkOf(t, rsa3072.Public(), map[string]any{"kid": "mismatch", "alg": "ES256"}),
 				jwkOf(t, p256.Public(), map[string]any{"kid": "rs384", "alg": "RS384"}),
 				jwkOf(t, []byte("0123456789abcdef0123456789abcdef"), map[string]any{"kid": "oct"}),
 				json.RawMessage(`{"kty":"OKP","crv":"X25519","kid":"x","x":"AAAA"}`),
@@ -152,7 +142,7 @@ func TestParse(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	f.Add(set(f, jwkOf(f, rsa2048.Public(), map[string]any{"kid": "a"})))
+	f.Add(set(f, jwkOf(f, rsa3072.Public(), map[string]any{"kid": "a"})))
 	f.Add(set(f, jwkOf(f, p256.Public(), map[string]any{"kid": "b", "alg": "ES256"})))
 	f.Add([]byte(`{"keys":[{"kty":"EC","crv":"P-256","kid":"c","x":"","y":""}]}`))
 	f.Add([]byte(`{"keys":null}`))
@@ -170,7 +160,7 @@ func FuzzParse(f *testing.F) {
 			}
 			switch k := pk.Key.(type) {
 			case *rsa.PublicKey:
-				if pk.Alg != "RS256" || k.N.BitLen() < 2048 {
+				if pk.Alg != "RS256" || k.N.BitLen() < 3072 {
 					t.Fatalf("RSA key %s: alg %s, %d bits", kid, pk.Alg, k.N.BitLen())
 				}
 			case *ecdsa.PublicKey:
@@ -184,4 +174,4 @@ func FuzzParse(f *testing.F) {
 	})
 }
 
-var _ crypto.PublicKey = rsa2048.Public()
+var _ crypto.PublicKey = rsa3072.Public()

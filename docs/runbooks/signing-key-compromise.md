@@ -56,11 +56,13 @@ A key that is `next` and has never signed is dangerous too: it is already in the
 **Disruptive from step 3 on.** Do the steps in this order, without waiting between them other than
 where it says so.
 
-1. Make a new key:
+1. Make a new key, of the leaked key's algorithm, which every service accepts:
 
    ```bash
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-new.pem
+   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signing-new.pem
    ```
+
+   For `RS256`: `-algorithm RSA -pkeyopt rsa_keygen_bits:3072`, and `alg: RS256` below.
 
 2. In the Secret `auth1-signing`, add its PEM and make it `active`; set the leaked key to `retired`
    ([how](README.md#change-a-secret-or-the-configuration)). Keep the leaked key in the file for this
@@ -68,10 +70,10 @@ where it says so.
 
    ```yaml
    keys:
-     - alg: RS256
+     - alg: ES256
        state: retired
        private_key_file: signing-leaked.pem
-     - alg: RS256
+     - alg: ES256
        state: active
        private_key_file: signing-new.pem
    ```
