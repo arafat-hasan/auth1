@@ -53,8 +53,8 @@ type Options struct {
 	Dev func(chi.Router)
 }
 
-// NewRouter returns the API router. Every request passes request id, client IP, trace, access log,
-// recover and body limit, in that order, so the middleware also covers the probes and the 404s;
+// NewRouter returns the API router. Every request passes request id, security headers, client IP,
+// trace, access log, recover and body limit, in that order, so the middleware also covers the probes and the 404s;
 // the Routes and the 404s then pass APIMiddleware. /livez, /readyz and the Dev routes sit at the root; Routes
 // are mounted under BasePath. An unknown path or an unsupported method answers 404 NOT_FOUND
 // (SDD §10).
@@ -66,6 +66,7 @@ func NewRouter(o Options) http.Handler {
 	r := chi.NewRouter()
 	r.Use(
 		requestid.Middleware,
+		middleware.SecurityHeaders,
 		ips.Middleware,
 		middleware.Trace(o.TracerProvider, o.Propagator),
 		middleware.AccessLog(o.Logger, o.RequestDuration),

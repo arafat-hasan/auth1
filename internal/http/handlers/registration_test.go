@@ -177,6 +177,37 @@ func TestStartRegistrationHandler(t *testing.T) {
 	}
 }
 
+func TestStartRegistrationDisplayName(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		value  string
+		status int
+	}{
+		"empty":    {"", http.StatusUnprocessableEntity},
+		"over 100": {strings.Repeat("é", 101), http.StatusUnprocessableEntity},
+		"100":      {strings.Repeat("é", 100), http.StatusCreated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reg := &fakeRegistration{started: app.RegistrationStarted{
+				FlowID: testFlow, Handle: flow.Secret(testHandle), PendingTypes: []string{"email"}, ExpiresAt: time.Now(),
+			}}
+			req := httptest.NewRequest(http.MethodPost, "/v1/registrations",
+				strings.NewReader(strings.Replace(registrationBody, `"Someone"`, `"`+tt.value+`"`, 1)))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			regRouter(t, reg).ServeHTTP(rec, req) // not checked against the contract, which the request breaks
+			if rec.Code != tt.status {
+				t.Fatalf("status %d; want %d: %s", rec.Code, tt.status, rec.Body)
+			}
+			if tt.status != http.StatusCreated &&
+				(reg.start.ClientID != "" || !strings.Contains(rec.Body.String(), `"field":"display_name"`)) {
+				t.Errorf("command %+v, answer %s; want a refusal naming display_name", reg.start, rec.Body)
+			}
+		})
+	}
+}
+
 func TestVerifyRegistrationCodeHandler(t *testing.T) {
 	t.Parallel()
 	reg := &fakeRegistration{progress: app.RegistrationProgress{PendingTypes: []string{}}}

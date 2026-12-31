@@ -1,0 +1,95 @@
+# auth1's configuration in the ZAP scan (TDD-08 §9): development only, for the scanned stack alone.
+# The scan sends thousands of requests from one address, so every limit that would refuse them before
+# a handler is raised here. What a limit does is tested elsewhere (T-9…, cmd/auth1/limits_test.go).
+app:
+  environment: development
+http:
+  issuer: http://localhost:8080
+  trusted_proxies: &docker [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+tokens:
+  access_ttl: 4h # the scan sends one token per account from start to end
+clients:
+  - id: web
+    audience: example-web
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: true
+    refresh_transport: cookie
+    origins: [http://localhost:3000]
+    link_base_url: http://localhost:3000/account
+  - id: native
+    audience: example-native
+    allowed_roles: [user, admin]
+    default_roles: [user]
+    first_factors: [password, otp]
+    otp_channel: sms
+    self_registration: true
+    refresh_transport: body
+    link_base_url: http://localhost:3000/account
+  - id: secure
+    audience: example-secure
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    mfa: required
+    self_registration: true
+    refresh_transport: body
+    link_base_url: http://localhost:3000/account
+identifiers:
+  email: { required: true, verify: email_code, sign_in: true }
+  phone: { required: false, verify: sms_otp, sign_in: true, calling_codes: ["44"] }
+passwords:
+  argon2: { memory: 19MiB, iterations: 2, max_concurrent: 4, queue_timeout: 20s }
+mfa:
+  totp: { issuer: Example }
+  attempts_per_flow: 100000
+  sign_in_flow_ttl: 4h
+  replacement_flow_ttl: 4h
+otp: { ttl: 4h, max_attempts: 100000, cooldown: 1ms, resend_after: 1ms, max_sends_per_hour: 100000 }
+links: { reset_ttl: 4h }
+flows: { phone_change_ttl: 4h }
+delivery:
+  adapter: notification
+  notification:
+    request_url: http://notification:8025/v1/requests
+service_auth:
+  mode: both
+  mesh:
+    trusted_sidecar_cidrs: *docker
+  client_credentials:
+    clients:
+      - id: zap
+        jwks_file: /etc/zap/jwks.json # written by "zap prepare"
+  callers:
+    - identity: zap
+      scopes: [tokens:introspect]
+    - identity: spiffe://cluster.local/ns/example/sa/notification
+      scopes: [delivery:resolve]
+    - identity: spiffe://cluster.local/ns/example/sa/support
+      scopes:
+        - tokens:introspect
+        - directory:read
+        - directory:read:identifiers
+        - accounts:status:write
+        - accounts:roles:write
+        - accounts:identifiers:write
+        - accounts:mfa:reset
+        - accounts:delete
+        - accounts:invite
+        - delivery:resolve
+rate_limits:
+  global_ip: { limit: 10000000, window: 1h }
+  sign_in_ip: { limit: 10000000, window: 1h }
+  registration_ip: { limit: 10000000, window: 1h }
+  reset_ip: { limit: 10000000, window: 1h }
+  reset_account: { limit: 10000000, window: 1h }
+  send_ip: { limit: 10000000, window: 1h }
+  verify_ip: { limit: 10000000, window: 1h }
+  resume_ip: { limit: 10000000, window: 1h }
+  token_client: { limit: 10000000, window: 1h }
+  factor_failures: { limit: 10000000, window: 1h }
+  sign_in_failures: { threshold: 10000000, first_delay: 1s, max_delay: 1s }
+  sms_budget_per_hour: 10000000
+database: { dsn_file: /etc/auth1/dsn }
+amqp:     { url_file: /etc/auth1/amqp-url }

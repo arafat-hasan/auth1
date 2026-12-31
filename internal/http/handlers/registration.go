@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/arafat-hasan/auth1/internal/app"
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
@@ -27,6 +28,12 @@ func (a *API) StartRegistration(ctx context.Context, req gen.StartRegistrationRe
 		return nil, gen.ErrNotImplemented
 	}
 	b := req.Body
+	switch {
+	case b.DisplayName == "":
+		return nil, badField("display_name", domain.FieldRequired)
+	case !validDisplayName(b.DisplayName):
+		return nil, badField("display_name", domain.FieldNotAllowed)
+	}
 	s, err := a.registration.Start(ctx, app.StartRegistration{
 		ClientID: b.ClientId, DisplayName: b.DisplayName, Locale: b.Locale, Identifiers: b.Identifiers,
 		Password: flow.Secret(b.Password), Origin: browser.Origin(ctx), IP: clientip.From(ctx),

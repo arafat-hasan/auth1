@@ -1,0 +1,36 @@
+name: ZAP
+
+# The ZAP scan of the running stack, with every operation of the contract (TDD-08 §9, §10). It takes a
+# few minutes, so it runs whole on every pull request.
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: ZAP scan
+        env:
+          ZAP_REPORT_DIR: logs/zap
+        run: make zap
+
+      # Test data and public development keys only, of a stack that is gone.
+      - name: Reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zap-reports
+          path: logs/zap
+          if-no-files-found: warn

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.13 |
+| Version | 0.14 |
 | Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.25: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.26: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -66,6 +66,8 @@ internal/
   ops/                     operator commands
 test/e2e/                  the acceptance cases of SDD §15, against the built image and the local stack
 test/deploy/               what deploy/k8s must agree on with the configuration, and docs/runbooks with the code
+test/security/             the form of docs/security: the ASVS checklist and the threat review
+test/zap/                  the ZAP scan of the running stack: what it is given, and what passes
 deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
                            recording and alert rules (prometheus)
 ```
@@ -523,6 +525,10 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 - **First deployment:** on a new database no signing key may sign until it has been published for
   `keys.min_publish_before_use` (TDD-04 §5.2), and no replica is ready until then, so a
   Deployment's `progressDeadlineSeconds` is above that wait.
+- **TLS:** auth1 serves plain HTTP. The proxy in front ends TLS (1.2 or later), redirects no API
+  request from HTTP to HTTPS but refuses it, and sets `Strict-Transport-Security` with a `max-age` of
+  at least one year on the public host. Whether it covers the subdomains is the host's decision. The
+  other response headers are auth1's (TDD-04 §4.3).
 - **Environment:** Kubernetes' service links are off (`enableServiceLinks: false`). For a Service
   named `auth1` they would add variables such as `AUTH1_PORT`, which auth1 reads as overrides (§3)
   and refuses.
@@ -540,7 +546,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 | Contract | `oasdiff`, the AsyncAPI CLI | Breaking changes; event examples valid |
 | End to end | The built image in the stack of `deploy/compose` (PostgreSQL, Redis, RabbitMQ, a fake notification service), driven over HTTP from outside; `make e2e` | SDD §15 acceptance cases |
 | Load | k6 | Sign-in and refresh throughput; Argon2id tuning (SDD O-3) |
-| Security | `govulncheck`; a ZAP baseline scan in CI against the e2e stack | Dependency and HTTP hygiene |
+| Security | `govulncheck`; ZAP, active and signed in, over every operation of the contract; `make zap` | Dependency and HTTP hygiene |
 
 Every invariant (SDD §11) has at least one test that would fail if its enforcement were removed.
 
@@ -549,6 +555,17 @@ runs with the unit tests, reads the table and fails when a case has no test, a t
 test is empty or can be skipped. The suite's files have the build tag `e2e`; CI vets and lints them with
 it. The tests use SQL only to set a case up (an expiry made past, a row copied) and to read what no API
 shows; the binary has no hook for them.
+
+A ZAP baseline scan spiders links, and a JSON API has none, so ZAP is given the contract with live values
+as examples (`test/zap`). The scan fails unless every operation succeeded once and was then attacked past
+the rate limits and the credential checks, on an alert of Low risk or above that `test/zap/rules.yaml`
+does not ignore with a reason, on an error or a panic in auth1's log, when auth1 did not live through it,
+and when one of ZAP's active rules did not complete. That file also names, with the reason, an operation
+that can succeed only once and so is not attacked (sign-out). The per-IP limits are raised in the scanned stack's
+configuration alone.
+
+`docs/security` has the review against OWASP ASVS 5.0 Level 2 and the threat model of SDD §12, and how to
+repeat it. `test/security` checks its form: every requirement once, with a status and its evidence.
 
 ## 10. CI
 
@@ -564,8 +581,9 @@ On every pull request:
   Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
 - the whole e2e suite, in a workflow of its own that can also be started by hand; a failure keeps the
   containers' logs
+- the ZAP scan (§9), in a workflow of its own, which keeps ZAP's report
 
-On a release tag: the e2e suite again, the image build and an SBOM.
+On a release tag: the e2e suite and the ZAP scan again, the image build and an SBOM.
 
 ## 11. To be detailed
 

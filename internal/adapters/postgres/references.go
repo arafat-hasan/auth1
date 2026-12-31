@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,6 +39,9 @@ func NewDeliveryReferences(db *bun.DB, fc app.FieldCrypto, logger *slog.Logger) 
 // id, never its body.
 func (r *DeliveryReferences) Request(ctx context.Context, requestID string) (app.DeliveryRow, bool, error) {
 	const op = "find delivery request"
+	if strings.Contains(requestID, "\x00") {
+		return app.DeliveryRow{}, false, nil // no text in PostgreSQL holds one
+	}
 	var (
 		id      uuid.UUID
 		subject uuid.NullUUID
