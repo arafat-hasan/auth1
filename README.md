@@ -14,6 +14,7 @@ everything that differs between products is configuration.
 | Document | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | Software Design Description (SDD): needs, decisions and their reasons, architecture, state models, threat model |
+| [docs/runbooks/](docs/runbooks/README.md) | Runbooks: what to do when an alert fires, and planned operations such as key rotation and restore |
 | [docs/tdd/](docs/tdd/) | Technical Design Documents TDD-01…08: schema, flows, credentials and MFA, tokens and keys, service access, events and delivery, abuse protection, operations |
 | [api/openapi.yaml](api/openapi.yaml) | HTTP contract (OpenAPI 3.1) |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | Lifecycle events (AsyncAPI 3.0, CloudEvents 1.0) |
