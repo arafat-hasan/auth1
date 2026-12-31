@@ -16,8 +16,8 @@ it is no independent audit and no penetration test.
 
 | Status | Level 1 | Level 2 | Both |
 |---|---|---|---|
-| Met | 46 | 96 | 142 |
-| Not met | 3 | 12 | 15 |
+| Met | 46 | 97 | 143 |
+| Not met | 3 | 11 | 14 |
 | Not applicable | 13 | 53 | 66 |
 | Duty | 8 | 22 | 30 |
 
@@ -48,7 +48,7 @@ and its impact:
 | [#148](https://github.com/arafat-hasan/auth1/issues/148) | `sslmode=require` is accepted in production | Medium | Fixed |
 | [#149](https://github.com/arafat-hasan/auth1/issues/149) | An empty or short password deny-list is accepted without a word | Medium | Fixed: warned of |
 | [#158](https://github.com/arafat-hasan/auth1/issues/158) | No time limits for updating vulnerable dependencies | Medium | Fixed |
-| [#147](https://github.com/arafat-hasan/auth1/issues/147) | Redis cannot use TLS, and traces may go over http | Low | Open |
+| [#147](https://github.com/arafat-hasan/auth1/issues/147) | Redis cannot use TLS, and traces may go over http | Low | Fixed |
 | [#150](https://github.com/arafat-hasan/auth1/issues/150) | The default signing algorithm is RS256, with 2048-bit keys allowed | Low | Fixed: RS256 is still allowed |
 | [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Open |
 | [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending other sessions does not ask for a factor again | Low | Open |

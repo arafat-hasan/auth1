@@ -659,8 +659,18 @@ func TestValidateRules(t *testing.T) {
 			want: []string{"telemetry.otlp_endpoint"}},
 		{name: "otlp endpoint with a fragment", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "http://c:4318#f" },
 			want: []string{"telemetry.otlp_endpoint"}},
-		{name: "otlp endpoint with a path", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "http://c:4318/otel/" }},
-		{name: "http otlp endpoint", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "http://collector:4318" }},
+		{name: "otlp endpoint with a path", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "https://c:4318/otel/" }},
+		{name: "http otlp endpoint", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "http://collector:4318" },
+			want: []string{"telemetry.otlp_endpoint"}, devRelaxed: true},
+		{name: "http otlp endpoint with otlp_tls verify", change: func(c *Config) {
+			c.Telemetry.OTLPEndpoint, c.Telemetry.OTLPTLS = "http://collector:4318", TLSVerify
+		}, want: []string{"telemetry.otlp_endpoint"}},
+		{name: "http otlp endpoint over a mesh", change: func(c *Config) {
+			c.Telemetry.OTLPEndpoint, c.Telemetry.OTLPTLS = "http://collector:4318", TLSMesh
+		}},
+		{name: "unknown otlp tls", change: func(c *Config) { c.Telemetry.OTLPTLS = "off" }, want: []string{"telemetry.otlp_tls"}},
+		{name: "unknown redis tls", change: func(c *Config) { c.Redis.TLS = "off" }, want: []string{"redis.tls"}},
+		{name: "redis over a mesh", change: func(c *Config) { c.Redis.TLS = TLSMesh }},
 		{name: "https otlp endpoint", change: func(c *Config) { c.Telemetry.OTLPEndpoint = "https://c.example.test:4318" }},
 		{name: "empty service name", change: func(c *Config) { c.Telemetry.ServiceName = "" },
 			want: []string{"telemetry.service_name"}},

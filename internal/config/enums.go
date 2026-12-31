@@ -87,6 +87,20 @@ const (
 	DeliveryCapture      DeliveryAdapter = "capture"
 )
 
+// LinkTLS is redis.tls and telemetry.otlp_tls: how a connection is encrypted (TDD-08 §3.1).
+type LinkTLS string
+
+// The ways to encrypt a connection. Empty is TLSVerify, but asks for no TLS in development.
+const (
+	TLSVerify LinkTLS = "verify"
+	TLSMesh   LinkTLS = "mesh" // a mesh encrypts it, so auth1 does not ask for TLS
+)
+
+// Required reports whether the connection must use TLS in env.
+func (l LinkTLS) Required(env Environment) bool {
+	return l == TLSVerify || l == "" && env != EnvDevelopment
+}
+
 // ServiceAuthMode is service_auth.mode.
 type ServiceAuthMode string
 

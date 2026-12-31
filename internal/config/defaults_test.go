@@ -160,6 +160,7 @@ func TestDefault(t *testing.T) {
 		"redis.address":       "redis:6379",
 		"redis.prefix":        "auth1:",
 		"redis.password_file": NewSecretFile(""),
+		"redis.tls":           LinkTLS(""),
 
 		"amqp.url_file": NewSecretFile("/secrets/amqp/url"),
 
@@ -171,6 +172,7 @@ func TestDefault(t *testing.T) {
 		"retention.audit_client_details":  2160 * time.Hour,
 
 		"telemetry.otlp_endpoint":  "",
+		"telemetry.otlp_tls":       LinkTLS(""),
 		"telemetry.service_name":   "auth1",
 		"telemetry.metrics_listen": ":9090",
 	}
