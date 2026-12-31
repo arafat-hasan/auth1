@@ -2,8 +2,11 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"net"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,11 +34,24 @@ func dsnFile(t *testing.T, dsn string) string {
 	return path
 }
 
+// caFile writes a certificate to a file and returns its path, for a DSN's sslrootcert.
+func caFile(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewTLSServer(nil)
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func dbConfig(path string) config.Database {
 	return config.Database{DSNFile: config.NewSecretFile(path), MaxConns: 7, AcquireTimeout: 2 * time.Second}
 }
 
-const tlsRefusal = "sslmode must be require, verify-ca or verify-full outside development"
+const tlsRefusal = "sslmode must be verify-full or verify-ca outside development"
 
 func TestOpenRefuses(t *testing.T) {
 	t.Setenv("PGSSLMODE", "")
@@ -61,6 +77,8 @@ func TestOpenRefuses(t *testing.T) {
 		{name: "sslmode disable", dsn: "postgres://u@h/x?sslmode=disable", contains: []string{tlsRefusal}},
 		{name: "sslmode allow", dsn: "postgres://u@h/x?sslmode=allow", contains: []string{tlsRefusal}},
 		{name: "sslmode prefer", dsn: "postgres://u@h/x?sslmode=prefer", contains: []string{tlsRefusal}},
+		{name: "sslmode require", dsn: "postgres://u@h/x?sslmode=require", contains: []string{tlsRefusal}},
+		{name: "sslmode require, two hosts", dsn: "postgres://u@h,i/x?sslmode=require", contains: []string{tlsRefusal}},
 		{name: "no sslmode", dsn: "postgres://u@h/x", contains: []string{tlsRefusal}},
 		{name: "keyword form, disable", dsn: "host=h user=u password=hunter2 sslmode=disable", contains: []string{tlsRefusal}, excludes: []string{"hunter2"}},
 		{name: "staging, disable", dsn: "postgres://u@h/x?sslmode=disable", env: config.EnvStaging, contains: []string{tlsRefusal}},
@@ -121,12 +139,13 @@ func TestOpenAccepts(t *testing.T) {
 		dsn  string
 		env  config.Environment
 	}{
-		{"require", "postgres://u@h/x?sslmode=require", config.EnvProduction},
+		{"require with a CA", "postgres://u@h/x?sslmode=require&sslrootcert=" + url.QueryEscape(caFile(t)), config.EnvProduction},
+		{"development, require", "postgres://u@h/x?sslmode=require", config.EnvDevelopment},
 		{"verify-full", "postgres://u@h/x?sslmode=verify-full", config.EnvProduction},
 		{"keyword form, verify-ca", "host=h user=u sslmode=verify-ca", config.EnvTest},
 		{"development, disable", "postgres://u@h/x?sslmode=disable", config.EnvDevelopment},
 		{"development, no sslmode", "postgres://u@h/x", config.EnvDevelopment},
-		{"trailing newline", "postgres://u@h/x?sslmode=require\n", config.EnvProduction},
+		{"trailing newline", "postgres://u@h/x?sslmode=verify-full\n", config.EnvProduction},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, err := postgres.Open(dbConfig(dsnFile(t, tc.dsn)), tc.env)

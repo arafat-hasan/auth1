@@ -8,7 +8,8 @@ metadata:
   name: auth1-config
   labels: { app.kubernetes.io/name: auth1 }
 data:
-  # Replace with a real list, one password per line (TDD-03 §2).
+  # Replace with a real list, one password per line: at least 3000 that the length policy allows, and the
+  # product's own words (TDD-03 §2). auth1 warns at start-up of a shorter one.
   common-passwords.txt: |
     passwordpassword
     123456789012

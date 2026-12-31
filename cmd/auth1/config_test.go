@@ -2,17 +2,38 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/arafat-hasan/auth1/internal/config"
 )
 
+// denyList writes a deny-list of n passwords that the default length policy allows and returns its path.
+func denyList(t *testing.T, n int) string {
+	t.Helper()
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "secret-%06d\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "deny.txt")
+	writeFile(t, path, b.String())
+	return path
+}
+
+// runConfigCheck runs config check on path, with a deny-list long enough not to be warned of: the
+// example's is empty.
 func runConfigCheck(t *testing.T, path string) (string, error) {
 	t.Helper()
-	cmd := newConfigCmd(func() []string { return nil })
+	environ := []string{"AUTH1_PASSWORDS_DENY_LIST_FILE=" + denyList(t, minDenyList)}
+	cmd := newConfigCmd(func() []string { return environ })
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -172,6 +193,68 @@ func TestConfigCheckDenyList(t *testing.T) {
 				t.Errorf("output holds a deny-list line:\n%s", &out)
 			}
 		})
+	}
+}
+
+// TestWarnDenyList: outside development, a list with fewer than 3000 passwords that the length policy
+// allows is warned of, with its count and no entry.
+func TestWarnDenyList(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		entries   int
+		minLength int
+		env       config.Environment
+		want      string // "" for no warning
+	}{
+		{"empty", 0, 12, config.EnvProduction, "entries=0"},
+		{"one short", 2999, 12, config.EnvStaging, "entries=2999"},
+		{"enough", 3000, 12, config.EnvProduction, ""},
+		{"enough, but all below the minimum length", 3000, 15, config.EnvProduction, "entries=0"},
+		{"empty in development", 0, 12, config.EnvDevelopment, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := config.Default()
+			cfg.App.Environment = tc.env
+			cfg.Passwords.MinLength, cfg.Passwords.DenyListFile = tc.minLength, denyList(t, tc.entries)
+			policy, problems := loadPasswordPolicy(&cfg)
+			if len(problems) != 0 {
+				t.Fatal(problems)
+			}
+			var out bytes.Buffer
+			warnDenyList(slog.New(slog.NewTextHandler(&out, nil)), &cfg, policy)
+			if tc.want == "" && out.Len() != 0 || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "secret") {
+				t.Errorf("logged %q; want %q", &out, tc.want)
+			}
+		})
+	}
+}
+
+// TestShortDenyListWarned: config check and serve both warn of the example's empty deny-list, and
+// neither refuses it. serve then stops at the example's broker URL, which is empty.
+func TestShortDenyListWarned(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	const warning = "passwords.deny_list_file has too few passwords"
+
+	cmd := newConfigCmd(func() []string { return nil })
+	var out, warned bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&warned)
+	cmd.SetArgs([]string{"check", "--config", "config.example.yaml"})
+	if err := cmd.Execute(); err != nil || out.String() != "configuration OK\n" || !strings.Contains(warned.String(), warning) {
+		t.Errorf("config check = %v, %q, want OK and a warning on stderr:\n%s", err, &out, &warned)
+	}
+
+	logs := captureStdout(t)
+	err := newTestServeCmd(serveDeps{}, &bytes.Buffer{}, nil, "--config", "config.example.yaml")(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "amqp.url_file") {
+		t.Errorf("serve = %v, want the empty broker URL refused", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logs(), warning); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("serve logged no warning:\n%s", logs())
+		}
 	}
 }
 

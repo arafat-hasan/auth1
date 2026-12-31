@@ -151,6 +151,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	slog.SetDefault(logger)
 	warnSidecars(logger, cfg.ServiceAuth.Mesh.TrustedSidecarCIDRs)
 	warnResolverCallers(logger, cfg)
+	warnDenyList(logger, cfg, policy)
 	otel.SetTextMapPropagator(tel.Propagator())
 
 	metrics := telemetry.NewMetrics(tel.MeterProvider())

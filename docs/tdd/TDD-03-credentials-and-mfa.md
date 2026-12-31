@@ -3,8 +3,8 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.4 |
-| Date | 2026-12-24 |
+| Version | 0.5 |
+| Date | 2027-01-01 |
 | SDD | [design.md](../design.md) 0.21: D-7, D-8, D-9, D-10, I-16 … I-19 |
 | Owner | Arafat Hasan |
 
@@ -83,7 +83,13 @@ Checks, in order. Each failure adds a reason to `PASSWORD_REJECTED.reasons`.
 - **Lengths** are counted on the NFKC form (§1.1), before case folding.
 - **Case folding** is full Unicode case folding (CaseFolding.txt, statuses C and F, so `ß` matches `ss`), between NFKC normalisations: `NFKC(fold(NFKC(s)))`. The password, every variant and every deny-list entry are compared in this form.
 - No composition rules, no periodic expiry, no hints.
-- **The deny-list** is a file of one password per line, loaded at start-up into a hash set; `config check` and `serve` refuse a file that is not UTF-8. A leading UTF-8 byte order mark is removed. Blank lines are skipped; a line ending (`\n` or `\r\n`) is removed and other white space is kept, since a password may hold any character. There is no comment syntax. *(guideline: start from a public list of the 100 000 most common passwords, plus product-specific words in the product's configuration repository)*.
+- **The deny-list** is a file of one password per line, loaded at start-up into a hash set; `config check` and `serve` refuse a file that is not UTF-8. A leading UTF-8 byte order mark is removed. Blank lines are skipped; a line ending (`\n` or `\r\n`) is removed and other white space is kept, since a password may hold any character. There is no comment syntax.
+- **What the file must hold** is the deployment's to supply, since auth1 ships no list and knows no product:
+  - at least the 3000 commonest passwords that the length policy allows. Most of the commonest are shorter than `min_length`, and refused already, so they do not count: filter a large public list by length;
+  - passwords known from breaches, as many as the list has;
+  - the words of the product, such as its name, its company's and its domains, in the forms people would use as a whole password. Keep that list, with its reasons, in the product's configuration repository. An entry refuses the password that equals it, not one that contains it.
+
+  Outside `development`, `serve` and `config check` warn when fewer than 3000 entries are within the length policy, naming the count and never an entry. The length of an entry is that of its comparison form, which can differ by a character or two from the password's. It is a warning and not a refusal: a short list weakens the check, and must not keep a running service from starting.
 - **Every character is accepted**, including spaces and emoji.
 
 ## 3. Second-factor verification
@@ -291,4 +297,3 @@ The session keeps its `amr` and `auth_time`; every token issued from it repeats 
 
 - The final Argon2id parameters and `max_concurrent` (SDD O-3).
 - Whether recovery codes are offered for download as a file by the client (client concern) and whether auth1 says so in the contract.
-- The deny-list's source and size.

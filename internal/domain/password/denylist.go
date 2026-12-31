@@ -58,6 +58,18 @@ func ParseDenyList(r io.Reader) (*DenyList, error) {
 // Len returns the number of distinct refused passwords.
 func (d *DenyList) Len() int { return len(d.set) }
 
+// Within returns the number of distinct refused passwords whose comparison form has from minLen to
+// maxLen code points: those that the length rules do not refuse already.
+func (d *DenyList) Within(minLen, maxLen int) int {
+	n := 0
+	for p := range d.set {
+		if l := utf8.RuneCountInString(p); l >= minLen && l <= maxLen {
+			n++
+		}
+	}
+	return n
+}
+
 // contains reports whether a password in comparison form is listed.
 func (d *DenyList) contains(folded []byte) bool {
 	_, ok := d.set[string(folded)]
