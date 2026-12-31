@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: build test lint vuln generate spec-lint spec-diff migrate \
+.PHONY: build test e2e lint vuln generate spec-lint spec-diff migrate \
 	image check-image check-compose check-k8s check-alerts compose-up compose-down
 
 build:
@@ -11,8 +11,16 @@ build:
 test:
 	go test -race -timeout 45m ./...
 
+# The acceptance suite (test/e2e, TDD-08 §9) on a stack of its own, which it removes. E2E_RUN picks
+# cases, as in make e2e E2E_RUN='^TestT(9|14)[A-Z]'. A failure leaves the containers' logs in E2E_LOGS.
+E2E_RUN ?= .
+E2E_LOGS ?= $(CURDIR)/logs/e2e
+e2e:
+	AUTH1_E2E_LOGS=$(E2E_LOGS) go test -tags e2e -count=1 -timeout 20m -v -run '$(E2E_RUN)' ./test/e2e
+
 lint:
 	go vet ./...
+	go vet -tags e2e ./test/e2e
 	golangci-lint run
 
 vuln:
