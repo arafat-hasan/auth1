@@ -3,7 +3,7 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.16 |
+| Version | 0.17 |
 | Date | 2027-01-01 |
 | SDD | [design.md](../design.md) 0.26: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
@@ -228,7 +228,7 @@ outbox:
   max_attempts: 20
   publish_timeout: 5s
 database: { dsn_file: /secrets/db/dsn, max_conns: 20, acquire_timeout: 2s }
-redis:    { address: redis:6379, prefix: "auth1:", password_file: "" }
+redis:    { address: redis:6379, prefix: "auth1:", password_file: "", tls: "" }   # tls: verify | mesh; empty: verify, outside development (§3.1)
 amqp:     { url_file: /secrets/amqp/url }
 retention:
   expired_registrations: 168h
@@ -239,6 +239,7 @@ retention:
   audit_client_details: 2160h
 telemetry:
   otlp_endpoint: ""                    # OTLP/HTTP collector base URL; empty: no trace export
+  otlp_tls: ""                         # verify | mesh; empty: verify, outside development (§3.1)
   service_name: auth1
   metrics_listen: ":9090"              # internal listener for /metrics; never behind the public edge
 ```
@@ -350,6 +351,18 @@ telemetry:
 - a `telemetry.metrics_listen` that is not `host:port` with a port from 1 to 65535, or that equals
   `http.listen`; a `telemetry.otlp_endpoint` that is not an absolute `http` or `https` URL, or that
   has a query or fragment; an empty `telemetry.service_name`. These apply in every environment.
+- a `redis.tls` or `telemetry.otlp_tls` that is not `verify`, `mesh` or empty, in every environment; and an
+  `http` `telemetry.otlp_endpoint` where `telemetry.otlp_tls` asks for TLS:
+
+| Value | The connection |
+|---|---|
+| `verify` | TLS 1.2 or later, with the certificate verified against the system roots and the host's name |
+| `mesh` | As the address says: plain to Redis, `http` or `https` to the collector. The deployment states that something else encrypts it, a mesh or a sidecar on the same host |
+| empty | `verify`; in `development`, as `mesh` |
+
+  A private authority is added to the system roots by `SSL_CERT_DIR`, the directory that holds its PEM file: the
+  image's own roots are a file, which is still read. A Redis whose certificate fails, or that speaks no TLS, does not stop auth1: the `redis` readiness check fails, and the
+  limits fail open (TDD-07 §8).
 
 ## 4. Secrets
 

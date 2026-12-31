@@ -441,6 +441,8 @@ func (v *validator) enums() {
 	oneOf(v, "mfa.totp.label", c.MFA.TOTP.Label, false, TOTPLabelEmail, TOTPLabelDisplayName, TOTPLabelNone)
 	oneOf(v, "identifier_changes.confirm_old_email", c.IdentifierChanges.ConfirmOldEmail, false, ConfirmOldRequired, ConfirmOldNotify)
 	oneOf(v, "delivery.adapter", c.Delivery.Adapter, false, DeliveryNotification, DeliveryDirect, DeliveryCapture)
+	oneOf(v, "redis.tls", c.Redis.TLS, true, TLSVerify, TLSMesh)
+	oneOf(v, "telemetry.otlp_tls", c.Telemetry.OTLPTLS, true, TLSVerify, TLSMesh)
 	// An empty mode is the production-only rule's to report.
 	oneOf(v, "service_auth.mode", c.ServiceAuth.Mode, true, ServiceAuthMesh, ServiceAuthClientCredentials, ServiceAuthBoth)
 	oneOf(v, "service_auth.mesh.source", c.ServiceAuth.Mesh.Source, false, MeshSourceHeader, MeshSourcePeerCert)
@@ -586,6 +588,8 @@ func (v *validator) telemetry() {
 		case u.RawQuery != "" || u.Fragment != "" || u.ForceQuery:
 			// The exporter appends /v1/traces to the URL, which a query or fragment would swallow.
 			v.add("telemetry.otlp_endpoint", "%q has a query or fragment; give the collector's base URL", t.OTLPEndpoint)
+		case u.Scheme == "http" && t.OTLPTLS.Required(v.c.App.Environment):
+			v.add("telemetry.otlp_endpoint", "%q must be https, unless telemetry.otlp_tls is mesh", t.OTLPEndpoint)
 		}
 	}
 	if t.ServiceName == "" {

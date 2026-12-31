@@ -23,7 +23,7 @@ auth1 needs PostgreSQL 18, Redis and RabbitMQ, which these files do not run: set
    apply it and wait for it to complete.
 4. Apply `deployment.yaml`, `service.yaml` and `pdb.yaml`.
 5. Once the pods are ready, read `/readyz` and check that `redis` and `broker` are `ok`. A pod is ready
-   without them: with a wrong Redis host no per-IP limit applies, and with a wrong broker URL the events
+   without them: with a wrong Redis host, or a Redis without TLS (`redis.tls`), no per-IP limit applies, and with a wrong broker URL the events
    wait in the outbox.
 
 On a new database the first deployment takes 15 minutes to become ready: the first signing key is

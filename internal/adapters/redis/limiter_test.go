@@ -34,7 +34,7 @@ type rig struct {
 
 func newRig(t *testing.T, addr string) *rig {
 	t.Helper()
-	client, err := redis.Open(config.Redis{Address: addr})
+	client, err := redis.Open(config.Redis{Address: addr}, config.EnvDevelopment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestOpenReadsPassword(t *testing.T) {
 	if err := os.WriteFile(path, []byte("s3cret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := redis.Open(config.Redis{Address: "localhost:6379", PasswordFile: config.NewSecretFile(path)})
+	c, err := redis.Open(config.Redis{Address: "localhost:6379", PasswordFile: config.NewSecretFile(path)}, config.EnvProduction)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestOpenReadsPassword(t *testing.T) {
 	if got := c.Options().Password; got != "s3cret" {
 		t.Errorf("password = %q, want the file's trimmed contents", got)
 	}
-	if _, err := redis.Open(config.Redis{Address: "x", PasswordFile: config.NewSecretFile(filepath.Join(t.TempDir(), "none"))}); err == nil {
+	if _, err := redis.Open(config.Redis{Address: "x", PasswordFile: config.NewSecretFile(filepath.Join(t.TempDir(), "none"))}, config.EnvProduction); err == nil {
 		t.Error("Open with a missing password file succeeded")
 	}
 }
