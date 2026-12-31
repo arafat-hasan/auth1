@@ -276,7 +276,7 @@ func (c VerifySignInOTP) LogValue() slog.Value { return slog.StringValue(c.Strin
 // On the right code AfterFirstFactor decides, in the same transaction, on the account as it is now.
 // Its refusal, ACCOUNT_RESTRICTED or ROLE_NOT_PERMITTED, rolls back, so the code stays usable, and
 // answers only somebody who has the code.
-func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResult, error) {
+func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (_ SignInResult, refusal error) {
 	const op = "verify sign-in code"
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditSignInOTP, IP: cmd.IP, UserAgent: userAgent(cmd.UserAgent)}
 	if err := s.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
@@ -311,6 +311,7 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 	}
 	entry.AccountID = f.AccountID
 	entry.withFlow(f)
+	defer func() { s.countRefusal(ctx, f.ClientID, flow.StepFirstFactor, refusal) }()
 
 	var (
 		res    SignInResult
@@ -344,7 +345,7 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (SignInResu
 		if i < 0 || chs[i].IdentifierID == nil {
 			return errors.New("a sign_in flow at first_factor has no sign_in challenge")
 		}
-		try, err := tryOTP(ctx, s.d.Flows, s.d.MAC, chs[i], cmd.Code, s.d.Clock.Now())
+		try, err := s.d.Challenges.tryOTP(ctx, chs[i], cmd.Code, s.d.Clock.Now())
 		if err != nil {
 			return err
 		}

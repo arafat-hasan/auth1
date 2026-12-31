@@ -85,9 +85,9 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 			clients[c.ID] = sc
 		}
 	}
-	uow, flows := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing), postgres.NewFlows(p.db, fc, bidx)
+	uow, flows := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing), postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
-		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Clock: clock,
+		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Metrics: p.outcomes, Clock: clock,
 	})
 	if err != nil {
 		return nil, err
@@ -97,7 +97,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		return nil, err
 	}
 	// Its challenges are codes alone: the link lifetime is not used.
-	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), rand.Reader,
+	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), p.outcomes, rand.Reader,
 		challengeRules(cfg, cfg.Links.VerificationTTL))
 	if err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Challenges: challenges, MAC: mac, Sessions: postgres.NewSessions(p.db, fc),
 		Throttles: postgres.NewSignInThrottles(p.db), Notices: notices, Audit: postgres.NewAudit(p.db),
 		Hasher: p.hasher, Registry: p.registry, Limits: p.limits, Bots: botdefence.AllowAll{}, Access: issuer, Devices: devices,
-		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger,
+		Factors: factors, IDs: ids, Clock: clock, Rand: rand.Reader, Logger: p.logger, Metrics: p.outcomes,
 	}, app.SignInOptions{
 		Clients: clients, Origins: clientOrigins(cfg), FlowTTL: cfg.MFA.SignInFlowTTL, IdleTTL: cfg.Tokens.RefreshIdleTTL,
 		AbsoluteTTL: cfg.Tokens.RefreshAbsoluteTTL, KnownDeviceWindow: knownDeviceWindow,

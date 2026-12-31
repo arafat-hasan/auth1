@@ -35,7 +35,7 @@ func newRefresh(p registrationParts, signer app.TokenSigner) (*app.Refresh, erro
 	return app.NewRefresh(app.RefreshDeps{
 		UnitOfWork: postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing),
 		Sessions:   postgres.NewSessions(p.db, fc), Accounts: postgres.NewAccounts(p.db, fc, bidx), Access: issuer,
-		Audit: postgres.NewAudit(p.db), Rand: rand.Reader, Clock: clock, Logger: p.logger,
+		Audit: postgres.NewAudit(p.db), Metrics: p.outcomes, Rand: rand.Reader, Clock: clock, Logger: p.logger,
 	}, app.RefreshOptions{Clients: clients, Grace: cfg.Tokens.RefreshReuseGrace, IdleTTL: cfg.Tokens.RefreshIdleTTL})
 }
 

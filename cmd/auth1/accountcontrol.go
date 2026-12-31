@@ -34,7 +34,7 @@ func newAccountControl(p registrationParts) (*app.AccountControl, error) {
 		return nil, err
 	}
 	return app.NewAccountControl(app.AccountControlDeps{
-		Idempotency: idem, Accounts: accounts, Flows: postgres.NewFlows(p.db, fc, bidx),
+		Idempotency: idem, Accounts: accounts, Flows: postgres.NewFlows(p.db, fc, bidx, p.outcomes),
 		Sessions: postgres.NewSessions(p.db, fc), Outbox: outbox,
 		Notices: notices,
 		Records: postgres.NewDirectory(p.db, fc, bidx), Audit: postgres.NewAudit(p.db), Clock: clock, Logger: p.logger,

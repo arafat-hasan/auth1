@@ -39,7 +39,7 @@ func newCompleteEnv(t *testing.T) *completeEnv {
 	}
 	ids := system.UUIDv7{}
 	outbox := postgres.NewOutbox(e.db, ids)
-	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), e.mac, ids, e.clock, e.sms, rand.Reader, challengeRules)
+	ch, err := app.NewChallenges(e.flows, outbox, app.NewMessages(types), e.mac, ids, e.clock, e.sms, e.metrics, rand.Reader, challengeRules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,7 @@ func newCompleteEnv(t *testing.T) *completeEnv {
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Challenges: ch, Outbox: outbox, Audit: e.audit,
 		Hasher: pgHasher{}, Registry: e.deps.Registry, Limits: e.deps.Limits, Bots: &fakes.BotDefence{}, IDs: ids, Clock: e.clock,
 		Rand: rand.Reader, MAC: e.mac, Logger: e.deps.Logger, SignIn: e.signIn, EmailChange: noEmailChange{},
+		Metrics: e.metrics,
 	}
 	e.regOpts = app.RegistrationOptions{
 		Clients: map[string]app.RegistrationClient{

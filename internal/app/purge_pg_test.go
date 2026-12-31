@@ -114,7 +114,7 @@ func TestPurgeOverlappingLeaders(t *testing.T) {
 func TestPurgeBesideRequests(t *testing.T) {
 	t.Parallel()
 	e := newRefreshEnv(t)
-	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{UnitOfWork: e.uow, Accounts: e.repo, Flows: e.flows, Expiring: e.flows,
+	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{Metrics: e.metrics, UnitOfWork: e.uow, Accounts: e.repo, Flows: e.flows, Expiring: e.flows,
 		Outbox: postgres.NewOutbox(e.db, system.UUIDv7{}), Audit: e.audit}, 0)
 	if err != nil {
 		t.Fatal(err)

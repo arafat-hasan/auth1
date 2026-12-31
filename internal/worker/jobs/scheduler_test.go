@@ -50,7 +50,7 @@ func gauge(t *testing.T, r *sdkmetric.ManualReader, job string) (float64, bool) 
 				continue
 			}
 			for _, p := range g.DataPoints {
-				if v, _ := p.Attributes.Value(attribute.Key("job")); v.AsString() == job {
+				if v, _ := p.Attributes.Value(attribute.Key("job_name")); v.AsString() == job {
 					return p.Value, true
 				}
 			}
@@ -136,7 +136,7 @@ func TestSchedulerLeaderRunsAndRecords(t *testing.T) {
 	eventually(t, time.Second, "three runs", func() bool { return c.runs.Load() >= 3 })
 	v, ok := gauge(t, reader, "flow-expiry")
 	if !ok || v < before || v > float64(time.Now().Unix())+1 {
-		t.Errorf("auth1_job_last_success_timestamp{job=flow-expiry} = %v, %v; want about now", v, ok)
+		t.Errorf("auth1_job_last_success_timestamp{job_name=flow-expiry} = %v, %v; want about now", v, ok)
 	}
 }
 

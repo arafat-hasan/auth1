@@ -68,6 +68,7 @@ type RegistrationDeps struct {
 	SignIn     SignInStepper
 	// EmailChange confirms the links of email changes, which share the endpoint of ConfirmLink.
 	EmailChange EmailChangeConfirmer
+	Metrics     Metrics
 }
 
 // EmailChangeConfirmer confirms a link of an email change (TDD-02 §7.1): *IdentifierChange. f and
@@ -94,6 +95,7 @@ func (d RegistrationDeps) missing() []string {
 		{"Hasher", d.Hasher == nil}, {"Registry", d.Registry == nil}, {"Limits", d.Limits == nil}, {"Bots", d.Bots == nil},
 		{"IDs", d.IDs == nil}, {"Clock", d.Clock == nil}, {"Rand", d.Rand == nil}, {"MAC", d.MAC == nil},
 		{"Logger", d.Logger == nil}, {"SignIn", d.SignIn == nil}, {"EmailChange", d.EmailChange == nil},
+		{"Metrics", d.Metrics == nil},
 	}
 	var out []string
 	for _, f := range fields {
@@ -291,6 +293,7 @@ func (r *Registration) Start(ctx context.Context, cmd StartRegistration) (Regist
 		if len(unsent) > 0 {
 			entry.Details["unsent_types"] = unsent
 		}
+		countRegistration(ctx, r.d.Metrics, cmd.ClientID, RegistrationBegun)
 		return r.d.Audit.Write(ctx, entry)
 	})
 	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
@@ -559,11 +562,12 @@ func (r *Registration) VerifyCode(ctx context.Context, cmd VerifyRegistrationCod
 		}
 		switch v.Outcome {
 		case flow.Wrong:
+			r.d.Challenges.counted(ctx, ch.Purpose, ChallengeWrong)
 			left := ch.MaxAttempts - attempts
 			answer = &domain.Error{Code: domain.CodeCodeInvalid, Detail: "the code is wrong", AttemptsLeft: &left}
 			return nil // commit: the try counts
 		case flow.Exhausted:
-			if _, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false); err != nil {
+			if err := r.d.Challenges.exhaust(ctx, ch); err != nil {
 				return err
 			}
 			answer = challengeClosed()
@@ -588,7 +592,7 @@ func (r *Registration) VerifyCode(ctx context.Context, cmd VerifyRegistrationCod
 // commit, the challenge staying consumed for the latter. err is a failure of the stores, which
 // rolls the step back.
 func (r *Registration) verified(ctx context.Context, l locked, id account.Identifier, ch flow.ChallengeRecord) (pending []string, answer, err error) {
-	ok, err := r.d.Flows.CloseChallenge(ctx, ch.ID, true)
+	ok, err := r.d.Challenges.consume(ctx, ch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -653,7 +657,7 @@ func (r *Registration) Resend(ctx context.Context, cmd ResendRegistration) error
 		case flow.Reuse:
 		case flow.NewChallenge:
 			if ch.ClosedAt == nil {
-				if _, err := r.d.Flows.CloseChallenge(ctx, ch.ID, false); err != nil {
+				if err := r.d.Challenges.expire(ctx, ch); err != nil {
 					return err
 				}
 			}
@@ -861,6 +865,7 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 	var (
 		res    SignInResult
 		answer error
+		signIn bool // answer is the sign-in's, which counts as one
 	)
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		l, miss, err := r.lock(ctx, f)
@@ -910,6 +915,7 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 			First: flow.FirstFactorPassword, IP: cmd.IP}); err != nil {
 			return err
 		} else if answer != nil {
+			signIn = true
 			return errRefused
 		}
 		if s := res.Step; s != nil {
@@ -917,10 +923,14 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 		} else {
 			entry.Details["session_id"] = res.Tokens.SessionID.String()
 		}
+		countRegistration(ctx, r.d.Metrics, f.ClientID, RegistrationDone)
 		return r.auditSuccess(ctx, entry, id)
 	})
 	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
 		err = nil
+		if signIn {
+			countSignInRefusal(ctx, r.d.Metrics, c.ID, flow.StepFirstFactor, answer)
+		}
 	}
 	if err := r.settle(ctx, entry, op, err, answer); err != nil {
 		return SignInResult{}, err

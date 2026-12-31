@@ -24,6 +24,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/session"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 )
 
@@ -130,7 +131,7 @@ func newOpsEnv(t *testing.T) *opsEnv {
 // withKeys is a replica on the environment's database with other keys.
 func (e *opsEnv) withKeys(fc *crypto.FieldCrypto, bidx *crypto.BlindIndex) replica {
 	return replica{fc: fc, bidx: bidx, accounts: postgres.NewAccounts(e.db, fc, bidx), sessions: postgres.NewSessions(e.db, fc),
-		flows: postgres.NewFlows(e.db, fc, bidx), keys: postgres.NewIdempotencyKeys(e.db, fc), dir: postgres.NewDirectory(e.db, fc, bidx)}
+		flows: postgres.NewFlows(e.db, fc, bidx, fakes.NewMetrics()), keys: postgres.NewIdempotencyKeys(e.db, fc), dir: postgres.NewDirectory(e.db, fc, bidx)}
 }
 
 func (e *opsEnv) do(t *testing.T, fn func(ctx context.Context) error) {

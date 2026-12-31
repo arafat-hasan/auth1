@@ -13,6 +13,11 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 )
 
+// queryTimeout bounds a claim and a read of the gauges, which share the loop: a database that stops
+// answering must not stop either for good. A claim it cuts off after the commit is made again when the
+// lease ends.
+const queryTimeout = 10 * time.Second
+
 // leaseLoop is the claim loop both relays share: claim rows as leases for the idle workers, hand
 // each to a worker, and claim again when one finishes, when woken, or at the poll interval
 // (TDD-06 §3.1, §3.2). The relay supplies what a claim and a row's work are.
@@ -27,7 +32,7 @@ type leaseLoop struct {
 	// ready reports whether claiming may go on; nil: always.
 	ready func() bool
 	// claim leases up to n rows and returns the work for each, run on a worker of its own, and how
-	// many rows it locked: fewer than n means no other row is due.
+	// many rows it locked: fewer than n means no other row is due. The work outlives ctx.
 	claim func(ctx context.Context, n int) (work []func(), locked int, err error)
 	// record refreshes the backlog gauges.
 	record func(ctx context.Context)
@@ -49,7 +54,7 @@ func (l *leaseLoop) run(ctx context.Context) error {
 	defer poll.Stop()
 	stats := time.NewTicker(l.stats)
 	defer stats.Stop()
-	l.record(ctx)
+	l.recordBounded(ctx)
 
 	for {
 		l.fill(ctx, busy, freed, &wg)
@@ -60,9 +65,15 @@ func (l *leaseLoop) run(ctx context.Context) error {
 		case <-poll.C:
 		case <-freed:
 		case <-stats.C:
-			l.record(ctx)
+			l.recordBounded(ctx)
 		}
 	}
+}
+
+func (l *leaseLoop) recordBounded(ctx context.Context) {
+	rctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	l.record(rctx)
 }
 
 // fill claims rows for the idle workers and starts the work of each, until a claim comes back
@@ -73,7 +84,9 @@ func (l *leaseLoop) fill(ctx context.Context, busy chan struct{}, freed chan str
 		if n == 0 {
 			return
 		}
-		work, locked, err := l.claim(ctx, n)
+		cctx, cancel := context.WithTimeout(ctx, queryTimeout)
+		work, locked, err := l.claim(cctx, n)
+		cancel()
 		if err != nil {
 			if ctx.Err() == nil && !l.claimFailing {
 				l.claimFailing = true
@@ -125,7 +138,7 @@ func recordStats(ctx context.Context, read func(context.Context) (app.OutboxStat
 ) {
 	st, err := read(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
 			logger.Error("read "+what+" backlog", slog.Any("error", err))
 		}
 		return

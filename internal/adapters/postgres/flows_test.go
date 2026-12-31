@@ -16,6 +16,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 )
 
 // flowsEnv is the flows repository beside the accounts one, on one database.
@@ -39,7 +40,7 @@ func flowsDBWith(t *testing.T, wrap func(app.FieldCrypto) app.FieldCrypto) *flow
 	if wrap != nil {
 		fc = wrap(fc)
 	}
-	return &flowsEnv{accountsEnv: e, flows: postgres.NewFlows(e.app, fc, e.bidx)}
+	return &flowsEnv{accountsEnv: e, flows: postgres.NewFlows(e.app, fc, e.bidx, fakes.NewMetrics())}
 }
 
 // flowAccount creates a pending account with an email of its own and returns its id.

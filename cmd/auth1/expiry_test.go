@@ -63,13 +63,13 @@ func TestT18ExpiryReleasesIdentifiers(t *testing.T) {
 }
 
 // TestServeRecordsJobSuccess checks that serve runs the flow-expiry job and records
-// auth1_job_last_success_timestamp{job="flow-expiry"} on its metrics.
+// auth1_job_last_success_timestamp{job_name="flow-expiry"} on its metrics.
 func TestServeRecordsJobSuccess(t *testing.T) {
 	_, metrics := startServeWithMetrics(t, append(dsnEnv(t, pgtest.DSN(t)), promoteAtOnce), fastJobs)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		_, body := get(t, metrics+"/metrics")
-		if strings.Contains(body, `auth1_job_last_success_timestamp{job="flow-expiry"`) {
+		if strings.Contains(body, `auth1_job_last_success_timestamp{job_name="flow-expiry"`) {
 			return
 		}
 		if time.Now().After(deadline) {

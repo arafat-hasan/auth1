@@ -66,7 +66,7 @@ func newRecoveryEnv(t *testing.T, opts ...recoveryOption) *recoveryEnv {
 	}
 	ids := system.UUIDv7{}
 	outbox := postgres.NewOutbox(m.db, ids)
-	challenges, err := app.NewChallenges(m.flows, outbox, app.NewMessages(types), m.mac, ids, m.clock, m.sms, rand.Reader,
+	challenges, err := app.NewChallenges(m.flows, outbox, app.NewMessages(types), m.mac, ids, m.clock, m.sms, m.metrics, rand.Reader,
 		app.ChallengeRules{
 			OTPLength: 6, MaxAttempts: 3, OTPTTL: 5 * time.Minute, LinkTTL: recoveryTTL,
 			Windows: app.SendWindows{Short: time.Minute, Long: time.Hour}, MaxShort: 1, MaxLong: 5, Cooldown: 15 * time.Minute,

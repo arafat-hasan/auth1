@@ -4,8 +4,8 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.23 (design of auth1 1.0) |
-| Date | 2026-12-24 |
+| Version | 0.24 (design of auth1 1.0) |
+| Date | 2026-12-31 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
 | Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.21 |
@@ -1112,9 +1112,11 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Keyring secret invalid on reload | Validation | The previous keyring stays in use | Fix the secret | Yes |
 | A key marked `active` too early | I-14 check | The replica keeps signing with the previous key | Wait, or `keys force-activate` | Yes |
 | Expiry job stalled | Age of the oldest expired open flow | Expired registrations keep holding values | The next leader runs it | Above 1 h |
-| Hashing capacity full | Semaphore wait | 503 with `Retry-After` on sign-in and password operations | Scale out | On p95 and 503 rate |
+| Hashing capacity full | Semaphore wait | 503 with `Retry-After` on sign-in and password operations | Scale out | On refused hashes |
 | SMS budget exhausted | Budget counter | SMS sends refused, SMS notices skipped | Investigate; raise the budget | Yes |
 | Clock skew | `nbf` failures at relying services; TOTP failures | Leeway at relying services | NTP | Node alert |
+| Every replica down | Its metrics are gone | No request is answered. Tokens already issued work until they expire | Fix what stops it | Yes |
+| No key can sign | Readiness | Not ready: no sign-in or refresh from this replica | Wait, or `keys force-activate` | Yes |
 | Restore to an earlier point | Runbook | Restored rows may revive revoked sessions, old keys and erased data | `sessions revoke-all --confirm all-accounts`; key rotations and erasures repeated | — |
 
 ## 14. Observability
@@ -1134,8 +1136,8 @@ within 500 ms, 300 ms and 200 ms.
 - parked rows
 - refresh reuse above its usual rate
 - denied service calls
-- a key that cannot be promoted
-- Redis down
+- a key that cannot be promoted, an invalid signing keyring, no key that can sign
+- the service, PostgreSQL or Redis down
 - expiry job stalled
 - any other periodic job without a recent success
 - hashing saturation
@@ -1268,4 +1270,5 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.20 | 2026-12-24 | D-11: a support identifier change names its client, needs an `active` account, changes only an email, is refused with `429` when its link may not be sent, tells every other verified address of the account by its own channel, and its event names the service; before, no client was known, a phone change had nobody to give its handle to, and the notices could reach the lost mailbox alone. D-8: a reset without a confirmed factor only ends what could still give the account one. D-5: closing a `pending` account emits `account.deleted`. §8.1: closing a closed account answers `204`, as the contract does. `api/openapi.yaml`: `SupportIdentifierChange` requires `client_id` and admits only `email`; `startSupportIdentifierChange` lists `429`; it, `resetAccountMfa` and `deleteAccount` list `503` |
 | 0.21 | 2026-12-24 | OTP sign-in. §8.1: asking for a sign-in code always answers 202, and sends nothing to an account that may not sign in. D-17: a wrong sign-in code does not count in the account's second-factor failures; before, a stranger could lock an owner's second factor with them. D-11, §8.2: an identifier change ends the sign-ins in progress; before, the holder of a replaced number could finish one. `api/openapi.yaml`: `verifySignInOtp` answers `CODE_INVALID` for every handle and code that does not sign in, so it no longer lists `410`, and takes the device cookie and `User-Agent`; it and `requestSignInOtp` list `503`; `OtpSignInStarted.expires_at` is the code's |
 | 0.22 | 2026-12-29 | D-17: over the SMS budget a security notice by SMS is skipped and audited, and sign-in codes and resumes are refused before any lookup; before, neither was said. D-17, O-8: bot defence has one adapter in 1.0, which allows everything, and covers resume and reset requests as TDD-07 §9 does; before, the two disagreed. §10: `UNAVAILABLE` names the database pool and the SMS budget. `api/openapi.yaml`: past its limit, `issueServiceToken` answers `429` with an OAuth error; `requestRegistrationResume`, `startPasswordReset` and `resendPhoneChange` list `503`, as does every other operation that reads the database |
-| 0.23 | 2026-12-29 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |
+| 0.23 | 2026-12-31 | §13, §14: the alerts name the service down, PostgreSQL down, no key that can sign and an invalid signing keyring; before, §13 asked for an alert on PostgreSQL that §14 did not list, and nothing was said of every replica being down. The alert on hashing reads the refused hashes alone |
+| 0.24 | 2026-12-31 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |

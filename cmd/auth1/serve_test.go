@@ -40,8 +40,10 @@ func testDeps(addrs chan<- [2]string) serveDeps {
 			}
 			return ln, err
 		},
-		drainDelay:       300 * time.Millisecond,
-		shutdownTimeout:  5 * time.Second,
+		drainDelay: 300 * time.Millisecond,
+		// Above the 5 s for which http.Server.Shutdown takes a connection that sent no request for a
+		// busy one: the client may have dialled one it did not need.
+		shutdownTimeout:  10 * time.Second,
 		telemetryTimeout: 5 * time.Second,
 	}
 }
@@ -338,6 +340,7 @@ func startServeConfig(t *testing.T, config string, environ []string, opts ...fun
 	done := make(chan error, 1)
 	go func() { done <- run(ctx) }()
 	t.Cleanup(func() {
+		http.DefaultClient.CloseIdleConnections() // so that serve need not wait for them
 		cancel()
 		select {
 		case err := <-done:

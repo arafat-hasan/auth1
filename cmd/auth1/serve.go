@@ -204,13 +204,20 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
+	keyProblems, err := metrics.Gauge("auth1_signing_key_problem")
+	if err != nil {
+		return err
+	}
+	if err := startCounters(ctx, metrics, callers.Callers); err != nil {
+		return err
+	}
 	hasher, err := newHasher(cfg.Passwords.Argon2, keys.pepper, metrics)
 	if err != nil {
 		return err
 	}
 	kr, err := keyring.New(ctx, cfg.Keys.KeyringFile.Path(), postgres.NewSigningKeys(db), keyring.Options{
 		MinPublishBeforeUse: cfg.Keys.MinPublishBeforeUse, AccessTTL: cfg.Tokens.AccessTTL,
-		Logger: logger, Keys: jwksKeys,
+		Logger: logger, Keys: jwksKeys, Problems: keyProblems,
 	})
 	if err != nil {
 		return err
@@ -255,9 +262,13 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 			return err
 		}
 	}
+	outcomes, err := newOutcomes(cfg, metrics)
+	if err != nil {
+		return err
+	}
 	parts := registrationParts{
 		cfg: cfg, db: db, keys: keys, registry: registry, types: types, policy: policy,
-		hasher: hasher, limits: limits, tracing: tel.TracerProvider(), logger: logger,
+		hasher: hasher, limits: limits, tracing: tel.TracerProvider(), logger: logger, outcomes: outcomes,
 	}
 	signIn, err := newSignIn(parts, kr)
 	if err != nil {
@@ -289,7 +300,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 			return err
 		}
 	}
-	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics,
+	scheduler, leader, err := newJobs(jobParts{cfg: cfg, db: db, keys: keys, metrics: metrics, outcomes: outcomes,
 		tracing: tel.TracerProvider(), logger: logger, bootstrap: bootstrap, every: deps.jobEvery})
 	if err != nil {
 		return err
@@ -386,7 +397,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	}
 	var draining atomic.Bool
 	checks := health.New(logger)
-	checks.Register("draining", func(context.Context) error {
+	checks.Register(checkDraining, func(context.Context) error {
 		if draining.Load() {
 			return errDraining
 		}
@@ -399,6 +410,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	// The broker is reported but never fails readiness: events wait in the outbox (SDD D-19, §13).
 	if publisher != nil {
 		checks.Register("broker", publisher.Ready, false)
+	}
+	gauges, err := newStats(checks, ports.flows, metrics, logger)
+	if err != nil {
+		return err
 	}
 
 	listeners, err := bind(deps.listen, cfg.HTTP.Listen, cfg.Telemetry.MetricsListen)
@@ -471,6 +486,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		})
 	}
 	g.Go(func() error { return scheduler.Run(gctx) })
+	g.Go(func() error { return gauges.Run(gctx) })
 	if clientKeys != nil {
 		g.Go(func() error { return clientKeys.Run(gctx) })
 	}
@@ -527,6 +543,10 @@ func newDeliveryRelay(cfg *config.Config, db *bun.DB, delivery app.MessageDelive
 	if err != nil {
 		return nil, nil, err
 	}
+	smsLimit, err := metrics.Gauge("auth1_sms_budget_limit")
+	if err != nil {
+		return nil, nil, err
+	}
 	var budget app.SMSBudget
 	if n := cfg.RateLimits.SMSBudgetPerHour; n > 0 {
 		budget = postgres.NewSMSBudget(db, n)
@@ -535,7 +555,7 @@ func newDeliveryRelay(cfg *config.Config, db *bun.DB, delivery app.MessageDelive
 	deliveries, err := relay.NewDeliveries(relay.Options{
 		Outbox: postgres.NewDeliveryOutbox(db, uow), Delivery: delivery, Wake: listener.Wake("delivery"),
 		PollInterval: cfg.Outbox.PollInterval, BatchSize: cfg.Outbox.BatchSize, MaxAttempts: cfg.Outbox.MaxAttempts,
-		Logger: logger, Age: age, Parked: parked, SMSSent: smsSent, SMSLeft: smsLeft, SMSBudget: budget,
+		Logger: logger, Age: age, Parked: parked, SMSSent: smsSent, SMSLeft: smsLeft, SMSLimit: smsLimit, SMSBudget: budget,
 	})
 	if err != nil {
 		return nil, nil, err

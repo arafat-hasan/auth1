@@ -159,6 +159,7 @@ type ExpiringFlows interface {
 	// lock, so it does not wait for requests. It returns how many flows it closed.
 	CloseExpired(ctx context.Context, limit int) (int, error)
 	// CloseExpiredChallenges closes up to limit open challenges past expires_at, erasing their
-	// secrets (I-5), skipping rows another transaction holds. It returns how many it closed.
-	CloseExpiredChallenges(ctx context.Context, limit int) (int, error)
+	// secrets (I-5), skipping rows another transaction holds. It returns how many it closed of each
+	// purpose.
+	CloseExpiredChallenges(ctx context.Context, limit int) (map[flow.Purpose]int, error)
 }

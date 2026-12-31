@@ -59,10 +59,11 @@ type Options struct {
 	Logger *slog.Logger
 	// Age and Parked are auth1_outbox_age_seconds and auth1_outbox_parked; nil records nothing.
 	Age, Parked metric.Float64Gauge
-	// SMSSent is auth1_sms_sent_total, and SMSLeft auth1_sms_budget_remaining, read from SMSBudget
-	// with the backlog. Nil records nothing.
+	// SMSSent is auth1_sms_sent_total. SMSLeft and SMSLimit are auth1_sms_budget_remaining and
+	// auth1_sms_budget_limit, read from SMSBudget with the backlog. Nil records nothing.
 	SMSSent   metric.Int64Counter
 	SMSLeft   metric.Float64Gauge
+	SMSLimit  metric.Float64Gauge
 	SMSBudget app.SMSBudget
 }
 
@@ -117,6 +118,9 @@ func NewDeliveries(o Options) (*Deliveries, error) {
 	if o.SMSLeft == nil {
 		o.SMSLeft = noop.Float64Gauge{}
 	}
+	if o.SMSLimit == nil {
+		o.SMSLimit = noop.Float64Gauge{}
+	}
 	d := &Deliveries{o: o}
 	d.loop = leaseLoop{
 		what: "deliveries", workers: o.Senders, batch: o.BatchSize, poll: o.PollInterval,
@@ -129,19 +133,20 @@ func NewDeliveries(o Options) (*Deliveries, error) {
 	return d, nil
 }
 
-// recordBudget records what is left of the hour's SMS budget, when there is one.
+// recordBudget records the hour's SMS budget and what is left of it, when there is one.
 func (d *Deliveries) recordBudget(ctx context.Context) {
 	if d.o.SMSBudget == nil {
 		return
 	}
 	l, err := d.o.SMSBudget.Left(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
 			d.o.Logger.Error("read sms budget", slog.Any("error", err))
 		}
 		return
 	}
 	d.o.SMSLeft.Record(ctx, float64(l.Left))
+	d.o.SMSLimit.Record(ctx, float64(l.Limit))
 }
 
 // Run relays until ctx ends, then stops claiming and returns nil once the sends in flight have

@@ -47,6 +47,7 @@ type Options struct {
 	AccessTTL           time.Duration       // tokens.access_ttl: retired keys stay AccessTTL + 5 min
 	Logger              *slog.Logger        // nil for slog.Default()
 	Keys                metric.Float64Gauge // auth1_jwks_keys, by state; nil for none
+	Problems            metric.Float64Gauge // auth1_signing_key_problem, by problem; nil for none
 	PollInterval        time.Duration       // 0 for 30 s
 }
 
@@ -64,6 +65,12 @@ type Keyring struct {
 
 	cur atomic.Pointer[state] // nil before the first sync
 }
+
+// The problems of the keyring that auth1_signing_key_problem tells (TDD-08 §5.2).
+const (
+	problemFileInvalid   = "file_invalid"   // the file cannot be read or parsed; the previous one is used
+	problemNotPromotable = "not_promotable" // the active key may not sign yet: an earlier one does, or none
+)
 
 // state is what a sync decided. It is never changed once stored.
 type state struct {
@@ -92,6 +99,8 @@ func New(ctx context.Context, path string, store app.SigningKeyStore, o Options)
 	k := &Keyring{path: path, store: store, o: o, file: f, digest: src.digest}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.problem(ctx, problemFileInvalid, false)
+	k.problem(ctx, problemNotPromotable, false)
 	_ = k.sync(ctx) // logged
 	return k, nil
 }
@@ -130,6 +139,7 @@ func (k *Keyring) Reload(ctx context.Context) error {
 		k.o.Logger.ErrorContext(ctx, "signing keyring invalid", "keyring_file", k.path, "error", err)
 		invalid = err
 	}
+	k.problem(ctx, problemFileInvalid, invalid != nil)
 	return errors.Join(invalid, k.sync(ctx))
 }
 
@@ -145,6 +155,7 @@ func (k *Keyring) sync(ctx context.Context) error {
 	}
 	k.cur.Store(s)
 	k.record(ctx, s)
+	k.problem(ctx, problemNotPromotable, s.signer == nil || s.signer.Kid != k.file.Active().Kid)
 	return nil
 }
 
@@ -218,6 +229,18 @@ func (k *Keyring) decide(ctx context.Context, f *File) (*state, error) {
 		s.byKid[key.Kid] = pk
 	}
 	return s, nil
+}
+
+// problem sets auth1_signing_key_problem for the problem name.
+func (k *Keyring) problem(ctx context.Context, name string, is bool) {
+	if k.o.Problems == nil {
+		return
+	}
+	v := 0.0
+	if is {
+		v = 1
+	}
+	k.o.Problems.Record(ctx, v, metric.WithAttributes(attribute.String("problem", name)))
 }
 
 // record sets auth1_jwks_keys for each state from the published set.

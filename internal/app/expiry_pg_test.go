@@ -28,12 +28,14 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
 )
 
 // expiryEnv is a migrated database with the repositories the expiry job uses, as auth1_app, and
 // the superuser's pool for seeding and reading.
 type expiryEnv struct {
+	metrics  *fakes.Metrics
 	su       *bun.DB
 	uow      *postgres.UnitOfWork
 	accounts *postgres.Accounts
@@ -86,13 +88,15 @@ func newExpiryEnv(t *testing.T) *expiryEnv {
 		t.Fatal(err)
 	}
 	fc := crypto.NewFieldCrypto(ring)
+	m := fakes.NewMetrics()
 	return &expiryEnv{
 		su:       openDB(t, dsn),
 		uow:      postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
 		accounts: postgres.NewAccounts(db, fc, bidx),
-		flows:    postgres.NewFlows(db, fc, bidx),
+		flows:    postgres.NewFlows(db, fc, bidx, m),
 		outbox:   postgres.NewOutbox(db, system.UUIDv7{}),
 		audit:    postgres.NewAudit(db),
+		metrics:  m,
 	}
 }
 
@@ -100,7 +104,7 @@ func newExpiryEnv(t *testing.T) *expiryEnv {
 func (e *expiryEnv) deps() app.FlowExpiryDeps {
 	return app.FlowExpiryDeps{
 		UnitOfWork: e.uow, Accounts: e.accounts, Flows: e.flows, Expiring: e.flows,
-		Outbox: e.outbox, Audit: e.audit, Logger: slog.New(slog.DiscardHandler),
+		Outbox: e.outbox, Audit: e.audit, Metrics: e.metrics, Logger: slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -223,7 +227,7 @@ func (e *expiryEnv) events(t *testing.T, id uuid.UUID) int {
 	return e.count(t, "SELECT count(*) FROM outbox WHERE destination = 'event' AND subject = ?", id)
 }
 
-// TestFlowExpiryReleasesPendingAccount checks TDD-02 §2.5 step 1 on one abandoned registration:
+// TestFlowExpiryReleasesPendingAccount checks TDD-02 §2.5 step 2 on one abandoned registration:
 // I-12 (no current identifier) and I-5 (no secret in a closed challenge), the event and the audit.
 func TestFlowExpiryReleasesPendingAccount(t *testing.T) {
 	t.Parallel()
@@ -457,12 +461,12 @@ func TestFlowExpiryFailureSkipped(t *testing.T) {
 func TestNewFlowExpiryRefusesMissing(t *testing.T) {
 	t.Parallel()
 	_, err := app.NewFlowExpiry(app.FlowExpiryDeps{}, 0)
-	if want := "flow expiry: missing UnitOfWork, Accounts, Flows, Expiring, Outbox, Audit"; err == nil || err.Error() != want {
+	if want := "flow expiry: missing UnitOfWork, Accounts, Flows, Expiring, Outbox, Audit, Metrics"; err == nil || err.Error() != want {
 		t.Fatalf("error %v, want %q", err, want)
 	}
 }
 
-// TestFlowExpiryReleasesInvitedAccount checks TDD-02 §2.5 step 1 for an invitation: I-12, and the
+// TestFlowExpiryReleasesInvitedAccount checks TDD-02 §2.5 step 2 for an invitation: I-12, and the
 // event's client_id "invitation".
 func TestFlowExpiryReleasesInvitedAccount(t *testing.T) {
 	t.Parallel()

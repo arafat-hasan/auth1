@@ -150,7 +150,7 @@ func (c *IdentifierChange) ConfirmEmailLink(ctx context.Context, f flow.Flow, fo
 			answer = refusal
 			return errRefused
 		}
-		if ok, err := c.d.Flows.CloseChallenge(ctx, found.ID, true); err != nil {
+		if ok, err := c.d.Challenges.consume(ctx, found); err != nil {
 			return err
 		} else if !ok {
 			answer = challengeClosed()

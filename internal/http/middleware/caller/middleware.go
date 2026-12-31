@@ -24,9 +24,9 @@ const ActionDenied = "service_call_denied"
 // actorHeader is the header naming the person a calling service acts for (SDD D-13).
 const actorHeader = "Auth1-Actor"
 
-// unknownCaller is the caller label of a denial to an identity that service_auth.callers does not
+// UnknownCaller is the caller label of a denial to an identity that service_auth.callers does not
 // name, so the label's values stay those of the configuration.
-const unknownCaller = "unknown"
+const UnknownCaller = "unknown"
 
 // The refusals' details.
 const (
@@ -117,7 +117,7 @@ func (r *Resolver) deny(req *http.Request, id string, op gen.Operation, c Caller
 	ctx := context.WithoutCancel(req.Context())
 	label := c.ID
 	if _, known := r.o.Callers[c.ID]; c.Kind == KindWorkload && !known {
-		label = unknownCaller
+		label = UnknownCaller
 	}
 	r.o.Denied.Add(ctx, 1, metric.WithAttributes(attribute.String("caller", label), attribute.String("scope", op.Scope)))
 	route := slog.String("route", r.o.BasePath+op.Path)

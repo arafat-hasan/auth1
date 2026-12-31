@@ -40,7 +40,7 @@ jobs:
       - name: Test
         env:
           AUTH1_REQUIRE_DOCKER: "1" # repository tests fail, not skip, without Docker
-        run: go test -race -timeout 30m ./... # cmd/auth1 alone takes about 10 min under -race
+        run: go test -race -timeout 45m ./... # a package; cmd/auth1 alone takes up to 30 min under -race
 
       - name: Vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
@@ -84,3 +84,11 @@ jobs:
           cache-dependency-path: tools/go.sum
       - name: Kubernetes manifests
         run: make check-k8s
+
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Alert rules
+        run: make check-alerts

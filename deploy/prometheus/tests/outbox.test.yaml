@@ -1,0 +1,50 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: old rows
+    interval: 1m
+    input_series:
+      - { series: 'auth1_outbox_age_seconds{destination="delivery", instance="a"}', values: '0 31' }
+      - { series: 'auth1_outbox_age_seconds{destination="delivery", instance="b"}', values: '0 0' }
+      - { series: 'auth1_outbox_age_seconds{destination="event", instance="a"}', values: '0 301' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1DeliveryOutboxAge
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "A message has waited more than 30 s to be sent", runbook: docs/runbooks/outbox-backlog.md }
+      - eval_time: 1m
+        alertname: Auth1EventOutboxAge
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations: { summary: "An event has waited more than 5 min to be published", runbook: docs/runbooks/outbox-backlog.md }
+
+  - name: young rows, each by its own limit
+    interval: 1m
+    input_series:
+      - { series: 'auth1_outbox_age_seconds{destination="delivery", instance="a"}', values: '0 30' }
+      - { series: 'auth1_outbox_age_seconds{destination="event", instance="a"}', values: '0 300' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1DeliveryOutboxAge
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1EventOutboxAge
+        exp_alerts: []
+
+  - name: parked rows
+    interval: 1m
+    input_series:
+      - { series: 'auth1_outbox_parked{destination="delivery", instance="a"}', values: '0 2 0' }
+      - { series: 'auth1_outbox_parked{destination="delivery", instance="b"}', values: '0 2 0' }
+      - { series: 'auth1_outbox_parked{destination="event", instance="a"}', values: '0 0 0' }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Auth1OutboxParked
+        exp_alerts:
+          - exp_labels: { severity: "warning", destination: "delivery" }
+            exp_annotations: { summary: "Outbox rows for delivery are parked and wait for an operator", runbook: docs/runbooks/outbox-backlog.md }
+      - eval_time: 2m
+        alertname: Auth1OutboxParked
+        exp_alerts: []

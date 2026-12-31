@@ -285,7 +285,7 @@ func (e Enrolled) LogValue() slog.Value { return slog.StringValue(e.String()) }
 // SignIn.SecondFactor counts it (L-10, L-11); no session exists before a confirmed factor (I-16).
 // Every refusal under the locks rolls back, so it moves no version; a failure of the stores is
 // not audited. The session is built from the flow as read under its lock.
-func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled, error) {
+func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (_ Enrolled, refusal error) {
 	const op = "confirm enrolment"
 	entry := AuditEntry{ActorKind: ActorAnonymous, Action: auditMFAEnrol, IP: cmd.IP, Details: map[string]any{"via": MFAEnrolledViaSignIn}}
 	if err := e.d.Limits.CheckIP(ctx, RuleVerifyIP, cmd.IP); err != nil {
@@ -304,6 +304,7 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 	if !ok {
 		return Enrolled{}, fmt.Errorf("%s: client %q is not configured", op, f.ClientID)
 	}
+	defer func() { e.d.SignIn.countRefusal(ctx, c.ID, flow.StepEnrolment, refusal) }()
 	a, err := e.d.Accounts.Get(ctx, f.AccountID)
 	if hasCode(err, domain.CodeNotFound) {
 		return Enrolled{}, e.fail(ctx, entry, op, challengeClosed())
@@ -380,6 +381,7 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (Enrolled
 	if err := e.settle(ctx, entry, op, err, answer); err != nil {
 		return Enrolled{}, err
 	}
+	e.d.SignIn.countSignedIn(ctx, c.ID, flow.StepEnrolment, out.SignedIn)
 	out.RecoveryCodes = shown
 	return out, nil
 }

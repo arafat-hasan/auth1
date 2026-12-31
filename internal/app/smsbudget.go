@@ -16,9 +16,10 @@ type SMSGrant struct {
 	Reset   time.Duration
 }
 
-// SMSLeft is what is left of the hour's budget, and the time until the next hour's.
+// SMSLeft is what is left of the hour's budget, the whole of it, and the time until the next hour's.
 type SMSLeft struct {
 	Left  int
+	Limit int
 	Reset time.Duration
 }
 
