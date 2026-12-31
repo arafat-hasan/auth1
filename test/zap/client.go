@@ -66,7 +66,7 @@ func prepare(dir string) error {
 		"jwks.json":   {jwks, 0o644},
 		"client.jwk":  {secret, 0o600},
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), file.data, file.mode); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), file.data, file.mode); err != nil { //nolint:gosec // the names are the literals above
 			return err
 		}
 	}

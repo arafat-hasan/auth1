@@ -77,7 +77,7 @@ func (s *seeder) do(want int, q call) obj {
 	if q.body == nil {
 		body = nil
 	}
-	req, err := http.NewRequestWithContext(s.ctx, q.method, s.api+q.path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(s.ctx, q.method, s.api+q.path, bytes.NewReader(body)) //nolint:gosec // the address is the scanned stack, from scripts/zap.sh
 	if err != nil {
 		fail("%w", err)
 	}
@@ -105,7 +105,7 @@ func (s *seeder) do(want int, q call) obj {
 }
 
 func (s *seeder) send(req *http.Request) (int, []byte) {
-	resp, err := s.http.Do(req)
+	resp, err := s.http.Do(req) //nolint:gosec // as above
 	if err != nil {
 		fail("%w", err)
 	}
@@ -123,7 +123,7 @@ func (s *seeder) post(want int, path string, body obj) obj {
 
 // inboxOf fills out from the fake notification service.
 func (s *seeder) inboxOf(path string, out any) {
-	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, s.inbox+path, nil)
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, s.inbox+path, nil) //nolint:gosec // as above
 	if err != nil {
 		fail("%w", err)
 	}

@@ -34,7 +34,7 @@ var statuses = []string{met, notMet, notApplicable, duty}
 
 func readFile(t *testing.T, path string) string {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // a file of this repository
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func referenceProblems(dir, doc, sdd string) []string {
 		if path == "" {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, path))
+		b, err := os.ReadFile(filepath.Join(dir, path)) //nolint:gosec // a file of this repository, linked by a document of it
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			add("%s does not exist", to)
