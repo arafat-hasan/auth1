@@ -43,7 +43,7 @@ jobs:
         run: go test -race -timeout 45m ./... # a package; cmd/auth1 alone takes up to 30 min under -race
 
       - name: Vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: make vuln
 
       - uses: actions/setup-node@v7
         with:

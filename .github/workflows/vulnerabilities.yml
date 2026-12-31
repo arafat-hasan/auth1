@@ -1,0 +1,25 @@
+name: Vulnerabilities
+
+# Known vulnerabilities in the modules and in Go's standard library, looked for every day: one may be
+# published while no pull request is open (TDD-08 §10.1). GitHub tells whoever last changed the schedule
+# of a run that fails, and turns the schedule off after 60 days without activity in the repository.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vulnerabilities
+        run: make vuln

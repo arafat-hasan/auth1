@@ -1,0 +1,34 @@
+# Proposes updates each week (TDD-08 §10.1, which has the time limits and what this file does not cover).
+# test/security checks that each go.mod, Dockerfile and compose file with a pinned image is listed.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories: [/, /tools]
+    schedule: { interval: weekly }
+    groups:
+      modules: { update-types: [minor, patch] }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ['*'] }
+
+  - package-ecosystem: docker
+    directories: [/, /deploy/compose/notification]
+    schedule: { interval: weekly }
+    groups:
+      base-images: { patterns: ['*'] }
+
+  - package-ecosystem: docker-compose
+    directories: [/deploy/compose, /test/zap]
+    schedule: { interval: weekly }
+    groups:
+      stack-images: { patterns: ['*'] }
+    ignore:
+      # Built here, in no registry.
+      - dependency-name: auth1
+      - dependency-name: auth1-fake-notification
+      # A new major version of PostgreSQL is a decision, not an update.
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
