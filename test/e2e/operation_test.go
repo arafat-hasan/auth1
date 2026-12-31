@@ -18,15 +18,10 @@ import (
 // that gets past its configuration fails as well.
 func image(t *testing.T, args []string, settings ...string) (string, bool) {
 	t.Helper()
+	started.Add(1)
 	root, err := filepath.Abs(repo)
 	if err != nil {
 		t.Fatal(err)
-	}
-	name := "auth1:" + s.project
-	for _, e := range s.env {
-		if v, ok := strings.CutPrefix(e, "AUTH1_IMAGE="); ok {
-			name = v
-		}
 	}
 	run := []string{"run", "--rm", "--network", "none", "--workdir", "/etc/auth1",
 		"--volume", filepath.Join(root, "config.example.yaml") + ":/etc/auth1/config.yaml:ro",
@@ -36,7 +31,7 @@ func image(t *testing.T, args []string, settings ...string) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	out, err := s.docker(ctx, append(append(run, name), args...)...)
+	out, err := s.docker(ctx, append(append(run, s.images[0].name), args...)...)
 	if ctx.Err() != nil {
 		t.Fatalf("still running after a minute: %v", err)
 	}
@@ -182,7 +177,7 @@ func TestT29EventOrder(t *testing.T) {
 		_, arrived := c.versions(held)
 		return len(arrived) == len(written)
 	})
-	// The two that came before the row was parked, then the rest in order.
+	// What was published before the row was parked, then that row, then the rest in order.
 	_, arrived := c.versions(held)
 	published := slices.DeleteFunc(slices.Clone(before), func(v int64) bool { return v == before[0] })
 	if want := slices.Concat(published, before[:1], written[len(before):]); !slices.Equal(arrived, want) {

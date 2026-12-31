@@ -18,10 +18,12 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,16 +39,21 @@ const (
 	repo = "../.."
 	// upTimeout bounds building the images and starting the stack from nothing.
 	upTimeout = 10 * time.Minute
+	// downTime is kept back from go test's -timeout, to save the logs and take the stack down.
+	downTime = 3 * time.Minute
+	// casesEnv is set in the process that runs the cases, to the stack's directory.
+	casesEnv = "AUTH1_E2E_CASES"
 )
 
-// auth1Services are the auth1 services of the stack.
-var auth1Services = []string{"auth1", "auth1-b", "auth1-policy", "auth1-small"}
+// httpClient gives up on an answer that does not come, longer than any request may wait.
+var httpClient = &http.Client{Timeout: time.Minute}
 
 // stack is the running compose project. The tests share it.
 type stack struct {
 	project string
 	dir     string // holds the configurations and secrets the containers mount
 	env     []string
+	images  []stackImage
 
 	a, b, policy, small *replica
 	inbox               string // the fake notification service
@@ -60,6 +67,12 @@ type stack struct {
 	replicaB sync.Mutex
 }
 
+// stackImage is an image the stack runs.
+type stackImage struct {
+	service, name string
+	named         bool // by the caller: used as it is, neither built nor removed
+}
+
 // replica is one auth1 service. Its published ports change when its container restarts.
 type replica struct {
 	service      string
@@ -71,15 +84,29 @@ func (r *replica) url() string { return r.api.Load().(string) }
 // s is the stack, set by TestMain before any test runs.
 var s *stack
 
+// started counts the cases that began, so that a -run which matches none is not taken for a pass.
+var started atomic.Int64
+
+// TestMain runs twice. The process go test starts brings the stack up, and runs the cases in a
+// second one (casesEnv), so that a panic or a timeout there still leaves somebody to save the logs
+// and take the stack down.
 func TestMain(m *testing.M) {
 	flag.Parse()
 	if flag.Lookup("test.list").Value.String() != "" {
 		os.Exit(m.Run())
 	}
-	os.Exit(run(m))
+	if dir := os.Getenv(casesEnv); dir != "" {
+		os.Exit(runCases(m, stackOf(os.Getenv("AUTH1_E2E_PROJECT"), dir)))
+	}
+	os.Exit(run())
 }
 
-func run(m *testing.M) (code int) {
+// run brings the stack up, runs the cases in a process of their own and takes the stack down, also
+// when it is interrupted.
+func run() (code int) {
+	began := time.Now()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	project := os.Getenv("AUTH1_E2E_PROJECT")
 	if project == "" {
 		project = fmt.Sprintf("auth1-e2e-%d", os.Getpid())
@@ -103,14 +130,49 @@ func run(m *testing.M) (code int) {
 			code = 1
 		}
 	}()
-	began := time.Now()
-	if err := st.up(); err != nil {
+	if err := st.up(ctx); err != nil {
 		log.Printf("e2e: %v", err)
 		return 1
 	}
 	log.Printf("e2e: the stack %s is up after %s", project, time.Since(began).Round(time.Second))
+
+	args := os.Args[1:]
+	if limit := flag.Lookup("test.timeout").Value.(flag.Getter).Get().(time.Duration); limit > 0 {
+		left := limit - time.Since(began) - downTime
+		if left <= 0 {
+			log.Printf("e2e: -timeout %s leaves no time for the cases", limit)
+			return 1
+		}
+		args = append(args, "-test.timeout="+left.String()) // the last one counts
+	}
+	self, err := os.Executable()
+	if err != nil {
+		log.Printf("e2e: %v", err)
+		return 1
+	}
+	cases := exec.CommandContext(ctx, self, args...) //nolint:gosec // this test binary
+	cases.Env = append(os.Environ(), casesEnv+"="+st.dir, "AUTH1_E2E_PROJECT="+project)
+	cases.Stdout, cases.Stderr = os.Stdout, os.Stderr
+	if err := cases.Run(); err != nil {
+		log.Printf("e2e: the cases: %v", errors.Join(err, ctx.Err()))
+		return 1
+	}
+	return 0
+}
+
+// runCases runs the cases on the stack that is up.
+func runCases(m *testing.M, st *stack) int {
+	if err := st.connect(); err != nil {
+		log.Printf("e2e: %v", err)
+		return 1
+	}
 	s = st
-	return m.Run()
+	code := m.Run()
+	if code == 0 && started.Load() == 0 {
+		log.Print("e2e: no case ran: -run matches none")
+		return 1
+	}
+	return code
 }
 
 func newStack(project string, keep bool) (*stack, error) {
@@ -148,18 +210,26 @@ func newStack(project string, keep bool) (*stack, error) {
 			return nil, err
 		}
 	}
+	return stackOf(project, dir), nil
+}
+
+// stackOf is the project's stack on the directory that newStack filled.
+func stackOf(project, dir string) *stack {
+	st := &stack{project: project, dir: dir, env: append(os.Environ(),
+		"COMPOSE_PROJECT_NAME="+project, "E2E_DIR="+dir, "AUTH1_SECRETS_DIR="+filepath.Join(dir, "secrets"),
+		"AUTH1_HTTP_PORT=0", "AUTH1_METRICS_PORT=0", "NOTIFICATION_PORT=0")}
 	// Images of the project's own, unless others are named: a run never replaces yours.
-	image := func(name, own string) string {
-		if v := os.Getenv(name); v != "" {
-			return name + "=" + v
+	for _, i := range []struct{ service, variable, own string }{
+		{"auth1", "AUTH1_IMAGE", "auth1"}, {"notification", "NOTIFICATION_IMAGE", "auth1-fake-notification"},
+	} {
+		image := stackImage{service: i.service, name: os.Getenv(i.variable), named: true}
+		if image.name == "" {
+			image.name, image.named = i.own+":"+project, false
 		}
-		return name + "=" + own + ":" + project
+		st.images = append(st.images, image)
+		st.env = append(st.env, i.variable+"="+image.name)
 	}
-	return &stack{project: project, dir: dir, env: append(os.Environ(),
-		"COMPOSE_PROJECT_NAME="+project, "E2E_DIR="+dir, "AUTH1_SECRETS_DIR="+secrets,
-		"AUTH1_HTTP_PORT=0", "AUTH1_METRICS_PORT=0", "NOTIFICATION_PORT=0",
-		image("AUTH1_IMAGE", "auth1"), image("NOTIFICATION_IMAGE", "auth1-fake-notification"),
-	)}, nil
+	return st
 }
 
 // policyConfig is config with the other setting of each case that has two: the old address is only
@@ -195,35 +265,62 @@ func (st *stack) docker(ctx context.Context, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-// up builds the images, starts the stack and waits until every auth1 is ready.
-func (st *stack) up() error {
-	ctx, cancel := context.WithTimeout(context.Background(), upTimeout)
+// up builds the images that nobody named, starts the stack and waits until it is healthy.
+func (st *stack) up(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, upTimeout)
 	defer cancel()
-	if _, err := st.compose(ctx, "build", "auth1", "notification"); err != nil {
-		return err
+	for _, image := range st.images {
+		if !image.named {
+			if _, err := st.compose(ctx, "build", image.service); err != nil {
+				return err
+			}
+		} else if _, err := st.docker(ctx, "image", "inspect", image.name); err != nil {
+			if _, err := st.docker(ctx, "pull", image.name); err != nil {
+				return err
+			}
+		}
 	}
 	// The migrations first, so that the active key can be recorded as published an hour ago: a new
 	// database would make it wait min_publish_before_use.
 	if _, err := st.compose(ctx, "run", "--rm", "migrate"); err != nil {
 		return err
 	}
-	address, err := st.port(ctx, "postgres", "5432")
+	db, err := st.openDB(ctx)
 	if err != nil {
 		return err
 	}
-	if st.db, err = sql.Open("pgx", "postgres://postgres:postgres@"+address+"/auth1?sslmode=disable"); err != nil {
-		return err
-	}
-	st.db.SetMaxOpenConns(10)
+	defer func() { _ = db.Close() }()
 	kid, err := keyID("rs256.pem")
 	if err != nil {
 		return err
 	}
-	if _, err := st.db.ExecContext(ctx, `INSERT INTO signing_keys (kid, alg, first_published_at)
+	if _, err := db.ExecContext(ctx, `INSERT INTO signing_keys (kid, alg, first_published_at)
 		VALUES ($1, 'RS256', now() - interval '1 hour') ON CONFLICT DO NOTHING`, kid); err != nil {
 		return err
 	}
-	if _, err := st.compose(ctx, "up", "--detach", "--wait"); err != nil {
+	_, err = st.compose(ctx, "up", "--no-build", "--detach", "--wait")
+	return err
+}
+
+func (st *stack) openDB(ctx context.Context) (*sql.DB, error) {
+	address, err := st.port(ctx, "postgres", "5432")
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("pgx", "postgres://postgres:postgres@"+address+"/auth1?sslmode=disable")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(10)
+	return db, nil
+}
+
+// connect finds what the cases talk to on the stack that is up, and waits until every auth1 is ready.
+func (st *stack) connect() error {
+	ctx, cancel := context.WithTimeout(context.Background(), upTimeout)
+	defer cancel()
+	var err error
+	if st.db, err = st.openDB(ctx); err != nil {
 		return err
 	}
 	st.a, st.b = &replica{service: "auth1"}, &replica{service: "auth1-b"}
@@ -233,7 +330,8 @@ func (st *stack) up() error {
 			return err
 		}
 	}
-	if address, err = st.port(ctx, "notification", "8025"); err != nil {
+	address, err := st.port(ctx, "notification", "8025")
+	if err != nil {
 		return err
 	}
 	st.inbox = "http://" + address
@@ -303,7 +401,7 @@ func (st *stack) locate(ctx context.Context, r *replica) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s is not ready: %d %s %w", r.service, status, body, err)
+			return errors.Join(fmt.Errorf("%s is not ready: %d %s", r.service, status, body), err)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -315,7 +413,7 @@ func fetch(ctx context.Context, url string) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", 0, err
 	}
@@ -350,15 +448,18 @@ func (st *stack) saveLogs() {
 func (st *stack) down() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if st.events != nil {
-		st.events.close()
-	}
-	if st.db != nil {
-		_ = st.db.Close()
-	}
 	_, err := st.compose(ctx, "down", "--volumes", "--remove-orphans", "--timeout", "30")
-	for _, image := range []string{"auth1:" + st.project, "auth1-fake-notification:" + st.project} {
-		_, _ = st.docker(ctx, "image", "rm", image) // not there when another image was named
+	for _, image := range st.images {
+		if image.named {
+			continue
+		}
+		// Not there when the build failed.
+		id, listErr := st.docker(ctx, "image", "ls", "--quiet", image.name)
+		err = errors.Join(err, listErr)
+		if strings.TrimSpace(id) != "" {
+			_, rmErr := st.docker(ctx, "image", "rm", image.name)
+			err = errors.Join(err, rmErr)
+		}
 	}
 	return errors.Join(err, os.RemoveAll(st.dir))
 }

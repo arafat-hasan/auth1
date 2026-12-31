@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -107,11 +108,30 @@ var (
 	unique = regexp.MustCompile(`x[0-9a-f]{12,}x`) // in what T-9 makes up
 )
 
+// decoded returns the bytes that a value may stand for: a TOTP secret is given in base32, and a
+// token or handle in base64url. auth1 holds the bytes, and could write them in another form.
+func decoded(value string) [][]byte {
+	var out [][]byte
+	for _, decode := range []func(string) ([]byte, error){
+		base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString, base64.RawURLEncoding.DecodeString,
+	} {
+		if b, err := decode(value); err == nil && len(b) >= 16 { // shorter, it is not one of these
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // needles returns the forms to look for of each secret. The part of a value that nothing else has
 // is enough, and finds the value however it is written or escaped around it.
 func (v *vault) needles() []needle {
 	var out []needle
 	add := func(what, text string) { out = append(out, needle{what: what, text: strings.ToLower(text)}) }
+	encoded := func(what string, b []byte) {
+		add(what+", in hexadecimal", hex.EncodeToString(b))
+		add(what+", in base64", base64.RawStdEncoding.EncodeToString(b))
+		add(what+", in base64url", base64.RawURLEncoding.EncodeToString(b))
+	}
 	for value, what := range v.secrets {
 		parts := []string{value}
 		switch {
@@ -139,15 +159,16 @@ func (v *vault) needles() []needle {
 			parts = append(parts, strings.ReplaceAll(value, "-", ""))
 		}
 		for _, p := range parts {
-			if code.MatchString(p) && len(p) < 10 {
-				continue // the pattern above
+			if !code.MatchString(p) || len(p) == 10 { // else the pattern above
+				add(what, p)
 			}
-			add(what, p)
 			if escaped := url.QueryEscape(p); escaped != p {
 				add(what+", escaped", escaped)
 			}
-			add(what+", in hexadecimal", hex.EncodeToString([]byte(p)))
-			add(what+", in base64", strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(p)), "="))
+			encoded(what, []byte(p))
+		}
+		for _, b := range decoded(value) {
+			encoded(what+", decoded", b)
 		}
 	}
 	return out

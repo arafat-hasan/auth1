@@ -24,15 +24,16 @@ type event struct {
 	Version int64  `json:"accountversion"`
 	Data    obj    `json:"data"`
 	raw     string
+	invalid error // why the body is not JSON
 }
 
 // eventLog keeps every event published since the stack came up, in the order of arrival, as one
 // consumer sees them.
 type eventLog struct {
-	conn *amqp.Connection
 	ch   *amqp.Channel
 	mu   sync.Mutex
 	got  []event
+	gone error // why no more will come
 }
 
 func consume(url string) (*eventLog, error) {
@@ -40,7 +41,7 @@ func consume(url string) (*eventLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &eventLog{conn: conn}
+	l := &eventLog{}
 	if l.ch, err = conn.Channel(); err != nil {
 		return nil, err
 	}
@@ -58,10 +59,11 @@ func consume(url string) (*eventLog, error) {
 	if err != nil {
 		return nil, err
 	}
+	closed := l.ch.NotifyClose(make(chan *amqp.Error, 1))
 	go func() {
 		for d := range deliveries {
 			e := event{raw: string(d.Body)}
-			_ = json.Unmarshal(d.Body, &e) // checked against the contract by who reads it
+			e.invalid = json.Unmarshal(d.Body, &e)
 			// All that the message says, not its body alone.
 			if headers := fmt.Sprint(d.RoutingKey, d.MessageId, d.CorrelationId, d.Headers); headers != "" {
 				e.raw += "\n" + headers
@@ -70,11 +72,12 @@ func consume(url string) (*eventLog, error) {
 			l.got = append(l.got, e)
 			l.mu.Unlock()
 		}
+		l.mu.Lock()
+		l.gone = fmt.Errorf("the consumer of events has ended: %w", <-closed)
+		l.mu.Unlock()
 	}()
 	return l, nil
 }
-
-func (l *eventLog) close() { _ = l.conn.Close() }
 
 // publish publishes a message that auth1 did not write.
 func (l *eventLog) publish(ctx context.Context, msg amqp.Publishing) error {
@@ -88,11 +91,21 @@ func (l *eventLog) all() []event {
 }
 
 // of returns the account's events in the order they arrived, each once: the relay may publish one
-// twice, under the same id (SDD R-2). Each is checked against the contract.
+// twice, under the same id (SDD R-2). Each is checked against the contract. It fails t when the
+// broker has gone, or sent a message that is not JSON, which could be anybody's.
 func (l *eventLog) of(t *testing.T, account string) []event {
 	t.Helper()
+	l.mu.Lock()
+	gone := l.gone
+	l.mu.Unlock()
+	if gone != nil {
+		t.Fatal(gone)
+	}
 	var out []event
 	for _, e := range l.all() {
+		if e.invalid != nil {
+			t.Fatalf("an event is not JSON: %v\n%s", e.invalid, e.raw)
+		}
 		if e.Subject != account || slices.ContainsFunc(out, func(o event) bool { return o.ID == e.ID }) {
 			continue
 		}

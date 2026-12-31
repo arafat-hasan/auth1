@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 )
 
 const (
@@ -46,6 +48,7 @@ type client struct {
 
 func newClient(t *testing.T) *client {
 	t.Helper()
+	started.Add(1)
 	return &client{T: t, on: s.a, used: map[string]bool{}}
 }
 
@@ -125,20 +128,18 @@ func (c *client) do(q call) answer {
 		set("Cookie", strings.Join(cookies, "; "))
 		return req
 	}
-	resp, err := http.DefaultClient.Do(build(c.on.url()))
+	resp, err := httpClient.Do(build(c.on.url()))
 	if err != nil {
 		c.Fatal(err)
-	}
-	if q.malformed {
-		defer func() { _ = resp.Body.Close() }()
-	} else {
-		s.contractMu.Lock()
-		s.contract.Check(c, build(""), resp)
-		s.contractMu.Unlock()
 	}
 	raw, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
 	if err != nil {
 		c.Fatal(err)
+	}
+	if !q.malformed {
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		s.checkContract(func(v *apitest.Validator) { v.Check(c, build(""), resp) })
 	}
 	a := answer{t: c.T, call: q.method + " " + q.path, status: resp.StatusCode, header: resp.Header, raw: raw}
 	if len(raw) > 0 {
@@ -150,6 +151,13 @@ func (c *client) do(q call) answer {
 		c.seen.exchange(q, a)
 	}
 	return a
+}
+
+// checkContract runs check alone, and lets the next one in also when check ends its test.
+func (st *stack) checkContract(check func(*apitest.Validator)) {
+	st.contractMu.Lock()
+	defer st.contractMu.Unlock()
+	check(st.contract)
 }
 
 func (c *client) post(path string, body obj) answer {

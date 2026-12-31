@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 )
 
 // The places of T-9.
@@ -45,7 +48,7 @@ func newTraced() *traced {
 	}
 }
 
-// register registers the person on the client by what they typed, and signs in there.
+// registerTraced starts a registration on the client with the identifiers as the person typed them.
 func (c *client) registerTraced(on string, p *traced) registration {
 	c.Helper()
 	a := c.post("/v1/registrations", obj{"client_id": on, "display_name": p.name, "locale": "en",
@@ -100,11 +103,16 @@ func TestT9NothingLeaks(t *testing.T) {
 			t.Errorf("planted in the %s; found in %q", place, hits)
 		}
 	}
-	// Every value is found in a text that has it, as JSON and in a line of text.
+	// Every value is found in a text that has it: as JSON, in a line of text, and as the bytes that it
+	// is or stands for, the way a logger writes them.
 	for value, what := range c.seen.secrets {
 		v := newVault()
 		v.add(what, value)
-		for _, text := range []string{string(mustJSON(t, obj{"x": value})), "2026-01-01T00:00:00Z error: " + value + ".", "value=" + strings.ToUpper(value)} {
+		texts := []string{string(mustJSON(t, obj{"x": value})), "2026-01-01T00:00:00Z error: " + value + ".", "value=" + strings.ToUpper(value)}
+		for _, b := range append(decoded(value), []byte(value)) {
+			texts = append(texts, fmt.Sprintf("value=%x", b), string(mustJSON(t, obj{"x": b})))
+		}
+		for _, text := range texts {
 			if len(find(v.needles(), map[string][]string{"text": {text}})) == 0 {
 				t.Errorf("%s is not found in %s", what, text)
 			}
@@ -136,7 +144,7 @@ func drive(c *client) (accounts []string) {
 		return on.post("/v1/sessions", obj{"client_id": client, "identifier": id, "password": password})
 	}
 
-	// Registering: twice before either verifies, with a wrong code, a resume and a resend.
+	// Registering: with a wrong code and a resume, refused for a taken email, and with a resend.
 	p := newTraced()
 	r := c.registerTraced("native", p)
 	accounts = append(accounts, c.accountOf(r.flow))
@@ -300,9 +308,7 @@ func complete(c *client, accounts []string, places map[string][]string) {
 		case i < 0:
 			c.Errorf("the %s have no %s", place, id)
 		case place == inRequests:
-			s.contractMu.Lock()
-			s.contract.CheckSchema(c, "DeliveryRequest", []byte(places[place][i]))
-			s.contractMu.Unlock()
+			s.checkContract(func(v *apitest.Validator) { v.CheckSchema(c, "DeliveryRequest", []byte(places[place][i])) })
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -334,7 +340,7 @@ func plant(c *client) map[string]string {
 			c.Fatal(err)
 		}
 		req.Header = header
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := httpClient.Do(req)
 		if err != nil {
 			c.Fatal(err)
 		}

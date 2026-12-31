@@ -20,6 +20,7 @@ const buildTag = "e2e"
 
 var (
 	caseRow  = regexp.MustCompile(`(?m)^\| T-(\d+) \|`)
+	caseLike = regexp.MustCompile(`(?m)^[ \t]*\|[^|\n]*T-\d[^|\n]*\|.*$`) // its first cell names a case
 	caseTest = regexp.MustCompile(`^TestT(\d+)`)
 )
 
@@ -52,6 +53,11 @@ func acceptanceCases(sdd string) ([]int, error) {
 		return nil, fmt.Errorf("the SDD has no section 15, Verification")
 	}
 	section, _, _ = strings.Cut(section, "\n## ")
+	for _, row := range caseLike.FindAllString(section, -1) {
+		if !caseRow.MatchString(row) {
+			return nil, fmt.Errorf("not the row of a case, | T-<n> | …: %s", row)
+		}
+	}
 	var cases []int
 	for _, row := range caseRow.FindAllStringSubmatch(section, -1) {
 		n, err := strconv.Atoi(row[1])
@@ -111,7 +117,7 @@ func trace(cases []int, dir string) ([]string, error) {
 				problems = append(problems, fmt.Sprintf("%s: %s names T-%d, which SDD §15 does not have", at(fn), fn.Name.Name, n))
 			case !built:
 				problems = append(problems, fmt.Sprintf("%s: %s is not built with the tag %s alone", at(fn), fn.Name.Name, buildTag))
-			case fn.Body == nil || len(fn.Body.List) == 0:
+			case fn.Body == nil || !slices.ContainsFunc(fn.Body.List, func(s ast.Stmt) bool { return !isParallel(s) }):
 				problems = append(problems, fmt.Sprintf("%s: %s is empty", at(fn), fn.Name.Name))
 			default:
 				tested[n] = true
@@ -131,6 +137,20 @@ func trace(cases []int, dir string) ([]string, error) {
 		}
 	}
 	return problems, nil
+}
+
+// isParallel reports whether the statement is t.Parallel(), which tests nothing.
+func isParallel(s ast.Stmt) bool {
+	e, ok := s.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := e.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Parallel"
 }
 
 func TestTraceProblems(t *testing.T) {
@@ -153,6 +173,8 @@ func TestTraceProblems(t *testing.T) {
 		{"a helper that skips", "a_test.go", good + "func help(t *testing.T) { t.SkipNow() }\n",
 			[]string{"a_test.go:9: SkipNow: no case may be skipped"}},
 		{"an empty case", "a_test.go", tagged + "func TestT1(t *testing.T) { t.Log() }\nfunc TestT2(t *testing.T) {}\n",
+			[]string{"a_test.go:8: TestT2 is empty", "T-2 has no test: want func TestT2…"}},
+		{"a case that is only parallel", "a_test.go", tagged + "func TestT1(t *testing.T) { t.Log() }\nfunc TestT2(t *testing.T) { t.Parallel() }\n",
 			[]string{"a_test.go:8: TestT2 is empty", "T-2 has no test: want func TestT2…"}},
 		{"another build constraint", "a_test.go", strings.Replace(good, "e2e", "e2e && slow", 1),
 			[]string{"a_test.go:7: TestT1First is not built with the tag e2e alone", "a_test.go:8: TestT2 is not built with the tag e2e alone",
@@ -188,7 +210,8 @@ func TestAcceptanceCases(t *testing.T) {
 		t.Errorf("cases %v, %v; want 1 and 3", got, err)
 	}
 	for name, sdd := range map[string]string{
-		"no section": "## 14. Other\n", "no table": "\n## 15. Verification\n", "twice": strings.Replace(table, "| T-3 |", "| T-1 |", 1),
+		"no section": "## 14. Other\n", "no spaces": strings.Replace(table, "| T-3 |", "|T-3|", 1),
+		"bold": strings.Replace(table, "T-3 |", "**T-3** |", 1), "a letter": strings.Replace(table, "T-3 |", "T-3a |", 1), "no table": "\n## 15. Verification\n", "twice": strings.Replace(table, "| T-3 |", "| T-1 |", 1),
 	} {
 		if got, err := acceptanceCases(sdd); err == nil {
 			t.Errorf("%s: cases %v; want an error", name, got)

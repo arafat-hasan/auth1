@@ -75,6 +75,9 @@ func TestT7StatesAndFlows(t *testing.T) {
 			case "pending":
 				a.want(http.StatusForbidden, "REGISTRATION_INCOMPLETE")
 				c.signInFrom("native", p.email, "not-"+p.password, "").want(http.StatusUnauthorized, "INVALID_CREDENTIALS")
+				unverified := newPerson()
+				c.start("native", unverified, false)
+				c.signIn("native", unverified).want(http.StatusUnauthorized, "INVALID_CREDENTIALS")
 			case "deleted":
 				a.want(http.StatusUnauthorized, "INVALID_CREDENTIALS")
 			default:
@@ -198,6 +201,7 @@ func (c *client) record(id string) obj {
 func TestT25Transitions(t *testing.T) {
 	t.Parallel()
 	const refused, allowed, none = "refused", "allowed", "no-op"
+	const until = "2100-01-01T00:00:00Z"
 	table := map[string][4]string{ // to active, suspended, banned, deleted
 		"pending":   {refused, refused, refused, allowed},
 		"active":    {none, allowed, allowed, allowed},
@@ -226,6 +230,9 @@ func TestT25Transitions(t *testing.T) {
 					if to != "active" {
 						body["reason_code"] = "policy_violation" // into gives another
 					}
+					if to == "suspended" {
+						body["until"] = until // into gives none
+					}
 					a = c.service(http.MethodPut, "/v1/accounts/"+id+"/status", body)
 				}
 				after := c.record(id)
@@ -246,6 +253,9 @@ func TestT25Transitions(t *testing.T) {
 				}
 				if after["status"] != to || restricted(to) && after["status_reason"] != "policy_violation" {
 					t.Errorf("the account is %v; want %s", after, to)
+				}
+				if got, _ := after["status_until"].(string); (to == "suspended") != (got == until) {
+					t.Errorf("until %q; want %s for a suspension alone", got, until)
 				}
 				if n := reported(); n != events+1 {
 					t.Errorf("%d events of a change; want %d", n, events+1)
@@ -464,6 +474,10 @@ func TestT27Closed(t *testing.T) {
 	c.startWith("native", p, obj{"email": p.email, "phone": p.phone}).want(http.StatusConflict, "IDENTIFIER_TAKEN")
 	c.service(http.MethodDelete, "/v1/accounts/"+closed, nil).want(http.StatusNoContent, "")
 
+	// Before anything uses the session: a refresh would revoke it itself, for the account's status.
+	if n := one[int](c, "SELECT count(*) FROM sessions WHERE account_id = $1 AND revoked_at IS NULL", closed); n != 0 {
+		t.Errorf("%d sessions are live after the account was closed; want none", n)
+	}
 	c.refresh(p.refresh).want(http.StatusUnauthorized, "SESSION_INVALID")
 	c.me(http.MethodGet, "/v1/me", p.token, nil).want(http.StatusUnauthorized, "TOKEN_INVALID")
 	c.signIn("native", p).want(http.StatusUnauthorized, "INVALID_CREDENTIALS")

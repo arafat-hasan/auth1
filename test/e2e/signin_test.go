@@ -212,6 +212,7 @@ func TestT36HashingSaturated(t *testing.T) {
 	const burst = 40 // × 64 MiB, in 384 MiB
 	answers := make([]answer, burst)
 	var wg sync.WaitGroup
+	defer wg.Wait() // also when this test fails first: a request may fail it only while it runs
 	for i := range burst {
 		wg.Go(func() { answers[i] = c.signIn("native", newPerson()) })
 	}

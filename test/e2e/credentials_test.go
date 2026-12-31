@@ -134,14 +134,12 @@ func TestT37SelfServiceMFA(t *testing.T) {
 	if on, _ := enrolled(); on {
 		t.Error("TOTP is on before a first code")
 	}
-	confirm := obj{"code": app.totp()}
-	app.codes = c.me(http.MethodPost, "/v1/me/totp/confirm", p.token, confirm).want(http.StatusOK, "").strs("recovery_codes")
+	app.codes = c.me(http.MethodPost, "/v1/me/totp/confirm", p.token, obj{"code": app.totp()}).want(http.StatusOK, "").strs("recovery_codes")
 	if on, left := enrolled(); !on || left != 10 || len(app.codes) != 10 {
 		t.Errorf("enrolled %t with %v codes left and %d given; want true, 10, 10", on, left, len(app.codes))
 	}
-	if again := c.me(http.MethodPost, "/v1/me/totp/confirm", p.token, confirm); again.body["recovery_codes"] != nil {
-		t.Error("the recovery codes were given twice")
-	}
+	// Given once: another right code gets no more of them.
+	c.me(http.MethodPost, "/v1/me/totp/confirm", p.token, obj{"code": app.totp()}).want(http.StatusConflict, "MFA_STATE_INVALID")
 	if how := c.message(p.email, "auth.notice_mfa_changed").variable("change"); how != "enrolled" {
 		t.Errorf("notice of %q; want enrolled", how)
 	}

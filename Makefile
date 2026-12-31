@@ -13,10 +13,11 @@ test:
 
 # The acceptance suite (test/e2e, TDD-08 §9) on a stack of its own, which it removes. E2E_RUN picks
 # cases, as in make e2e E2E_RUN='^TestT(9|14)[A-Z]'. A failure leaves the containers' logs in E2E_LOGS.
+# The pattern reaches the shell as it is: make expands no $ in it, and a quote does not end it.
 E2E_RUN ?= .
 E2E_LOGS ?= $(CURDIR)/logs/e2e
 e2e:
-	AUTH1_E2E_LOGS=$(E2E_LOGS) go test -tags e2e -count=1 -timeout 20m -v -run '$(E2E_RUN)' ./test/e2e
+	AUTH1_E2E_LOGS='$(E2E_LOGS)' go test -tags e2e -count=1 -timeout 20m -v -run '$(subst ','\'',$(value E2E_RUN))' ./test/e2e
 
 lint:
 	go vet ./...
