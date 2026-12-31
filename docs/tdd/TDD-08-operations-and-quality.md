@@ -3,7 +3,7 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.11 |
+| Version | 0.12 |
 | Date | 2026-12-31 |
 | SDD | [design.md](../design.md) 0.24: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
@@ -65,7 +65,7 @@ internal/
   worker/                  relay, jobs, leader election, gauges read from the database
   ops/                     operator commands
 test/e2e/                  the acceptance cases of SDD §15, against the built image and the local stack
-test/deploy/               what deploy/k8s must agree on with the configuration
+test/deploy/               what deploy/k8s must agree on with the configuration, and docs/runbooks with the code
 deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
                            recording and alert rules (prometheus)
 ```
@@ -468,10 +468,10 @@ Every alert has a `runbook` annotation, the path of a file named in §6.
 
 ## 6. Runbooks
 
-Each is a short procedure kept in `docs/runbooks/`, in the file named here. To be written with the implementation:
+Each is a short procedure kept in `docs/runbooks/`, in the file named here; its [index](../runbooks/README.md) has the alerts and the commands they share. `test/deploy` holds them to this list, the alerts, the commands, the metrics, the log messages and the schema. In outline:
 
 1. **Signing-key rotation.** (`signing-key-rotation.md`) Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing. Without a previous key, as on a new database, no replica is ready until then, and "No key can sign" is raised too: `auth1 keys force-activate` ends the wait.
-2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all --confirm all-accounts`; tell relying services to refresh their JWKS.
+2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all --confirm all-accounts`; tell relying services to refresh their JWKS. Where auth1 accepts service tokens, the key also forges those, with any scope and without a session: only its removal ends that.
 3. **Field-key rotation.** (`field-key-rotation.md`) TDD-01 §3.1.
 4. **Pepper rotation.** (`pepper-rotation.md`) §4.
 5. **Outbox backlog or parked rows.** (`outbox-backlog.md`)
@@ -482,7 +482,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here. To b
 10. **Denied service calls.** (`denied-service-calls.md`)
 11. **Expiry job stalled.** (`expiry-job-stalled.md`)
 12. **Hashing saturated.** (`hashing-saturated.md`)
-13. **Point-in-time restore.** (`point-in-time-restore.md`) Restore, with every replica stopped; run migrations. If the field key was rotated since that point, put the old key back in the keyring as `decrypt` and run `auth1 crypto reencrypt` again (TDD-01 §3.1). If the blind-index key was, run `auth1 crypto rebuild-bidx` before any replica starts (TDD-01 §3.2). Repeat every `auth1 accounts erase` made since, from the operators' own record: the restored audit log lacks them, and an account that the restore reopened is closed again first, through the API. Then `auth1 sessions revoke-all --confirm all-accounts`; check `signing_keys` against the keyring; announce that people must sign in again.
+13. **Point-in-time restore.** (`point-in-time-restore.md`) Restore, with every replica stopped; run migrations. If the field key was rotated since that point, put the old key back in the keyring as `decrypt` and run `auth1 crypto reencrypt` again (TDD-01 §3.1). If the blind-index key was, run `auth1 crypto rebuild-bidx` before any replica starts (TDD-01 §3.2). Check `signing_keys` against the keyring: a key added since that point waits again, and `auth1 keys force-activate` ends the wait. Run `auth1 sessions revoke-all --confirm all-accounts`, also before any replica starts, or sessions revoked since work again. Then start the replicas and repeat every status change, role change, closure and `auth1 accounts erase` made since, from the damaged cluster's audit log if it can be read, else from the operators' own record: the restored audit log lacks them, and an account that the restore reopened is closed again first, through the API. Addresses went back too, and an address that its owner gave up can reset the password again, so accounts that changed one since are suspended until support has restored it and, still suspended, their owner has reset the password; links used or cancelled since work again until they expire. Account versions went back too, so consumers of events read the accounts again from the directory. Announce that people must sign in again.
 14. **Job stalled.** (`job-stalled.md`) The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
 15. **Service down.** (`service-down.md`) No replica is scraped: none runs, or the scrape is broken. A replica that does not start says why in its last log line; an invalid configuration or keyring is the usual cause.
 16. **PostgreSQL down.** (`postgres-down.md`) Replicas come back by themselves once it answers.
@@ -566,5 +566,4 @@ On a release tag: the e2e suite again, the image build and an SBOM.
 ## 11. To be detailed
 
 - The OpenAPI code generator, decided (SDD D-19, closes O-6): `oapi-codegen` v2 (from v2.8.1) generates the types and a strict Chi server interface into `internal/http/gen`, from `api/openapi.yaml` 3.1 unchanged. It supports the 3.1 constructs the contract uses (`webhooks`, `const`, `examples` arrays). `output-options.skip-prune` is on, because pruning does not follow references from `webhooks` and would drop their body schemas; the webhook, which auth1 sends, is also generated as an inbound receiver that nothing mounts. `oneOf` schemas become union types with accessors. Rejected: moving to 3.0.3, which would lose `webhooks` and `const` for no gain; `ogen`, which does not implement the `mutualTLS` scheme (`workload`) and brings its own router instead of Chi.
-- Runbook texts.
 - Dashboards.
