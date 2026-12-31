@@ -241,7 +241,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 11.1.2 | 2 | An inventory of cryptography | Not met | Keys and algorithms are spread over TDD-01, 03, 04, 05 and 08. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
 | 11.2.1 | 2 | Proven implementations | Met | Go's standard library and `golang.org/x/crypto`: [`go.mod`](../../go.mod), [`field.go`](../../internal/adapters/crypto/field.go) |
 | 11.2.2 | 2 | Keys and algorithms can be replaced | Met | Signing, field and pepper keys are in keyrings: tokens, encrypted values and password hashes name their key, and passwords are hashed again when settings change. Two keys have no id beside their values, so replacing them costs more: the blind-index key needs every replica stopped (`auth1 crypto rebuild-bidx`), and the MAC key new recovery codes for everybody (TDD-08 §4). [`TestNeedsRehash`](../../internal/adapters/crypto/argon2id/hasher_test.go), [`TestRebuildIndexes`](../../internal/ops/rebuild_test.go), T-15 |
-| 11.2.3 | 2 | 128 bits of security | Not met | RSA keys of 2048 bits (112) are accepted for tokens and for clients. HMAC-SHA-1 in TOTP is under 6.5 and 11.4.1. [`TestLoadRefuses`](../../internal/adapters/keyring/file_test.go). [#150](https://github.com/arafat-hasan/auth1/issues/150) |
+| 11.2.3 | 2 | 128 bits of security | Met | P-256, or RSA of at least 3072 bits, for tokens and for clients, since [#150](https://github.com/arafat-hasan/auth1/issues/150). HMAC-SHA-1 in TOTP is under 6.5 and 11.4.1. [`TestLoadRefuses`](../../internal/adapters/keyring/file_test.go), [`TestParse`](../../internal/adapters/clientkeys/parse_test.go) |
 | 11.3.1 | 1 | No weak modes or padding | Met | Encryption is AES-256-GCM alone. For signatures see 11.6.1. [`field.go`](../../internal/adapters/crypto/field.go), [`TestOpenTamperedEveryByte`](../../internal/adapters/crypto/field_test.go) |
 | 11.3.2 | 1 | Approved ciphers only | Met | AES-256-GCM. [`field.go`](../../internal/adapters/crypto/field.go), [`TestSealNonceFresh`](../../internal/adapters/crypto/field_test.go) |
 | 11.3.3 | 2 | Changed ciphertext is refused | Met | [`TestOpenTamperedEveryByte`](../../internal/adapters/crypto/field_test.go), [`TestOpenOtherPlace`](../../internal/adapters/crypto/field_test.go), T-35 |
@@ -250,7 +250,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 11.4.3 | 2 | Signatures use a collision-resistant hash | Met | SHA-256. [`TestValidateRefusals`](../../internal/app/tokens/validate_test.go) |
 | 11.4.4 | 2 | Keys from passwords are stretched | Not applicable | No key comes from a password. |
 | 11.5.1 | 2 | Secrets are random, 128 bits at least | Met | Handles, links and tokens have 256 bits. Codes people type are shorter: see 6.5.4. [`TestNewLinkTokenAndHandle`](../../internal/domain/flow/secret_test.go) |
-| 11.6.1 | 2 | Approved signature algorithms only | Not met | RS256, the default, is RSASSA-PKCS1-v1_5, which appendix C disallows. ES256 is supported. [#150](https://github.com/arafat-hasan/auth1/issues/150) |
+| 11.6.1 | 2 | Approved signature algorithms only | Duty | The deployment, and each of its service clients, signs with ES256, the default since [#150](https://github.com/arafat-hasan/auth1/issues/150) (SDD D-12). RS256, which is RSASSA-PKCS1-v1_5 and which appendix C disallows, stays for a relying service that can verify nothing else. |
 
 ## V12 Secure communication
 

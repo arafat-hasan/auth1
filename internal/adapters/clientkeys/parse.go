@@ -16,9 +16,12 @@ import (
 // MaxSize bounds a JWKS, read from a file or fetched (TDD-05 §2).
 const MaxSize = 64 << 10
 
+// minRSABits is the smallest RSA key a client may sign with (SDD D-12).
+const minRSABits = 3072
+
 // Parse returns the usable keys of the JWKS data by kid (TDD-05 §2), and why each other key was
-// skipped. A key is used when it has a kid, its use is absent or sig, it is RSA of at least 2048
-// bits (RS256) or P-256 (ES256), and its alg, if given, is that one. Data over MaxSize, not a JWKS,
+// skipped. A key is used when it has a kid, its use is absent or sig, it is P-256 (ES256) or RSA
+// of at least minRSABits (RS256), and its alg, if given, is that one. Data over MaxSize, not a JWKS,
 // with a kid repeated among the keys that parse, or with no usable key is an error.
 func Parse(data []byte) (keys map[string]app.PublicKey, skipped []string, err error) {
 	if len(data) > MaxSize {
@@ -55,7 +58,7 @@ func Parse(data []byte) (keys map[string]app.PublicKey, skipped []string, err er
 		keys[kid] = pk
 	}
 	if len(keys) == 0 {
-		return nil, nil, errors.New("no usable key: each needs a kid, use sig and RSA 2048+ (RS256) or P-256 (ES256)")
+		return nil, nil, errors.New("no usable key: each needs a kid, use sig and P-256 (ES256) or RSA 3072+ (RS256)")
 	}
 	return keys, skipped, nil
 }
@@ -83,8 +86,8 @@ func usable(k jwk.Key, kid string) (app.PublicKey, string) {
 	var alg string
 	switch p := raw.(type) {
 	case *rsa.PublicKey:
-		if p.N.BitLen() < 2048 {
-			return app.PublicKey{}, "RSA under 2048 bits"
+		if p.N.BitLen() < minRSABits {
+			return app.PublicKey{}, "RSA under 3072 bits"
 		}
 		alg = "RS256"
 	case *ecdsa.PublicKey:

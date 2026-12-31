@@ -5,20 +5,20 @@ package main
 
 import (
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jws"
 
 	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 )
@@ -279,44 +279,45 @@ func TestForeignAudience(t *testing.T) {
 	}
 }
 
-// resign returns tok's header and claims with aud set to aud, signed with the example's RS256
-// key, the active one (a public test key: testdata/example/README.md).
+// resign returns tok with aud set to aud, signed as resignWith signs.
 func resign(t *testing.T, tok, aud string) string {
 	t.Helper()
 	return resignWith(t, tok, func(c map[string]any) { c["aud"] = aud })
 }
 
-// resignWith returns tok's header and claims as edit leaves them, signed as resign signs.
+// resignWith returns tok's header and claims as edit leaves them, signed with the example's active key,
+// the ES256 one (a public test key: testdata/example/README.md).
 func resignWith(t *testing.T, tok string, edit func(map[string]any)) string {
 	t.Helper()
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		t.Fatal("not a JWS")
-	}
-	var header map[string]any
-	if raw, err := base64.RawURLEncoding.DecodeString(parts[0]); err != nil || json.Unmarshal(raw, &header) != nil || header["alg"] != "RS256" {
-		t.Fatalf("header %s: %v", parts[0], err)
-	}
 	c := claims(t, tok)
 	edit(c)
 	payload, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	der, err := os.ReadFile("testdata/example/secrets/signing/rs256.pem") // serve tests run from the repository root
+	// serve may have changed the directory; the repository is two up from this file.
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("no caller")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "testdata/example/secrets/signing/es256.pem")) //nolint:gosec // the repository's test key
 	if err != nil {
 		t.Fatal(err)
 	}
-	block, _ := pem.Decode(der)
+	block, _ := pem.Decode(data)
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := parts[0] + "." + base64.RawURLEncoding.EncodeToString(payload)
-	sum := sha256.Sum256([]byte(input))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key.(*rsa.PrivateKey), crypto.SHA256, sum[:])
+	h := jws.NewHeaders()
+	for k, v := range map[string]any{"kid": header(t, tok)["kid"], "typ": "at+jwt"} {
+		if err := h.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := jws.Sign(payload, jws.WithKey(jwa.ES256(), key, jws.WithProtectedHeaders(h)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+	return string(out)
 }

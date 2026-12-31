@@ -104,11 +104,11 @@ func TestT15KeyPromotion(t *testing.T) {
 	c := newClient(t)
 	replicas := []*replica{s.a, s.b}
 	p := c.register(false)
-	current, err := keyID("rs256.pem")
+	current, err := keyID("es256.pem")
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := keyID("es256.pem")
+	next, err := keyID("rs256.pem")
 	if err != nil {
 		t.Fatal(err)
 	}
