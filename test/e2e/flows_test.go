@@ -331,9 +331,20 @@ func (c *client) sent(account string) int {
 // go at once (L-7: one a minute).
 func (c *client) ageSends(flow string) {
 	c.Helper()
-	const to = "target_bidx IN (SELECT target_bidx FROM challenges WHERE flow_id = $1)"
-	c.exec("UPDATE challenge_sends SET sent_at = sent_at - interval '5 minutes' WHERE "+to, flow)
-	c.exec("UPDATE challenges SET last_sent_at = last_sent_at - interval '5 minutes' WHERE last_sent_at IS NOT NULL AND "+to, flow)
+	c.age("flow_id = $1", flow)
+}
+
+// ageAccount is ageSends for every flow of the account.
+func (c *client) ageAccount(account string) {
+	c.Helper()
+	c.age("flow_id IN (SELECT id FROM flows WHERE account_id = $1)", account)
+}
+
+func (c *client) age(challenges, id string) {
+	c.Helper()
+	to := "target_bidx IN (SELECT target_bidx FROM challenges WHERE " + challenges + ")"
+	c.exec("UPDATE challenge_sends SET sent_at = sent_at - interval '5 minutes' WHERE "+to, id)
+	c.exec("UPDATE challenges SET last_sent_at = last_sent_at - interval '5 minutes' WHERE last_sent_at IS NOT NULL AND "+to, id)
 }
 
 // metric returns the value of the replica's first series of the metric with the label.

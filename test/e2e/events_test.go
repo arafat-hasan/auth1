@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -74,6 +75,11 @@ func consume(url string) (*eventLog, error) {
 }
 
 func (l *eventLog) close() { _ = l.conn.Close() }
+
+// publish publishes a message that auth1 did not write.
+func (l *eventLog) publish(ctx context.Context, msg amqp.Publishing) error {
+	return l.ch.PublishWithContext(ctx, exchange, "e2e.planted", false, false, msg)
+}
 
 func (l *eventLog) all() []event {
 	l.mu.Lock()
