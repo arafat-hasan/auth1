@@ -76,7 +76,7 @@ func (k *Keys) List(ctx context.Context, actor string) ([]KeyStatus, error) {
 			out = append(out, KeyStatus{Kid: p.Kid, Alg: p.Alg, Published: &published[i]})
 		}
 	}
-	if err := r.succeeded(ctx, map[string]any{"count": len(out)}); err != nil {
+	if err := r.finished(ctx, map[string]any{"count": len(out)}); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -3,8 +3,8 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
-| Date | 2026-12-29 |
+| Version | 0.6 |
+| Date | 2026-12-31 |
 | SDD | [design.md](../design.md) 0.23: D-2, D-3, D-5, D-18, D-19, §11 |
 | Owner | Arafat Hasan |
 
@@ -74,7 +74,7 @@ text, and the policy is validated at start-up against the registry.
 | Format | `0x01` (format version) ‖ key id (2 bytes, big-endian) ‖ nonce (12) ‖ ciphertext ‖ tag (16) |
 | Associated data | `auth1|<table>|<column>|<row id>`. The row id is the row's primary key: its uuid in canonical lower-case hyphenated form, or, for `refresh_tokens` (keyed by `token_hash`), the lower-case hex of `token_hash`, and for `idempotency_keys` (keyed by `caller` and `key`), the lower-case hex of `sha256(caller ‖ 0x00 ‖ key)`. A ciphertext moved to another row or column fails to open |
 | Keyring | File `encryption.keyring_file`: a YAML list `keys:` of `{id (1…65535, unique), key (base64, 32 bytes), state: active|decrypt}`, as the signing keyring (TDD-04 §5.1). Exactly one `active` |
-| Rotation | 1) add the key as `decrypt` to every replica; 2) make it `active` (old one `decrypt`); 3) once every replica has it active (the 30 s poll; each logs `keyring reloaded`), `auth1 crypto reencrypt --key <new id>` rewrites every field under the new key (below); 4) run it again: when it **succeeds** and reports nothing rewritten, remove the old key. A run that failed says `INCOMPLETE`, whatever it counted: the old key is still needed |
+| Rotation | 1) add the key as `decrypt` to every replica; 2) make it `active` (old one `decrypt`); 3) once every replica has it active (each logs `keyring reloaded` with the file of the field keyring, not the pepper's, within 30 s of the change reaching its mount; one started since read the new file at its start and logs nothing), `auth1 crypto reencrypt --key <new id>` rewrites every field under the new key (below); 4) run it again: when it **succeeds** and reports nothing rewritten, remove the old key. A run that failed says `INCOMPLETE`, whatever it counted: the old key is still needed. Keep a removed key outside the keyring for as long as a backup from before the re-encryption may be restored (TDD-08 §6.13) |
 | Encrypted columns | `accounts.display_name`, `identifiers.value`, `challenges.secret`, `challenges.target_value`, `flows.pending_secret`, `totp_factors.secret`, `refresh_tokens.successor_enc`, `idempotency_keys.response` |
 
 **Re-encryption** runs beside live traffic. It reads each table by primary key, a page at a time,
@@ -83,8 +83,9 @@ transaction; and writes a page with one statement that changes a value only whil
 ciphertext read (`SKIP LOCKED`), so it waits for no request, overwrites nothing newer and moves no
 account's version. A row it had to leave is taken by the next pass over the tables; it passes until
 a pass finds nothing under another key. It keeps no position: an interrupted run is run again, and
-skips what is done. It fails, having rewritten what it could, when a value cannot be opened (named
-by table, column and row id, never by content), or when values under another key keep appearing: a
+skips what is done. It fails, having rewritten what it could, when a value cannot be opened (counted
+by column, never shown; the first 100 whose key is a uuid are named by row id; those of
+`refresh_tokens` and `idempotency_keys`, which are not named, expire by themselves), or when values under another key keep appearing: a
 replica then still seals with the old key. It refuses to start when its own keyring has another
 active key than `--key`: with a stale file it would move values back to the old key, or find nothing
 to do. It cannot know what key each replica has active, so
@@ -101,9 +102,9 @@ step 3's wait and step 4's second run are the operator's.
 - **Rotation** is a planned operation **with every replica stopped**. Expect to do it rarely, if ever.
   1. Stop every replica (scale to 0).
   2. Replace `encryption.blind_index_key_file`, keeping the old key until the end.
-  3. `auth1 crypto rebuild-bidx`: recomputes every index under the configured key.
+  3. `auth1 crypto rebuild-bidx`: recomputes every index under the configured key. No replica is left to `kubectl exec` into, so it runs as a job with the service's configuration and secrets.
   4. Start the replicas.
-- **The command** runs as `auth1_app`. In one transaction it recomputes each index from the decrypted value (a challenge's from its identifier or its `target_value`, a send's from its challenge) and deletes the bootstrap keys, which the job replaces, after looking for its open invitation. Interrupted, it has changed nothing; run again, it changes only what differs. It refuses to run while another session of the service's role is connected to the database, and locks the tables against writers. It stops, naming both identifier ids, if two accounts hold one verified value, which only replicas running with different keys can cause.
+- **The command** runs as `auth1_app`. In one transaction it recomputes each index from the decrypted value (a challenge's from its identifier or its `target_value`, a send's from its challenge) and deletes the bootstrap keys, which the job replaces, after looking for its open invitation. Interrupted, it has changed nothing; run again, it changes only what differs. If it fails saying that the commit was not confirmed, the indexes may be under the new key already: run it again before starting a replica or going back to the old key. It refuses to run while another session of the service's role is connected to the database, and locks the tables against writers. It stops, naming both identifier ids, if two accounts hold one verified value, which only replicas running with different keys can cause, and fails, naming the first 100, if values cannot be opened.
 - **Why not a second column beside live traffic:** a replica reads the key at start-up and holds only one, so whatever the schema offers, it would look up and write under the old key until it restarts, and the same address could be verified twice. Keeping two keys in every lookup, uniqueness check and send limit is not worth it for so rare an operation; nor does the change then need DDL or the migrator's role.
 - **Going back** is the same procedure with the old key.
 
@@ -465,7 +466,8 @@ erasure is one transaction under the account's lock, and running it again is har
 roles, its audit rows, and its events, published or not: they hold no personal data, and consumers
 still need the unpublished ones. Stored idempotency responses, which may hold the display name and
 cannot be found by account, go within `retention.idempotency_keys`. Backups, and what other services
-copied, are outside auth1. No event is emitted: consumers had `account.deleted`.
+copied, are outside auth1; a restore brings back what was erased since, so the erasure is run again
+(TDD-08 §6.13). No event is emitted: consumers had `account.deleted`.
 
 ## 6. Implementation guidelines *(guideline)*
 

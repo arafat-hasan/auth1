@@ -27,8 +27,9 @@ func newSessionsCmd(environ func() []string) *cobra.Command {
 		Short: "Revoke every live session, of one account or of all",
 		Long: "Without --account it signs out everybody, and needs --confirm " + confirmAllAccounts + ". " +
 			"It revokes the sessions that were live when it started, in batches; an interrupted run " +
-			"keeps what it did, and running it again does the rest. Access tokens already issued stay " +
-			"valid until they expire (tokens.access_ttl) wherever only their signature is checked.",
+			"keeps what it did, and running it again does the rest. Each run has its own start: another one " +
+			"also signs out whoever signed in after the last. Access tokens already issued stay valid until " +
+			"they expire (tokens.access_ttl) wherever only their signature is checked.",
 		Args: cobra.NoArgs,
 	}, func([]string) error {
 		if !revoke.Flags().Changed("account") {
@@ -46,7 +47,7 @@ func newSessionsCmd(environ func() []string) *cobra.Command {
 		}
 		return nil
 	}, func(c *cobra.Command, _ []string, e operatorEnv) error {
-		s, err := ops.NewSessions(postgres.NewOperatorSessions(e.db), e.uow, postgres.NewOutbox(e.db, system.UUIDv7{}), e.audit, ops.SessionBatch)
+		s, err := ops.NewSessions(postgres.NewOperatorSessions(e.db), e.uow, postgres.NewOutbox(e.db, system.UUIDv7{}), e.audit, ops.SessionBatch, ops.SettleWait)
 		if err != nil {
 			return err
 		}
@@ -61,12 +62,12 @@ func newSessionsCmd(environ func() []string) *cobra.Command {
 			}
 		} else {
 			got, err := s.RevokeAll(c.Context(), e.actor)
-			if err != nil {
+			if err != nil && !errors.Is(err, ops.ErrNotAudited) {
 				return fmt.Errorf("stopped after revoking %s of %s; run it again for the rest: %w",
 					plural(got.Sessions, "session"), plural(got.Accounts, "account"), err)
 			}
-			if _, err = fmt.Fprintf(out, "revoked %s of %s\n", plural(got.Sessions, "session"), plural(got.Accounts, "account")); err != nil {
-				return err
+			if _, perr := fmt.Fprintf(out, "revoked %s of %s\n", plural(got.Sessions, "session"), plural(got.Accounts, "account")); perr != nil || err != nil {
+				return errors.Join(err, perr)
 			}
 		}
 		_, err = fmt.Fprintf(out, "access tokens already issued stay valid for up to %s where they are checked offline; "+

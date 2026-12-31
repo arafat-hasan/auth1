@@ -1072,10 +1072,12 @@ Operator commands (TDD-08 §1, TDD-01 §3, §5.1, TDD-04 §2, §5.3): `internal/
 `internal/app/operator.go`, whose stores are `internal/adapters/postgres/operator_*.go`; a new command is
 wrapped in `operatorCmd` (`cmd/auth1/operator.go`: `--config`, `--actor`, and a `check` that runs before
 the configuration is read, where `--confirm` is judged) and audited through `ops.run`: `succeeded` in the
-change's transaction, `failed` after it, on a context that outlives an interruption, with a fixed text from
-`reason`, never the error's. `Keys.ForceActivate` only moves `first_published_at` back, for a key `active`
+change's transaction, `finished` for work done outside one, `failed` after it, both on a context that
+outlives an interruption, with a fixed text from `reason`, never the error's. `UnitOfWork.Do` matches
+`app.ErrCommitUnknown` when a COMMIT was sent and not answered (`outcome unknown`). `Keys.ForceActivate` only moves `first_published_at` back, for a key `active`
 or `next` in the file. `Sessions.RevokeAll` takes the sessions live at its start, 100 accounts a
-transaction, each with its event and audit row; `lockAccounts` locks accounts for a store without opening
+transaction, each with its event and audit row, and waits `SettleWait` for transactions begun before it
+(`ErrOpenTransaction`); `lockAccounts` locks accounts for a store without opening
 their names. `Fields.Reencrypt` reads without a lock, seals outside any transaction and replaces a value
 only if it is still the one read (`FOR NO KEY UPDATE SKIP LOCKED`), so it moves no version; it repeats
 until a pass finds nothing and is `ErrStillSealing` when that never comes. It takes the new key's id (`--key`)

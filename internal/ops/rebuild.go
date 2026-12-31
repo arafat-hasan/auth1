@@ -36,9 +36,6 @@ func (x *Indexes) Rebuild(ctx context.Context, actor string) (app.RebuiltIndexes
 	r := run{audit: x.audit, actor: actor, action: ActionRebuildIndexes}
 	var n app.RebuiltIndexes
 	err := x.uow.Do(ctx, func(ctx context.Context) error {
-		if err := x.store.Exclude(ctx); err != nil {
-			return err
-		}
 		var err error
 		if n, err = x.store.Rebuild(ctx); err != nil {
 			return err

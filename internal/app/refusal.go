@@ -15,6 +15,10 @@ var ErrStoreUnavailable = &domain.Error{
 	Code: domain.CodeUnavailable, Detail: "The service is temporarily unavailable.", RetryAfter: time.Second,
 }
 
+// ErrCommitUnknown is matched by the error of a transaction whose COMMIT was sent and not answered: its
+// changes may have been made. Running it again blindly is not safe.
+var ErrCommitUnknown = errors.New("the database did not confirm the commit: the change may have been made")
+
 // refusal returns the domain error by which err refuses an operation, to be audited. It is nil for
 // a failure: an err that holds none, and the server conditions ErrStoreUnavailable and
 // ErrOverloaded, whose audit would wait for the same exhausted pool and record a decision nobody

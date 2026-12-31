@@ -80,6 +80,12 @@ func NewOperatorFields(db *bun.DB, fc app.FieldResealer) *OperatorFields {
 	return &OperatorFields{db: db, fc: fc}
 }
 
+// ActiveKey implements app.OperatorFields.
+func (r *OperatorFields) ActiveKey() uint16 {
+	id, _ := r.fc.ActiveKey()
+	return id
+}
+
 // Columns implements app.OperatorFields.
 func (r *OperatorFields) Columns() []string {
 	out := make([]string, len(sealedColumns))
@@ -102,6 +108,9 @@ func (r *OperatorFields) Reseal(ctx context.Context, column string, after []stri
 	i := slices.IndexFunc(sealedColumns, func(c sealedColumn) bool { return c.name() == column })
 	if i < 0 {
 		return app.ResealedPage{}, fmt.Errorf("re-encrypt: no encrypted column %s", column)
+	}
+	if limit < 1 {
+		return app.ResealedPage{}, fmt.Errorf("re-encrypt %s: a page of %d rows", column, limit)
 	}
 	c := sealedColumns[i]
 	stale, page, err := r.stale(ctx, c, after, limit)
@@ -131,7 +140,11 @@ func (r *OperatorFields) Reseal(ctx context.Context, column string, after []stri
 		}
 		plain, err := r.fc.Open(at, v.old)
 		if errors.Is(err, app.ErrCiphertextInvalid) || errors.Is(err, app.ErrUnknownKey) {
-			page.Unreadable = append(page.Unreadable, c.row(v.key))
+			page.Unreadable++
+			// A token's hash and a caller's idempotency key are not for output (G-6).
+			if len(v.key) == 1 && uuid.Validate(v.key[0]) == nil {
+				page.UnreadableRows = append(page.UnreadableRows, column+" "+v.key[0])
+			}
 			continue
 		}
 		if err != nil {
@@ -149,16 +162,8 @@ func (r *OperatorFields) Reseal(ctx context.Context, column string, after []stri
 			}
 		}
 	}
-	return page, flush()
-}
-
-// row names a row for an operator: with its key only when that is a uuid, since a token's hash and
-// a caller's idempotency key are not for output (G-6).
-func (c sealedColumn) row(key []string) string {
-	if len(key) == 1 && uuid.Validate(key[0]) == nil {
-		return c.name() + " " + key[0]
-	}
-	return c.name()
+	err = flush() // which adds to page
+	return page, err
 }
 
 // pageQuery is the read of up to limit rows of c past after (nil: from the start), in key order: each
@@ -185,6 +190,9 @@ func (c sealedColumn) pageQuery(header []byte, after []string, limit int) (strin
 // key, and the page with its Next.
 func (r *OperatorFields) stale(ctx context.Context, c sealedColumn, after []string, limit int) ([]staleValue, app.ResealedPage, error) {
 	_, header := r.fc.ActiveKey()
+	if len(header) == 0 {
+		return nil, app.ResealedPage{}, errors.New("the active key marks no ciphertext") // every value would look done
+	}
 	q, params := c.pageQuery(header, after, limit)
 	rows, err := Conn(ctx, r.db).QueryContext(ctx, q, params...)
 	if err != nil {

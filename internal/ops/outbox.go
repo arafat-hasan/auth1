@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 
@@ -19,7 +18,7 @@ const (
 
 // Outbox holds the operator commands on parked outbox rows (TDD-06 §3.1, TDD-08 §1). Every
 // command is audited as the operator who ran it (SDD §6); a change is audited in its own
-// transaction, a refusal after it. No audit entry or output holds a row's body (G-6).
+// transaction, a refusal or a failure after it. No audit entry or output holds a row's body (G-6).
 type Outbox struct {
 	store app.ParkedOutbox
 	uow   app.UnitOfWork
@@ -39,15 +38,13 @@ func (o *Outbox) List(ctx context.Context, actor string, limit int) ([]app.Parke
 	if err := CheckActor(actor); err != nil {
 		return nil, err
 	}
+	r := run{audit: o.audit, actor: actor, action: ActionOutboxList}
 	rows, err := o.store.ListParked(ctx, limit)
 	if err != nil {
-		return nil, err
+		return nil, r.failed(ctx, nil, err)
 	}
-	if err := o.audit.Write(ctx, app.AuditEntry{
-		ActorKind: app.ActorOperator, ActorID: actor, Action: ActionOutboxList, Outcome: app.OutcomeSuccess,
-		Details: map[string]any{"count": len(rows)},
-	}); err != nil {
-		return nil, fmt.Errorf("audit: %w", err)
+	if err := r.finished(ctx, map[string]any{"count": len(rows)}); err != nil {
+		return nil, err
 	}
 	return rows, nil
 }
@@ -77,22 +74,11 @@ func (o *Outbox) change(ctx context.Context, actor string, id uuid.UUID, action 
 		if row, err = apply(ctx, id); err != nil {
 			return err
 		}
-		return o.audit.Write(ctx, app.AuditEntry{
-			AccountID: row.Subject, ActorKind: app.ActorOperator, ActorID: actor, Action: action,
-			Outcome: app.OutcomeSuccess,
-			Details: map[string]any{"row": row.ID.String(), "destination": row.Destination, "type": row.Type},
-		})
+		return run{audit: o.audit, actor: actor, action: action, account: row.Subject}.
+			succeeded(ctx, map[string]any{"row": row.ID.String(), "destination": row.Destination, "type": row.Type})
 	})
-	if errors.Is(err, app.ErrNotParked) {
-		if aerr := o.audit.Write(ctx, app.AuditEntry{
-			ActorKind: app.ActorOperator, ActorID: actor, Action: action, Outcome: app.OutcomeFailure,
-			Details: map[string]any{"row": id.String(), "reason": "not parked"},
-		}); aerr != nil {
-			return app.ParkedRow{}, errors.Join(err, fmt.Errorf("audit: %w", aerr))
-		}
-	}
 	if err != nil {
-		return app.ParkedRow{}, err
+		return app.ParkedRow{}, run{audit: o.audit, actor: actor, action: action}.failed(ctx, map[string]any{"row": id.String()}, err)
 	}
 	return row, nil
 }

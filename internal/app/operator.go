@@ -47,6 +47,9 @@ type RevokedSessions struct {
 type OperatorSessions interface {
 	// Now returns the database's time, a run's cut-off.
 	Now(ctx context.Context) (time.Time, error)
+	// OpenSince reports whether another transaction of the service that began up to before is open:
+	// a sign-in in it may still commit a session created then.
+	OpenSince(ctx context.Context, before time.Time) (bool, error)
 	// RevokeBatch revokes, for reason operator, the live sessions created up to before of the
 	// first limit accounts past after that have any. It returns what it revoked by account id, and
 	// the last account it looked at; uuid.Nil when none was left.
@@ -68,10 +71,10 @@ type FieldResealer interface {
 type ResealedPage struct {
 	Resealed int // values this step moved to the active key
 	// Left are values to look at again: locked, or changed since they were read.
-	Left int
-	// Unreadable are the rows whose value cannot be opened, as "<table>.<column> <row id>"; the row
-	// id is left out when it is not a uuid.
-	Unreadable []string
+	Left       int
+	Unreadable int // values that cannot be opened
+	// UnreadableRows names the rows of Unreadable whose key is a uuid, as "<table>.<column> <row id>".
+	UnreadableRows []string
 	// Next continues the column; nil after its last page.
 	Next []string
 }
@@ -79,9 +82,11 @@ type ResealedPage struct {
 // OperatorFields re-encrypts the encrypted columns under the active key (TDD-01 §3.1). It takes no
 // account lock and moves no version.
 type OperatorFields interface {
+	// ActiveKey returns the id of the key Reseal moves values to.
+	ActiveKey() uint16
 	// Columns are the encrypted columns, as "<table>.<column>".
 	Columns() []string
-	// Reseal reads up to limit rows of column past after (nil: from the start) and rewrites the
+	// Reseal reads up to limit (at least 1) rows of column past after (nil: from the start) and rewrites the
 	// values under another key that nobody has changed or holds meanwhile.
 	Reseal(ctx context.Context, column string, after []string, limit int) (ResealedPage, error)
 }
@@ -93,6 +98,10 @@ var ErrServiceRunning = errors.New("another session of the service's database ro
 // ErrIndexConflict is returned by OperatorIndexes.Rebuild when two accounts hold one verified
 // value. The error names the identifiers' ids.
 var ErrIndexConflict = errors.New("two accounts hold the same verified identifier")
+
+// ErrIndexUnreadable is returned by OperatorIndexes.Rebuild when values cannot be opened, so that their
+// index cannot be computed. The error counts them and names the first rows.
+var ErrIndexUnreadable = errors.New("values open under no key of the field keyring")
 
 // BootstrapCaller is the caller of the bootstrap job's idempotency keys, which are
 // "<BootstrapJob>:<email blind index in hexadecimal>" (TDD-02 §8.1).
@@ -106,10 +115,8 @@ type RebuiltIndexes struct {
 // OperatorIndexes recomputes the blind indexes under the configured key (TDD-01 §3.2), in the
 // caller's transaction, which makes it all or nothing.
 type OperatorIndexes interface {
-	// Exclude refuses with ErrServiceRunning while the service is running, and locks the tables
-	// against writers until the transaction ends.
-	Exclude(ctx context.Context) error
-	// Rebuild recomputes every index that differs. It needs Exclude.
+	// Rebuild recomputes every index that differs. It refuses with ErrServiceRunning while the service
+	// is running, and locks the tables against writers until the transaction ends.
 	Rebuild(ctx context.Context) (RebuiltIndexes, error)
 }
 

@@ -21,7 +21,13 @@ import (
 
 func newSessions(t *testing.T, e *opsEnv, audit app.AuditWriter, batch int) *ops.Sessions {
 	t.Helper()
-	s, err := ops.NewSessions(postgres.NewOperatorSessions(e.db), e.uow, e.outbox, audit, batch)
+	return newSessionsSettle(t, e, audit, batch, 10*time.Second)
+}
+
+// newSessionsSettle is newSessions with another wait for the transactions from before the run.
+func newSessionsSettle(t *testing.T, e *opsEnv, audit app.AuditWriter, batch int, settle time.Duration) *ops.Sessions {
+	t.Helper()
+	s, err := ops.NewSessions(postgres.NewOperatorSessions(e.db), e.uow, e.outbox, audit, batch, settle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +232,10 @@ func TestSessionsRevokeAllLive(t *testing.T) {
 		})
 	})
 	time.Sleep(50 * time.Millisecond)
-	cutoff := time.Now()
+	cutoff, err := postgres.NewOperatorSessions(e.db).Now(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := newSessions(t, e, e.audit, 3).RevokeAll(t.Context(), "alice")
 	time.Sleep(20 * time.Millisecond)
 	stop()
@@ -234,13 +243,120 @@ func TestSessionsRevokeAllLive(t *testing.T) {
 	if err != nil || got.Sessions < len(before) {
 		t.Fatalf("RevokeAll = %+v, %v", got, err)
 	}
-	if n := e.count(t, "SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND created_at < ?", cutoff.Add(-20*time.Millisecond)); n != 0 {
+	if n := e.count(t, "SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND created_at <= ?", cutoff); n != 0 {
 		t.Errorf("%d sessions from before the run are live", n)
 	}
 	if e.live(t, uuid.Nil) == 0 {
 		t.Error("the run also revoked the sign-ins that followed it")
 	}
 	e.checkVersions(t)
+}
+
+// TestSessionsRevokeBatchCutoff leaves a session created after the cut-off, of the same account and of
+// another.
+func TestSessionsRevokeBatchCutoff(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	both, later := e.someone(t), e.someone(t)
+	was, _ := e.session(t, both)
+	store := postgres.NewOperatorSessions(e.db)
+	before, err := store.Now(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.session(t, both)
+	e.session(t, later)
+	e.do(t, func(ctx context.Context) error {
+		got, _, err := store.RevokeBatch(ctx, before, uuid.Nil, 10)
+		if err == nil && !slices.Equal(got, []app.RevokedSessions{{AccountID: both, Count: 1}}) {
+			t.Errorf("RevokeBatch = %+v, want the one session from before", got)
+		}
+		return err
+	})
+	if e.live(t, both) != 1 || e.live(t, later) != 1 {
+		t.Errorf("%d and %d live sessions, want the later ones", e.live(t, both), e.live(t, later))
+	}
+	if n := e.count(t, "SELECT count(*) FROM sessions WHERE id = ? AND revoked_at IS NOT NULL", was); n != 1 {
+		t.Error("the session from before is live")
+	}
+}
+
+// openSignIn begins a sign-in of the account and commits it when the returned function is called.
+func (e *opsEnv) openSignIn(t *testing.T, accountID uuid.UUID) (commit func()) {
+	t.Helper()
+	created, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- e.uow.Do(context.WithoutCancel(t.Context()), func(ctx context.Context) error {
+			defer close(created)
+			if _, err := e.accounts.GetForUpdate(ctx, accountID); err != nil {
+				return err
+			}
+			id := uuid.Must(uuid.NewV7())
+			if err := e.sessions.Create(ctx, session.NewSession{ID: id, AccountID: accountID, ClientID: "web", AMR: []string{"pwd"},
+				AuthTime: time.Now(), IdleTTL: time.Hour, AbsoluteTTL: time.Hour}, crypto.SHA256(id[:])); err != nil {
+				return err
+			}
+			created <- struct{}{}
+			<-release
+			return nil
+		})
+	}()
+	<-created
+	commit = sync.OnceFunc(func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Errorf("the sign-in failed: %v", err)
+		}
+	})
+	t.Cleanup(commit)
+	return commit
+}
+
+// TestSessionsRevokeAllOpenSignIn has a sign-in that began before the run and commits once the run has
+// passed its account.
+func TestSessionsRevokeAllOpenSignIn(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	slow, other := e.someone(t), e.someone(t)
+	e.session(t, other)
+	commit := e.openSignIn(t, slow)
+	type result struct {
+		got ops.Revoked
+		err error
+	}
+	done := make(chan result, 1)
+	s := newSessions(t, e, e.audit, 2)
+	go func() {
+		got, err := s.RevokeAll(t.Context(), "alice")
+		done <- result{got, err}
+	}()
+	for deadline := time.Now().Add(5 * time.Second); e.live(t, other) != 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // past an empty pass
+	commit()
+	if r := <-done; r.err != nil || r.got != (ops.Revoked{Accounts: 2, Sessions: 2}) {
+		t.Errorf("RevokeAll = %+v, %v; want the open sign-in's session too", r.got, r.err)
+	}
+	if n := e.live(t, uuid.Nil); n != 0 {
+		t.Errorf("%d live sessions, want none from before the run", n)
+	}
+}
+
+// TestSessionsRevokeAllStuckTransaction gives up waiting, having revoked what it could see.
+func TestSessionsRevokeAllStuckTransaction(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	stuck, other := e.someone(t), e.someone(t)
+	e.session(t, other)
+	e.openSignIn(t, stuck)
+	got, err := newSessionsSettle(t, e, e.audit, 2, 100*time.Millisecond).RevokeAll(t.Context(), "alice")
+	if !errors.Is(err, ops.ErrOpenTransaction) || got != (ops.Revoked{Accounts: 1, Sessions: 1}) {
+		t.Errorf("RevokeAll = %+v, %v; want the other session and ErrOpenTransaction", got, err)
+	}
+	if a := e.lastAudit(t, "sessions.revoke_all", app.OutcomeFailure); a.Details["reason"] != "a transaction from before the run is open" {
+		t.Errorf("audit = %+v", a)
+	}
 }
 
 func TestSessionsRevokeAccount(t *testing.T) {

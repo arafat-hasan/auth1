@@ -3,8 +3,8 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.10 |
-| Date | 2026-12-29 |
+| Version | 0.11 |
+| Date | 2026-12-31 |
 | SDD | [design.md](../design.md) 0.23: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
@@ -24,10 +24,13 @@ testing and CI.
 | `auth1 crypto reencrypt --key <id> \| rebuild-bidx` | Field-key rotation, beside live traffic; blind-index key rotation, with every replica stopped (audited; TDD-01 §3) |
 | `auth1 accounts erase <id> --confirm <id>` | Erase a deleted account's personal data (audited; TDD-01 §5.1) |
 
-Operator commands run as a Kubernetes job or `kubectl exec`, with the same configuration. They
+Operator commands run as a Kubernetes job or `kubectl exec`, with the same configuration
+(`rebuild-bidx` as a job: it needs every replica stopped). They
 write `auth_audit` rows with `actor_kind = 'operator'` and the operator name from `--actor`
-(required). Each run that reaches the database writes one, with counts and ids only; a run refused,
-failed or interrupted writes it as a `failure` with the reason. They connect as the service's role.
+(required). Each run that reaches the database writes one, with counts and ids only, and
+`sessions revoke-all --confirm all-accounts` also one for each account. A run refused, failed or
+interrupted writes it as a `failure` with the reason; `outcome unknown` means that the database did
+not confirm the commit, so the change may have been made. They connect as the service's role.
 What `--confirm` asks for is checked before anything is read: a flag, not a prompt, so that it works
 without a terminal.
 
@@ -436,7 +439,7 @@ Each is a short procedure kept in `docs/runbooks/`. To be written with the imple
 10. **Denied service calls.**
 11. **Expiry job stalled.**
 12. **Hashing saturated.**
-13. **Point-in-time restore.** Restore; run migrations; `auth1 sessions revoke-all --confirm all-accounts`; check `signing_keys` against the keyring; announce that people must sign in again.
+13. **Point-in-time restore.** Restore, with every replica stopped; run migrations. If the field key was rotated since that point, put the old key back in the keyring as `decrypt` and run `auth1 crypto reencrypt` again (TDD-01 §3.1). If the blind-index key was, run `auth1 crypto rebuild-bidx` before any replica starts (TDD-01 §3.2). Repeat every `auth1 accounts erase` made since, from the operators' own record: the restored audit log lacks them. Then `auth1 sessions revoke-all --confirm all-accounts`; check `signing_keys` against the keyring; announce that people must sign in again.
 14. **Job stalled.** The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
 
 ## 7. Jobs

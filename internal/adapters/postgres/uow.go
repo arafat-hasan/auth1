@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
 	"go.opentelemetry.io/otel/codes"
@@ -156,8 +157,9 @@ func NewUnitOfWork(db *bun.DB, acquireTimeout time.Duration, tp trace.TracerProv
 // once. It rolls back when fn or that update returns an error, or fn panics; the panic continues
 // after the rollback. A Do inside fn joins the open transaction. Do returns UNAVAILABLE wrapping
 // the cause when no connection is free within the acquire timeout, when the transaction cannot
-// begin, or when COMMIT could not be sent; when ctx ends first, ctx's error. A COMMIT that fails after it
-// was sent is returned as it is: it may have been applied, so it is not safe to retry.
+// begin, or when COMMIT could not be sent; when ctx ends first, ctx's error. A COMMIT that was sent
+// and that the server did not answer matches app.ErrCommitUnknown: it may have been applied, so it is
+// not safe to retry. One the server refused is returned as it is.
 func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error) (err error) {
 	if inTx(ctx) {
 		return fn(ctx)
@@ -205,14 +207,31 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 	if err = t.finish(ctx); err != nil {
 		return err
 	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("commit: %w", ctx.Err()) // not sent
+	}
 	committed = true
 	if err := tx.Commit(); err != nil {
 		if pgconn.SafeToRetry(err) {
 			return failure(ctx, "commit", err)
 		}
+		if commitUnknown(err) {
+			return fmt.Errorf("commit: %w: %w", app.ErrCommitUnknown, err)
+		}
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// commitUnknown reports whether err, from a COMMIT that is not safe to retry, leaves open whether it
+// was applied: it does unless the server refused it, or database/sql had rolled back already. ctx's
+// own error does, since pgx returns it for a COMMIT that was sent too.
+func commitUnknown(err error) bool {
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) {
+		return refused.Severity != "ERROR" // FATAL: the server ended the connection
+	}
+	return !errors.Is(err, pgx.ErrTxCommitRollback) && !errors.Is(err, sql.ErrTxDone)
 }
 
 // Savepoint implements app.Savepoints: it runs fn under a savepoint of the transaction Do opened.

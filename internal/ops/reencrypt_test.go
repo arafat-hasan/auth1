@@ -160,7 +160,7 @@ func newReencrypt(t *testing.T, e *opsEnv, fc app.FieldResealer) *ops.Fields {
 // newReencryptWait is newReencrypt with another wait between the passes.
 func newReencryptWait(t *testing.T, e *opsEnv, fc app.FieldResealer, wait time.Duration) *ops.Fields {
 	t.Helper()
-	f, err := ops.NewFields(postgres.NewOperatorFields(e.db, fc), fc, e.audit, wait)
+	f, err := ops.NewFields(postgres.NewOperatorFields(e.db, fc), e.audit, wait)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestReencryptPages(t *testing.T) {
 		resealed, pages := 0, 0
 		for {
 			page, err := store.Reseal(t.Context(), column, after, 2)
-			if err != nil || page.Left != 0 || len(page.Unreadable) != 0 {
+			if err != nil || page.Left != 0 || page.Unreadable != 0 {
 				t.Fatalf("%s: Reseal past %v = %+v, %v", column, after, page, err)
 			}
 			resealed += page.Resealed
@@ -261,6 +261,50 @@ func TestReencryptPages(t *testing.T) {
 		t.Errorf("values changed (-before +after):\n%s", diff)
 	}
 }
+
+// TestReencryptLargeValues rewrites a page of more than one statement holds (maxResealBytes).
+func TestReencryptLargeValues(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	const rows = 20
+	body := bytes.Repeat([]byte("x"), 60<<10)
+	e.do(t, func(ctx context.Context) error {
+		for i := range rows {
+			req := app.IdempotencyRequest{Caller: "mesh:orders", Key: fmt.Sprintf("key-%d", i), Hash: crypto.SHA256(body)}
+			if _, err := e.keys.Claim(ctx, req, time.Hour); err != nil {
+				return err
+			}
+			if err := e.keys.Store(ctx, req, app.IdempotentResponse{Status: 200, ContentType: "text/plain", Body: body}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	page, err := postgres.NewOperatorFields(e.db, e.rings.during).Reseal(t.Context(), "idempotency_keys.response", nil, 200)
+	if err != nil || page.Resealed != rows || page.Left != 0 {
+		t.Errorf("Reseal = %+v, %v; want %d values", page, err, rows)
+	}
+	if n := e.underKey(t, 1); n != 0 {
+		t.Errorf("%d values are under the old key", n)
+	}
+}
+
+// TestResealRefuses checks what would make a page look like the last one, or every value look done.
+func TestResealRefuses(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	e.someone(t)
+	if _, err := postgres.NewOperatorFields(e.db, e.rings.during).Reseal(t.Context(), "accounts.display_name", nil, 0); err == nil {
+		t.Error("a page of no rows was accepted")
+	}
+	if _, err := postgres.NewOperatorFields(e.db, noHeader{e.rings.during}).Reseal(t.Context(), "accounts.display_name", nil, 10); err == nil {
+		t.Error("a key without a header was accepted")
+	}
+}
+
+type noHeader struct{ app.FieldResealer }
+
+func (noHeader) ActiveKey() (uint16, []byte) { return 2, nil }
 
 // TestReencryptManyRows runs the command over more rows than one page of it holds.
 func TestReencryptManyRows(t *testing.T) {
@@ -432,9 +476,12 @@ func TestReencryptUnreadable(t *testing.T) {
 	if !errors.Is(err, ops.ErrUnreadable) || got.Resealed != 3 {
 		t.Fatalf("Reencrypt = %+v, %v; want the readable values and ErrUnreadable", got, err)
 	}
-	want := []string{"accounts.display_name " + bad.String(), "idempotency_keys.response"}
-	if diff := cmp.Diff(want, got.Unreadable); diff != "" {
+	want := []string{"accounts.display_name " + bad.String()} // not the caller's key
+	if diff := cmp.Diff(want, got.UnreadableRows); diff != "" {
 		t.Errorf("unreadable (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]int{"accounts.display_name": 1, "idempotency_keys.response": 1}, got.Unreadable); diff != "" {
+		t.Errorf("unreadable counts (-want +got):\n%s", diff)
 	}
 	if a := e.lastAudit(t, "crypto.reencrypt", app.OutcomeFailure); a.Details["reason"] != "values that cannot be opened" || a.Details["unreadable"] != 2.0 {
 		t.Errorf("audit = %+v", a)

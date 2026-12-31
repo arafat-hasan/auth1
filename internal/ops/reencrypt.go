@@ -39,50 +39,59 @@ type Reencrypted struct {
 	Key      uint16         // the active key's id
 	Resealed int            // values moved to it
 	Columns  map[string]int // Resealed by "<table>.<column>"
-	// Unreadable names the first rows whose value could not be opened, of UnreadableCount.
-	Unreadable      []string
-	UnreadableCount int
+	// Unreadable counts the values that could not be opened, by "<table>.<column>".
+	Unreadable map[string]int
+	// UnreadableRows names the first of them whose row has a uuid for its key.
+	UnreadableRows []string
+}
+
+// UnreadableCount is how many values could not be opened.
+func (r Reencrypted) UnreadableCount() int {
+	n := 0
+	for _, c := range r.Unreadable {
+		n += c
+	}
+	return n
 }
 
 // Fields holds the operator command on the encrypted columns (TDD-01 §3.1).
 type Fields struct {
 	store app.OperatorFields
-	keys  app.FieldResealer
 	audit app.AuditWriter
 	wait  time.Duration
 }
 
 // NewFields returns the command, which waits between its passes. It refuses a missing dependency.
-func NewFields(store app.OperatorFields, keys app.FieldResealer, audit app.AuditWriter, wait time.Duration) (*Fields, error) {
-	if store == nil || keys == nil || audit == nil || wait < 0 {
-		return nil, errors.New("field commands: a store, the field keys, an audit writer and a wait not below 0 are required")
+func NewFields(store app.OperatorFields, audit app.AuditWriter, wait time.Duration) (*Fields, error) {
+	if store == nil || audit == nil || wait < 0 {
+		return nil, errors.New("field commands: a store, an audit writer and a wait not below 0 are required")
 	}
-	return &Fields{store: store, keys: keys, audit: audit, wait: wait}, nil
+	return &Fields{store: store, audit: audit, wait: wait}, nil
 }
 
 // Reencrypt moves every encrypted value to the key id, beside live traffic: it goes over the
 // columns until a pass finds nothing under another key. Every replica must have the new key active
-// first; the command checks its own keyring (ErrKeyNotActive), but cannot see that they do, only (as ErrStillSealing) that values under another key keep
-// appearing. What an interrupted run rewrote stays, and the next run does the rest.
+// first; the command checks its own keyring (ErrKeyNotActive), but cannot see that they do, only (as
+// ErrStillSealing) that values under another key keep appearing. What an interrupted run rewrote stays, and the next run does the rest.
 func (f *Fields) Reencrypt(ctx context.Context, actor string, id uint16) (Reencrypted, error) {
 	if err := CheckActor(actor); err != nil {
 		return Reencrypted{}, err
 	}
 	r := run{audit: f.audit, actor: actor, action: ActionReencrypt}
-	if active, _ := f.keys.ActiveKey(); active != id {
+	if active := f.store.ActiveKey(); active != id {
 		return Reencrypted{}, r.failed(ctx, map[string]any{"key_id": id, "active_key_id": active},
 			fmt.Errorf("%w: key %d, not %d", ErrKeyNotActive, active, id))
 	}
 	total := Reencrypted{Key: id, Columns: map[string]int{}}
 	err := f.reencrypt(ctx, &total)
-	if err == nil && total.UnreadableCount > 0 {
+	if err == nil && len(total.Unreadable) > 0 {
 		err = ErrUnreadable
 	}
-	details := map[string]any{"key_id": id, "values": total.Resealed, "columns": total.Columns, "unreadable": total.UnreadableCount}
+	details := map[string]any{"key_id": id, "values": total.Resealed, "columns": total.Columns, "unreadable": total.UnreadableCount()}
 	if err != nil {
 		return total, r.failed(ctx, details, err)
 	}
-	return total, r.succeeded(ctx, details)
+	return total, r.finished(ctx, details)
 }
 
 func (f *Fields) reencrypt(ctx context.Context, total *Reencrypted) error {
@@ -105,7 +114,7 @@ func (f *Fields) reencrypt(ctx context.Context, total *Reencrypted) error {
 // pass goes once over every column and reports whether it found a value under another key that
 // can be opened. The unreadable rows are those of the last pass.
 func (f *Fields) pass(ctx context.Context, total *Reencrypted) (found bool, err error) {
-	total.Unreadable, total.UnreadableCount = nil, 0
+	total.Unreadable, total.UnreadableRows = map[string]int{}, nil
 	for _, column := range f.store.Columns() {
 		for after := []string(nil); ; {
 			if err := ctx.Err(); err != nil {
@@ -116,8 +125,11 @@ func (f *Fields) pass(ctx context.Context, total *Reencrypted) (found bool, err 
 				total.Resealed += page.Resealed
 				total.Columns[column] += page.Resealed
 			}
-			total.UnreadableCount += len(page.Unreadable)
-			total.Unreadable = append(total.Unreadable, page.Unreadable[:min(len(page.Unreadable), maxNamed-len(total.Unreadable))]...)
+			if page.Unreadable > 0 {
+				total.Unreadable[column] += page.Unreadable
+			}
+			rows := page.UnreadableRows
+			total.UnreadableRows = append(total.UnreadableRows, rows[:min(len(rows), maxNamed-len(total.UnreadableRows))]...)
 			found = found || page.Resealed+page.Left > 0
 			if err != nil {
 				return found, err

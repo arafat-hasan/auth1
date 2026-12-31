@@ -69,6 +69,19 @@ func (r *OperatorSessions) Now(ctx context.Context) (time.Time, error) {
 	return now, nil
 }
 
+// OpenSince implements app.OperatorSessions. now() in a transaction is when it began, which
+// pg_stat_activity has as xact_start.
+func (r *OperatorSessions) OpenSince(ctx context.Context, before time.Time) (bool, error) {
+	var open bool
+	if err := Conn(ctx, r.db).QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE usename = current_user AND datname = current_database() AND pid <> pg_backend_pid() AND xact_start <= ?)`,
+		before).Scan(&open); err != nil {
+		return false, fmt.Errorf("look for open transactions: %w", err)
+	}
+	return open, nil
+}
+
 // RevokeBatch implements app.OperatorSessions.
 func (r *OperatorSessions) RevokeBatch(ctx context.Context, before time.Time, after uuid.UUID, limit int) ([]app.RevokedSessions, uuid.UUID, error) {
 	const op = "revoke sessions"

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
@@ -139,6 +140,13 @@ func TestRebuildIndexes(t *testing.T) {
 	third := e.account(t, otherEmail)
 	e.exec(t, `INSERT INTO idempotency_keys (caller, key, request_hash, created_at) VALUES
 		('system', 'bootstrap:00ff', '', now()), ('mesh:orders', 'bootstrap:00ff', '', now())`)
+	// And one that a replica under the new key wrote, which the job still finds.
+	fresh, err := e.newIndex.Compute("email", []byte(email))
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshKey := "bootstrap:" + hex.EncodeToString(fresh)
+	e.exec(t, "INSERT INTO idempotency_keys (caller, key, request_hash, created_at) VALUES ('system', ?, '', now())", freshKey)
 	versions := e.strings(t, "SELECT id || ' ' || version FROM accounts")
 	plain := e.plaintexts(t, e.fc)
 
@@ -161,7 +169,7 @@ func TestRebuildIndexes(t *testing.T) {
 	if n := e.count(t, "SELECT count(*) FROM challenge_sends s JOIN challenges c ON c.id = s.challenge_id WHERE s.target_bidx <> c.target_bidx"); n != 0 {
 		t.Errorf("%d sends have another index than their challenge", n)
 	}
-	if diff := cmp.Diff([]string{"mesh:orders bootstrap:00ff"}, e.strings(t, "SELECT caller || ' ' || key FROM idempotency_keys")); diff != "" {
+	if diff := cmp.Diff([]string{"mesh:orders bootstrap:00ff", "system " + freshKey}, e.strings(t, "SELECT caller || ' ' || key FROM idempotency_keys")); diff != "" {
 		t.Errorf("idempotency keys (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff(versions, e.strings(t, "SELECT id || ' ' || version FROM accounts")); diff != "" {
@@ -247,6 +255,75 @@ func TestRebuildIndexesInterrupted(t *testing.T) {
 	}
 }
 
+// TestRebuildExcludesWriters checks that a replica started after the check cannot write an index until
+// the rebuild ends.
+func TestRebuildExcludesWriters(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	newRebuild(t, e, e.newIndex, nil) // stops the service
+	e.db = openAs(t, e.appDSN)
+	store := postgres.NewOperatorIndexes(e.db, e.fc, e.newIndex)
+	e.uow = postgres.NewUnitOfWork(e.db, 5*time.Second, noop.NewTracerProvider())
+	// write takes the lock of an INSERT, UPDATE or DELETE.
+	write := func(table string) error {
+		tx, err := e.su.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		_, err = tx.ExecContext(t.Context(), "LOCK TABLE "+table+" IN ROW EXCLUSIVE MODE NOWAIT")
+		return err
+	}
+	tables := []string{"identifiers", "challenges", "challenge_sends", "idempotency_keys"}
+	e.do(t, func(ctx context.Context) error {
+		if _, err := store.Rebuild(ctx); err != nil {
+			return err
+		}
+		for _, table := range tables {
+			var refused *pgconn.PgError
+			if err := write(table); !errors.As(err, &refused) || refused.Code != "55P03" {
+				t.Errorf("a write to %s during the rebuild = %v, want it locked out", table, err)
+			}
+		}
+		return nil
+	})
+	for _, table := range tables {
+		if err := write(table); err != nil {
+			t.Errorf("a write to %s after the rebuild = %v", table, err)
+		}
+	}
+}
+
+// TestRebuildManyTargets rebuilds more challenges to a new address than one page holds.
+func TestRebuildManyTargets(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	const rows = 501
+	id := e.someone(t)
+	e.do(t, func(ctx context.Context) error {
+		if _, err := e.accounts.GetForUpdate(ctx, id); err != nil {
+			return err
+		}
+		f := flow.NewFlow{ID: uuid.Must(uuid.NewV7()), Kind: flow.KindPhoneChange, AccountID: id, ClientID: "web",
+			HandleHash: crypto.SHA256(id[:]), State: flow.PhoneChangeState{}, ExpiresAt: time.Now().Add(time.Hour)}
+		if err := e.flows.Open(ctx, f); err != nil {
+			return err
+		}
+		for range rows {
+			ch := uuid.Must(uuid.NewV7())
+			if err := e.flows.OpenChallenge(ctx, flow.NewChallengeRecord{ID: ch, FlowID: f.ID, Purpose: flow.PurposePhoneChange, Method: flow.MethodSMSOTP,
+				TargetType: "phone", TargetValue: "+447700900123", SecretMAC: crypto.SHA256(ch[:]), Secret: flow.Secret("s"), MaxAttempts: 5,
+				ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if got, err := newRebuild(t, e, e.newIndex, nil).Rebuild(t.Context(), "alice"); err != nil || got.Challenges != rows {
+		t.Errorf("Rebuild = %+v, %v; want %d challenges", got, err, rows)
+	}
+}
+
 type indexFunc func(string, []byte) ([]byte, error)
 
 func (f indexFunc) Compute(idType string, value []byte) ([]byte, error) { return f(idType, value) }
@@ -326,13 +403,50 @@ func TestRebuildIndexesConflict(t *testing.T) {
 	}
 }
 
+// TestRebuildIndexesUnreadable names every value that cannot be opened, in both tables, in one run.
 func TestRebuildIndexesUnreadable(t *testing.T) {
 	t.Parallel()
 	e := newOpsEnv(t)
-	id := e.someone(t)
-	e.exec(t, "UPDATE identifiers SET value = '\\x0100' WHERE account_id = ?", id)
+	e.fillIndexes(t)
+	e.someone(t)
+	e.exec(t, "UPDATE identifiers SET value = '\\x0100'")
+	e.exec(t, "UPDATE challenges SET target_value = '\\x0100' WHERE purpose = 'phone_change'")
+	before := e.indexes(t)
 	_, err := newRebuild(t, e, e.newIndex, nil).Rebuild(t.Context(), "alice")
-	if row := e.strings(t, "SELECT id::text FROM identifiers")[0]; !errors.Is(err, app.ErrCiphertextInvalid) || !strings.Contains(err.Error(), row) {
-		t.Errorf("Rebuild = %v, want the unreadable identifier %s", err, row)
+	if !errors.Is(err, app.ErrIndexUnreadable) {
+		t.Fatalf("Rebuild = %v, want ErrIndexUnreadable", err)
+	}
+	for _, row := range e.strings(t, `SELECT 'identifiers.value ' || id FROM identifiers
+		UNION ALL SELECT 'challenges.target_value ' || id FROM challenges WHERE purpose = 'phone_change'`) {
+		if !strings.Contains(err.Error(), row) {
+			t.Errorf("Rebuild = %v, does not name %s", err, row)
+		}
+	}
+	if diff := cmp.Diff(before, e.indexes(t)); diff != "" {
+		t.Errorf("a failed run changed indexes (-before +after):\n%s", diff)
+	}
+	if a := e.lastAudit(t, "crypto.rebuild_bidx", app.OutcomeFailure); a.Details["reason"] != "values that cannot be opened" {
+		t.Errorf("audit = %+v", a)
+	}
+}
+
+// TestRebuildLockTimeout gives up on a table that somebody else holds.
+func TestRebuildLockTimeout(t *testing.T) {
+	t.Parallel()
+	e := newOpsEnv(t)
+	x := newRebuild(t, e, e.newIndex, nil)
+	tx, err := e.su.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(t.Context(), "LOCK TABLE challenges IN ROW EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var refused *pgconn.PgError
+	if _, err := x.Rebuild(ctx, "alice"); !errors.As(err, &refused) || refused.Code != "55P03" {
+		t.Errorf("Rebuild = %v, want the lock timeout", err)
 	}
 }

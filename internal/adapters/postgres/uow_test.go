@@ -221,6 +221,39 @@ func TestDoCommitFailure(t *testing.T) {
 	if errors.As(err, &de) {
 		t.Errorf("Do = %v; want no domain error for a COMMIT the server refused", err)
 	}
+	if errors.Is(err, app.ErrCommitUnknown) {
+		t.Errorf("Do = %v; want no doubt about a COMMIT the server refused", err)
+	}
+}
+
+// TestDoCommitUnknown ends the context before COMMIT is sent, which is certain to change nothing, and
+// while the server works on it, which is not.
+func TestDoCommitUnknown(t *testing.T) {
+	db := itemsDB(t, 2)
+	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER items_slow AFTER INSERT ON items DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow()`); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		end     func(cancel context.CancelFunc)
+		unknown bool
+	}{
+		"before":    {func(cancel context.CancelFunc) { cancel() }, false},
+		"meanwhile": {func(cancel context.CancelFunc) { time.AfterFunc(300*time.Millisecond, cancel) }, true},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		err := newUoW(db).Do(ctx, func(ctx context.Context) error {
+			if err := insert(ctx, db, 1); err != nil {
+				return err
+			}
+			tt.end(cancel)
+			return nil
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || errors.Is(err, app.ErrCommitUnknown) != tt.unknown {
+			t.Errorf("ended %s: Do = %v; want context.Canceled, in doubt: %t", name, err, tt.unknown)
+		}
+	}
 }
 
 // TestDoBeginFailure has the server end an idle connection that the pool still holds, so BEGIN

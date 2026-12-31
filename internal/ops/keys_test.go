@@ -96,7 +96,10 @@ func TestKeysForceActivate(t *testing.T) {
 		if _, err := k.ForceActivate(t.Context(), "alice", kid); !errors.Is(err, ops.ErrKeyNotUsable) {
 			t.Errorf("%s: ForceActivate = %v, want ErrKeyNotUsable", kid, err)
 		}
-		e.lastAudit(t, "keys.force_activate", app.OutcomeFailure)
+		// The entry does not repeat what was typed.
+		if a := e.lastAudit(t, "keys.force_activate", app.OutcomeFailure); !cmp.Equal(a.Details, map[string]any{"reason": "key not active or next"}) {
+			t.Errorf("%s: details = %v", kid, a.Details)
+		}
 	}
 	if _, err := k.ForceActivate(t.Context(), "", "k-new"); !errors.Is(err, ops.ErrActor) {
 		t.Errorf("no actor: %v", err)

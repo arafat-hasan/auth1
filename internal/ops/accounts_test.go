@@ -285,9 +285,9 @@ func TestEraseClaimedMessage(t *testing.T) {
 	}
 }
 
-// pendingAccount creates an account that nobody completed, with a password and an
-// open registration flow.
-func (e *opsEnv) pendingAccount(t *testing.T) uuid.UUID {
+// pendingAccount creates an account that nobody completed, with a password and an open flow in state,
+// a registration's or an invitation's.
+func (e *opsEnv) pendingAccount(t *testing.T, state flow.State) uuid.UUID {
 	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	e.do(t, func(ctx context.Context) error {
@@ -300,8 +300,8 @@ func (e *opsEnv) pendingAccount(t *testing.T) uuid.UUID {
 		if _, err := e.accounts.GetForUpdate(ctx, id); err != nil {
 			return err
 		}
-		return e.flows.Open(ctx, flow.NewFlow{ID: uuid.Must(uuid.NewV7()), Kind: flow.KindRegistration, AccountID: id, ClientID: "web",
-			HandleHash: crypto.SHA256(id[:]), State: flow.RegistrationState{PendingTypes: []string{"email"}}, ExpiresAt: time.Now().Add(time.Hour)})
+		return e.flows.Open(ctx, flow.NewFlow{ID: uuid.Must(uuid.NewV7()), Kind: state.Kind(), AccountID: id, ClientID: "web",
+			HandleHash: crypto.SHA256(id[:]), State: state, ExpiresAt: time.Now().Add(time.Hour)})
 	})
 	return id
 }
@@ -311,7 +311,7 @@ func (e *opsEnv) pendingAccount(t *testing.T) uuid.UUID {
 func TestEraseExpiredAccount(t *testing.T) {
 	t.Parallel()
 	e := newOpsEnv(t)
-	id := e.pendingAccount(t)
+	id := e.pendingAccount(t, flow.RegistrationState{PendingTypes: []string{"email"}})
 	e.do(t, func(ctx context.Context) error {
 		a, err := e.accounts.GetForUpdate(ctx, id)
 		if err != nil {
@@ -346,11 +346,22 @@ func TestEraseExpiredAccount(t *testing.T) {
 // TestEraseKeepsPurge erases an account closed while pending, which the purge must still find.
 func TestEraseKeepsPurge(t *testing.T) {
 	t.Parallel()
+	for _, state := range []flow.State{flow.RegistrationState{PendingTypes: []string{"email"}},
+		flow.InvitationState{Roles: []string{"user"}, PendingTypes: []string{"email"}}} {
+		t.Run(string(state.Kind()), func(t *testing.T) {
+			t.Parallel()
+			testEraseKeepsPurge(t, state)
+		})
+	}
+}
+
+func testEraseKeepsPurge(t *testing.T, state flow.State) {
+	t.Helper()
 	e := newOpsEnv(t)
-	id := e.pendingAccount(t)
+	id := e.pendingAccount(t, state)
 	e.closeAccount(t, id)
 	if got, err := newAccounts(t, e, e.audit).Erase(t.Context(), "alice", id); err != nil || got.Identifiers != 1 || got.Flows != 0 {
-		t.Fatalf("Erase = %+v, %v; want the registration flow kept", got, err)
+		t.Fatalf("Erase = %+v, %v; want its flow kept", got, err)
 	}
 	time.Sleep(5 * time.Millisecond)
 	e.do(t, func(ctx context.Context) error {

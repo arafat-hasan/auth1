@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -34,28 +35,24 @@ func NewOperatorIndexes(db *bun.DB, fc app.FieldCrypto, bidx app.BlindIndex) *Op
 	return &OperatorIndexes{db: db, fc: fc, bidx: bidx}
 }
 
-// Exclude implements app.OperatorIndexes. A replica that is stopped has no connection; one that
+// exclude refuses while the service is running and locks the tables. A replica that is stopped has no connection; one that
 // starts after the check waits for the locks at its first write.
-func (r *OperatorIndexes) Exclude(ctx context.Context) error {
-	t := txFrom(ctx)
-	if t == nil {
-		return fmt.Errorf("rebuild indexes: %w", ErrNoTransaction)
-	}
+func (r *OperatorIndexes) exclude(ctx context.Context, tx bun.Tx) error {
 	var others int
-	if err := t.tx.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT count(*) FROM pg_stat_activity
 		WHERE usename = current_user AND datname = current_database() AND pid <> pg_backend_pid()
 			AND backend_type = 'client backend'`).Scan(&others); err != nil {
-		return fmt.Errorf("rebuild indexes: look for the service: %w", err)
+		return fmt.Errorf("look for the service: %w", err)
 	}
 	if others > 0 {
-		return fmt.Errorf("rebuild indexes: %w", app.ErrServiceRunning)
+		return fmt.Errorf("%w", app.ErrServiceRunning)
 	}
-	if err := setLockTimeout(ctx, t.tx, operatorLockTimeout); err != nil {
-		return fmt.Errorf("rebuild indexes: %w", err)
+	if err := setLockTimeout(ctx, tx, operatorLockTimeout); err != nil {
+		return fmt.Errorf("%w", err)
 	}
-	if _, err := t.tx.ExecContext(ctx, "LOCK TABLE "+indexedTables+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
-		return fmt.Errorf("rebuild indexes: lock the tables: %w", err)
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+indexedTables+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		return fmt.Errorf("lock the tables: %w", err)
 	}
 	return nil
 }
@@ -72,7 +69,11 @@ func (r *OperatorIndexes) Rebuild(ctx context.Context) (app.RebuiltIndexes, erro
 	if t == nil {
 		return n, fmt.Errorf("%s: %w", op, ErrNoTransaction)
 	}
-	if n.Identifiers, err = r.identifiers(ctx, t.tx); err != nil {
+	if err := r.exclude(ctx, t.tx); err != nil {
+		return n, fmt.Errorf("%s: %w", op, err)
+	}
+	var bad unreadable
+	if n.Identifiers, err = r.identifiers(ctx, t.tx, &bad); err != nil {
 		return n, fmt.Errorf("%s: %w", op, err)
 	}
 	copied, err := affected(t.tx.ExecContext(ctx, `
@@ -81,9 +82,12 @@ func (r *OperatorIndexes) Rebuild(ctx context.Context) (app.RebuiltIndexes, erro
 	if err != nil {
 		return n, fmt.Errorf("%s: challenges of identifiers: %w", op, err)
 	}
-	own, err := r.targets(ctx, t.tx)
+	own, err := r.targets(ctx, t.tx, &bad)
 	if err != nil {
 		return n, fmt.Errorf("%s: %w", op, err)
+	}
+	if bad.count > 0 {
+		return n, fmt.Errorf("%s: %w", op, bad.err())
 	}
 	n.Challenges = copied + own
 	if n.Sends, err = affected(t.tx.ExecContext(ctx, `
@@ -112,7 +116,7 @@ type indexedValue struct {
 }
 
 // identifiers rebuilds identifiers.value_bidx.
-func (r *OperatorIndexes) identifiers(ctx context.Context, tx bun.Tx) (int, error) {
+func (r *OperatorIndexes) identifiers(ctx context.Context, tx bun.Tx, bad *unreadable) (int, error) {
 	total := 0
 	for after := uuid.Nil; ; {
 		page, err := readIndexed(ctx, tx, `SELECT id, type, value, value_bidx, verified_at IS NOT NULL AND retired_at IS NULL
@@ -124,7 +128,7 @@ func (r *OperatorIndexes) identifiers(ctx context.Context, tx bun.Tx) (int, erro
 			return total, nil
 		}
 		after = page[len(page)-1].id
-		stale, err := r.recompute(page, tableIdentifiers, "value", func(v indexedValue) (string, error) { return v.kind, nil })
+		stale, err := r.recompute(page, bad, tableIdentifiers, "value", func(v indexedValue) (string, error) { return v.kind, nil })
 		if err != nil {
 			return total, err
 		}
@@ -141,7 +145,7 @@ func (r *OperatorIndexes) identifiers(ctx context.Context, tx bun.Tx) (int, erro
 
 // targets rebuilds challenges.target_bidx for the challenges to a value under change, which has no
 // identifier yet: its type is the one the purpose changes (TDD-02 §7).
-func (r *OperatorIndexes) targets(ctx context.Context, tx bun.Tx) (int, error) {
+func (r *OperatorIndexes) targets(ctx context.Context, tx bun.Tx, bad *unreadable) (int, error) {
 	total := 0
 	for after := uuid.Nil; ; {
 		page, err := readIndexed(ctx, tx, `SELECT id, purpose, target_value, target_bidx, false
@@ -153,7 +157,7 @@ func (r *OperatorIndexes) targets(ctx context.Context, tx bun.Tx) (int, error) {
 			return total, nil
 		}
 		after = page[len(page)-1].id
-		stale, err := r.recompute(page, tableChallenges, "target_value", func(v indexedValue) (string, error) {
+		stale, err := r.recompute(page, bad, tableChallenges, "target_value", func(v indexedValue) (string, error) {
 			switch flow.Purpose(v.kind) {
 			case flow.PurposeEmailChangeNew:
 				return "email", nil
@@ -192,9 +196,32 @@ func readIndexed(ctx context.Context, tx bun.Tx, query string, args ...any) ([]i
 	return out, rows.Err()
 }
 
-// recompute sets the page's indexes under the new key and returns the rows whose index differs. An
-// error names the row, never its value.
-func (r *OperatorIndexes) recompute(page []indexedValue, table, column string, idType func(indexedValue) (string, error)) ([]indexedValue, error) {
+// maxUnreadableNamed bounds the rows an app.ErrIndexUnreadable names.
+const maxUnreadableNamed = 100
+
+// unreadable collects the rows whose value cannot be opened, so that one run finds them all.
+type unreadable struct {
+	count int
+	rows  []string
+}
+
+func (u *unreadable) add(row string) {
+	if u.count++; len(u.rows) < maxUnreadableNamed {
+		u.rows = append(u.rows, row)
+	}
+}
+
+func (u *unreadable) err() error {
+	more := ""
+	if n := u.count - len(u.rows); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Errorf("%w: %s%s", app.ErrIndexUnreadable, strings.Join(u.rows, ", "), more)
+}
+
+// recompute sets the page's indexes under the new key and returns the rows whose index differs. It
+// adds those it cannot open to bad. An error names the row, never its value.
+func (r *OperatorIndexes) recompute(page []indexedValue, bad *unreadable, table, column string, idType func(indexedValue) (string, error)) ([]indexedValue, error) {
 	var stale []indexedValue
 	for i, v := range page {
 		fail := func(err error) error { return fmt.Errorf("%s.%s %s: %w", table, column, v.id, err) }
@@ -203,6 +230,10 @@ func (r *OperatorIndexes) recompute(page []indexedValue, table, column string, i
 			return nil, fail(err)
 		}
 		plain, err := r.fc.Open(app.NewPlace(table, column, v.id), v.value)
+		if errors.Is(err, app.ErrCiphertextInvalid) || errors.Is(err, app.ErrUnknownKey) {
+			bad.add(fmt.Sprintf("%s.%s %s", table, column, v.id))
+			continue
+		}
 		if err != nil {
 			return nil, fail(err)
 		}
