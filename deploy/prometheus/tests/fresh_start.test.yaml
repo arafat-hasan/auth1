@@ -7,6 +7,10 @@ tests:
     input_series:
       - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x240' }
       - { series: 'auth1_service_calls_denied_total{caller="unknown", scope="accounts:write", instance="a"}', values: '0x240' }
+      - { series: 'auth1_dependency_up{dependency="postgres", instance="a"}', values: '1x240' }
+      - { series: 'auth1_dependency_up{dependency="keyring", instance="a"}', values: '1x240' }
+      - { series: 'auth1_dependency_up{dependency="redis", instance="a"}', values: '1x240' }
+      - { series: 'auth1_dependency_up{dependency="broker", instance="a"}', values: '1x240' }
       - { series: 'auth1_signing_key_problem{problem="file_invalid", instance="a"}', values: '0x240' }
       - { series: 'auth1_signing_key_problem{problem="not_promotable", instance="a"}', values: '0x240' }
       - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0x240' }
@@ -55,6 +59,15 @@ tests:
         alertname: Auth1RedisDown
         exp_alerts: []
       - eval_time: 1m
+        alertname: Auth1Down
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1PostgresDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1NoSigningKey
+        exp_alerts: []
+      - eval_time: 1m
         alertname: Auth1HashingSaturated
         exp_alerts: []
       - eval_time: 1m
@@ -103,6 +116,15 @@ tests:
         alertname: Auth1RedisDown
         exp_alerts: []
       - eval_time: 10m
+        alertname: Auth1Down
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1PostgresDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1NoSigningKey
+        exp_alerts: []
+      - eval_time: 10m
         alertname: Auth1HashingSaturated
         exp_alerts: []
       - eval_time: 10m
@@ -149,6 +171,15 @@ tests:
         exp_alerts: []
       - eval_time: 4h
         alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1Down
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1PostgresDown
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1NoSigningKey
         exp_alerts: []
       - eval_time: 4h
         alertname: Auth1HashingSaturated
@@ -206,6 +237,15 @@ tests:
         exp_alerts: []
       - eval_time: 1m
         alertname: Auth1RedisDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1Down
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1PostgresDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1NoSigningKey
         exp_alerts: []
       - eval_time: 1m
         alertname: Auth1HashingSaturated

@@ -9,7 +9,8 @@
   selector for one, or a `by` label, to each rule.
 
 `severity` is `critical` (act now) or `warning` (act today); route on it. `runbook` is a path in this
-repository. The thresholds are defaults.
+repository; the runbooks themselves come with work package WP-85, and TDD-08 §6 has their outline.
+The thresholds are defaults.
 
 `make check-alerts` checks the rules and
 runs `tests/`, where each alert has a case that fires and one that does not; `test/deploy` checks them

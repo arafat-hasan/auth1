@@ -99,6 +99,30 @@ tests:
         alertname: Auth1JobStalled
         exp_alerts: []
 
+  - name: an hourly job stops
+    interval: 1m
+    input_series:
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="a"}', values: '0x400' }
+    alert_rule_test:
+      - eval_time: 255m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+      - eval_time: 257m
+        alertname: Auth1JobStalled
+        exp_alerts:
+          - exp_labels: { severity: "warning", cadence: "hours", job_name: "purge" }
+            exp_annotations: { summary: "The job purge last succeeded too long ago", runbook: docs/runbooks/job-stalled.md }
+
+  - name: the next leader ticked just before the last one went, and runs a whole interval later
+    interval: 1m
+    input_series:
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="a"}', values: '0+60x300 stale' }
+      - { series: 'auth1_job_last_success_timestamp{job_name="purge", instance="b"}', values: '0x363 21840+60x60' }
+    alert_rule_test:
+      - eval_time: 363m
+        alertname: Auth1JobStalled
+        exp_alerts: []
+
   - name: no job ever succeeds
     interval: 1m
     input_series:

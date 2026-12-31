@@ -72,11 +72,36 @@ groups:
         annotations:
           summary: "The signing keyring file is invalid; the last valid one is in use"
           runbook: docs/runbooks/signing-key-rotation.md
+      - alert: Auth1NoSigningKey
+        expr: min(auth1_dependency_up{dependency="keyring"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "A replica has no key that may sign: it is not ready"
+          runbook: docs/runbooks/signing-key-rotation.md
 
   - name: auth1-dependencies
     rules:
+      # With no replica scraped, every other expression here has no series, and so no alert.
+      - alert: Auth1Down
+        expr: absent(auth1_dependency_up)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No replica of auth1 is scraped"
+          runbook: docs/runbooks/service-down.md
+      # Not ready, a replica gets no requests, and the gauges read from the database keep their last
+      # value: neither the SLO nor the outbox and expiry alerts see this outage.
+      - alert: Auth1PostgresDown
+        expr: min(auth1_dependency_up{dependency="postgres"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL does not answer a replica: it is not ready"
+          runbook: docs/runbooks/postgres-down.md
+      # The errors of the limiter show a Redis that answers the probe and fails the requests.
       - alert: Auth1RedisDown
-        expr: sum(rate(auth1_rate_limiter_errors_total[2m])) > 0
+        expr: min(auth1_dependency_up{dependency="redis"}) == 0 or sum(rate(auth1_rate_limiter_errors_total[2m])) > 0
         for: 5m
         labels: { severity: critical }
         annotations:
@@ -103,7 +128,8 @@ groups:
           runbook: docs/runbooks/sms-budget.md
 
   # The periodic jobs of TDD-08 §7. Bootstrap runs once and is left out. Any replica may lead, so the
-  # newest timestamp counts; `for` gives the next leader an interval to run after the last one stopped.
+  # newest timestamp counts; `for` gives the next leader more than an interval to run after the last one
+  # stopped.
   # cadence only tells the two rules of an alert apart.
   - name: auth1-jobs
     rules:
@@ -122,7 +148,7 @@ groups:
           runbook: docs/runbooks/job-stalled.md
       - alert: Auth1JobStalled
         expr: time() - max by (job_name) (auth1_job_last_success_timestamp{job_name=~"purge|audit-detail-clearing|audit-partitions"}) > 10800
-        for: 1h
+        for: 75m
         labels: { severity: warning, cadence: hours }
         annotations: *stalled
       # A job that has never succeeded has no timestamp to be old.

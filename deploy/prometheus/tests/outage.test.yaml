@@ -1,0 +1,72 @@
+rule_files: [../recording.rules.yaml, ../alerts.rules.yaml]
+evaluation_interval: 30s
+
+tests:
+  # Not ready, a replica gets no requests, and the gauges read from the database keep their last value.
+  - name: PostgreSQL goes away for one of two replicas, and comes back
+    interval: 30s
+    input_series:
+      - { series: 'auth1_dependency_up{dependency="postgres", instance="a"}', values: '1x10 0x10 1x10' }
+      - { series: 'auth1_dependency_up{dependency="postgres", instance="b"}', values: '1x32' }
+      - { series: 'auth1_dependency_up{dependency="keyring", instance="a"}', values: '1x32' }
+      - { series: 'auth1_dependency_up{dependency="redis", instance="a"}', values: '1x32' }
+      - { series: 'auth1_outbox_age_seconds{destination="delivery", instance="a"}', values: '0x32' }
+    alert_rule_test:
+      - { eval_time: 5m, alertname: Auth1PostgresDown, exp_alerts: [] }
+      - { eval_time: 6m, alertname: Auth1PostgresDown, exp_alerts: [] }
+      - eval_time: 7m
+        alertname: Auth1PostgresDown
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "PostgreSQL does not answer a replica: it is not ready", runbook: docs/runbooks/postgres-down.md }
+      - eval_time: 10m
+        alertname: Auth1PostgresDown
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "PostgreSQL does not answer a replica: it is not ready", runbook: docs/runbooks/postgres-down.md }
+      - { eval_time: 10m, alertname: Auth1NoSigningKey, exp_alerts: [] }
+      - { eval_time: 10m, alertname: Auth1Down, exp_alerts: [] }
+      - { eval_time: 11m, alertname: Auth1PostgresDown, exp_alerts: [] }
+
+  - name: every replica goes, one after the other
+    interval: 30s
+    input_series:
+      - { series: 'auth1_dependency_up{dependency="postgres", instance="a"}', values: '1x10 stale' }
+      - { series: 'auth1_dependency_up{dependency="postgres", instance="b"}', values: '1x20 stale' }
+    alert_rule_test:
+      - { eval_time: 10m, alertname: Auth1Down, exp_alerts: [] }
+      - { eval_time: 12m, alertname: Auth1Down, exp_alerts: [] }
+      - eval_time: 13m
+        alertname: Auth1Down
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "No replica of auth1 is scraped", runbook: docs/runbooks/service-down.md }
+      - { eval_time: 13m, alertname: Auth1PostgresDown, exp_alerts: [] }
+
+  - name: no key may sign on one of two replicas
+    interval: 30s
+    input_series:
+      - { series: 'auth1_dependency_up{dependency="keyring", instance="a"}', values: '1 0x10' }
+      - { series: 'auth1_dependency_up{dependency="keyring", instance="b"}', values: '1x11' }
+      - { series: 'auth1_dependency_up{dependency="postgres", instance="a"}', values: '1x11' }
+    alert_rule_test:
+      - { eval_time: 1m, alertname: Auth1NoSigningKey, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: Auth1NoSigningKey
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "A replica has no key that may sign: it is not ready", runbook: docs/runbooks/signing-key-rotation.md }
+      - { eval_time: 3m, alertname: Auth1PostgresDown, exp_alerts: [] }
+
+  - name: Redis is down and no request finds out
+    interval: 30s
+    input_series:
+      - { series: 'auth1_dependency_up{dependency="redis", instance="a"}', values: '1 0x20' }
+      - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0x21' }
+    alert_rule_test:
+      - { eval_time: 5m, alertname: Auth1RedisDown, exp_alerts: [] }
+      - eval_time: 6m
+        alertname: Auth1RedisDown
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations: { summary: "The per-IP rate limits fail open: Redis does not answer", runbook: docs/runbooks/redis-down.md }

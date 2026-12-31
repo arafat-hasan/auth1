@@ -17,10 +17,22 @@ tests:
           - exp_labels: { severity: "warning" }
             exp_annotations: { summary: "Refresh tokens are reused more than 3 times as often as in the last 7 days", runbook: docs/runbooks/refresh-reuse.md }
 
-  - name: a few after a quiet day
+  - name: 5 after a quiet day, over two clients and replicas
     interval: 10m
     input_series:
-      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x150 1 2 3 4x4' }
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x151 1 2 3x4' }
+      - { series: 'auth1_refresh_total{client="native", result="reuse", instance="b"}', values: '0x151 1 2x5' }
+    alert_rule_test:
+      - eval_time: 1560m
+        alertname: Auth1RefreshReuse
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations: { summary: "Refresh tokens are reused more than 3 times as often as in the last 7 days", runbook: docs/runbooks/refresh-reuse.md }
+
+  - name: 4 after a quiet day
+    interval: 10m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0x151 1 2 3 4x4' }
     alert_rule_test:
       - eval_time: 1560m
         alertname: Auth1RefreshReuse
@@ -34,3 +46,24 @@ tests:
       - eval_time: 168h
         alertname: Auth1RefreshReuse
         exp_alerts: []
+
+  # 6 an hour for a week, then 18 in the last hour, or 24: the average is a little over 6 with it.
+  - name: just under 3 times the average
+    interval: 10m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0+1x1002 1005+3x5' }
+    alert_rule_test:
+      - eval_time: 168h
+        alertname: Auth1RefreshReuse
+        exp_alerts: []
+
+  - name: just over 3 times the average
+    interval: 10m
+    input_series:
+      - { series: 'auth1_refresh_total{client="web", result="reuse", instance="a"}', values: '0+1x1002 1006+4x5' }
+    alert_rule_test:
+      - eval_time: 168h
+        alertname: Auth1RefreshReuse
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations: { summary: "Refresh tokens are reused more than 3 times as often as in the last 7 days", runbook: docs/runbooks/refresh-reuse.md }

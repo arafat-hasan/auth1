@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.9 |
-| Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-1, D-18, D-19, §6, §13, §14, §15 |
+| Version | 0.10 |
+| Date | 2026-12-31 |
+| SDD | [design.md](../design.md) 0.23: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -389,8 +389,9 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 | `auth1_sms_budget_remaining` | gauge | —. What is left of this hour's SMS budget, read every 15 s; absent with `sms_budget_per_hour: 0` |
 | `auth1_sms_budget_limit` | gauge | —. The hour's whole budget, recorded with what is left of it; absent with `sms_budget_per_hour: 0` |
 | `auth1_expired_flow_age_seconds` | gauge | —. How long ago the oldest flow still open expired, 0 without one, read by every replica every 15 s |
+| `auth1_dependency_up` | gauge | `dependency` (`postgres`, `keyring`, `redis`, `broker`). 1 while its readiness check (§8) passes, else 0, checked by every replica every 15 s; `broker` is absent where the relay of events is off |
 | `auth1_jwks_keys` | gauge | `state` |
-| `auth1_signing_key_problem` | gauge | `problem` (`file_invalid`, `not_promotable`). 1 while the last read of the keyring has the problem, else 0; set at each poll (TDD-04 §5.2) |
+| `auth1_signing_key_problem` | gauge | `problem` (`file_invalid`, `not_promotable`). 1 while the last read of the keyring has the problem, else 0. `file_invalid` is set at each poll, `not_promotable` at each that reaches the database (TDD-04 §5.2) |
 | `auth1_job_last_success_timestamp` | gauge | `job_name`: not `job`, the label Prometheus gives every series it scrapes |
 
 Plus the standard HTTP server metrics (OpenTelemetry semantic conventions), with `http.route`. The
@@ -401,10 +402,10 @@ rolled back, or answered again from a stored idempotent response, counts nothing
 counts once its failure is stored. A request that fails (5xx) counts as no outcome.
 
 - `client` is a configured client's id. A request that names another, or a handle, link or token that matches nothing, has no client and is not counted.
-- **Sign-ins.** One per step answered. A registration's completion counts as a password first factor, as it does in TDD-02 §3. `ok` is a full session; `restricted` a restricted one, or the refusal `ACCOUNT_RESTRICTED`; `invalid` a wrong or unknown credential, or a code that is wrong, used or expired; `delayed` the throttle of TDD-07 §4 or the failure limit L-11; `pending` is `REGISTRATION_INCOMPLETE`; `role` is `ROLE_NOT_PERMITTED`. `pending`, `mfa_required` and `enrolment_required` exist for `first_factor` alone. A request for a sign-in code is not a sign-in, and a refusal before the credential is looked at (validation, `Origin`, the per-IP limits, bot defence) is not counted here.
+- **Sign-ins.** One per step answered. A registration's completion counts as a password first factor, as it does in TDD-02 §3: what its sign-in decides, not a refusal of the completion itself. `ok` is a full session; `restricted` a restricted one, or the refusal `ACCOUNT_RESTRICTED`; `invalid` a wrong or unknown credential, or a code that is wrong, used or expired; `delayed` the throttle of TDD-07 §4 or the failure limit L-11; `pending` is `REGISTRATION_INCOMPLETE`; `role` is `ROLE_NOT_PERMITTED`. `pending`, `mfa_required` and `enrolment_required` exist for `first_factor` alone. A request for a sign-in code is not a sign-in, and a refusal before the credential is looked at (validation, `Origin`, the per-IP limits, bot defence) is not counted here.
 - **Refreshes.** `grace` is a rotated token answered again within the window, `reuse` one presented after it, `invalid` any other refusal of a token whose session is known.
 - **Registrations** include invitations, on the client of their flow: `started` when the flow opens, `expired` when the job expires the pending account.
-- **Challenges.** `sent` counts messages, so a resend counts again. `wrong` is a wrong code that leaves tries, `exhausted` the one that takes the last. A resume code is a try at each open candidate (TDD-02 §4). `expired` is a challenge closed because its time had passed, by the job or by a new one that replaces it.
+- **Challenges.** `sent` counts messages, so a resend counts again. `wrong` is a wrong code that leaves tries, `exhausted` the one that takes the last. A resume code is a try at each open candidate (TDD-02 §4). `expired` is a challenge whose time had passed when it was closed: by the job, by a new one that replaces it, or with its flow.
 - **Second factors.** `result` is `ok` or `invalid`: each TOTP or recovery code checked, at sign-in, reauthentication and reset. A code that confirms a new factor is not one, nor is a code sent by SMS.
 
 **Fresh start.** Every counter above starts at 0 for each combination of label values it can have,
@@ -422,8 +423,8 @@ continued, and the outbox stores it so the relay's spans link to the request.
 **SLIs** (99.9% monthly): the share of sign-in, refresh and JWKS requests answered without a 5xx and
 within 500 ms, 300 ms and 200 ms.
 
-The sign-in requests are `POST` on `/sessions`, `/sessions/otp`, `/sessions/otp/verify` and
-`/sessions/mfa`, the refresh requests `POST` on `/sessions/refresh`, and the JWKS requests `GET` on
+The sign-in requests are `POST` on `/v1/sessions`, `/v1/sessions/otp`, `/v1/sessions/otp/verify` and
+`/v1/sessions/mfa`, the refresh requests `POST` on `/v1/sessions/refresh`, and the JWKS requests `GET` on
 `/.well-known/jwks.json`, under any base path. A 4xx in time is a good answer. The rules select the
 `otel_scope_name` of auth1, since other services expose the same metric.
 
@@ -442,14 +443,20 @@ have no labels of a deployment: where one Prometheus scrapes several, add a sele
 | Denied service calls | `Auth1ServiceCallsDenied` | any increase | §6.10 |
 | Key not promotable | `Auth1SigningKeyNotPromotable` | `auth1_signing_key_problem{problem="not_promotable"}` is 1 on any replica | §6.1 |
 | Signing keyring invalid | `Auth1SigningKeyringInvalid` | `auth1_signing_key_problem{problem="file_invalid"}` is 1 on any replica | §6.1 |
-| Redis down | `Auth1RedisDown` | limiter errors > 0 for 5 min | §6.6 |
+| No key can sign | `Auth1NoSigningKey` | `auth1_dependency_up{dependency="keyring"}` is 0 on any replica for 1 min | §6.1 |
+| Service down | `Auth1Down` | no replica exposes `auth1_dependency_up` for 2 min | §6.15 |
+| PostgreSQL down | `Auth1PostgresDown` | `auth1_dependency_up{dependency="postgres"}` is 0 on any replica for 1 min | §6.16 |
+| Redis down | `Auth1RedisDown` | `auth1_dependency_up{dependency="redis"}` is 0 on any replica, or limiter errors > 0, for 5 min | §6.6 |
 | Expiry job stalled | `Auth1ExpiryJobStalled` | `auth1_expired_flow_age_seconds` > 1 h | §6.11 |
 | Job stalled | `Auth1JobStalled`, `Auth1JobNeverSucceeded` | the newest `auth1_job_last_success_timestamp` of a periodic job (§7), over all replicas, is older than 3 of its intervals and 1 h, or absent as long | §6.14 |
 | Hashing saturated | `Auth1HashingSaturated` | `auth1_hash_rejected_total` rate > 0 for 5 min | §6.12 |
 | SMS budget | `Auth1SMSBudgetLow`, `Auth1SMSBudgetExhausted` | remaining < 10% of `auth1_sms_budget_limit`, or exhausted | §6.7 |
 
+- **Service down and PostgreSQL down** need their own alerts. A replica that is not ready gets no requests, so the SLO alerts lose their input within seconds; the gauges read from the database keep their last value; and with no replica left there is no series at all.
+- **SLO burn** has no floor: with few requests in the window, one failure is a high rate and raises it. A deployment with little traffic raises the threshold or adds a minimum of requests.
+- **Hashing saturated** needs a refusal in every 2 min of the 5: a single burst does not raise it.
 - **Refresh reuse** has a floor, since after a quiet week, or on a new deployment, the average is near 0 and one reuse would pass 3 times it.
-- **Job stalled** waits one interval, at least 5 min, before it fires. When the leading replica stops, the newest timestamp left may be an old one, of a replica that led before; the new leader's first run comes at most an interval later. Bootstrap is not periodic, and has no alert.
+- **Job stalled** waits longer than one interval before it fires: 5 min, or 75 min for an hourly job. When the leading replica stops, the newest timestamp left may be an old one, of a replica that led before; the new leader's first run comes at most an interval later. Bootstrap is not periodic, and has no alert.
 
 Every alert has a `runbook` annotation, the path of a file named in §6.
 
@@ -457,7 +464,7 @@ Every alert has a `runbook` annotation, the path of a file named in §6.
 
 Each is a short procedure kept in `docs/runbooks/`, in the file named here. To be written with the implementation:
 
-1. **Signing-key rotation.** (`signing-key-rotation.md`) Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing.
+1. **Signing-key rotation.** (`signing-key-rotation.md`) Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing. Without a previous key, as on a new database, no replica is ready until then, and "No key can sign" is raised too: `auth1 keys force-activate` ends the wait.
 2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all`; tell relying services to refresh their JWKS.
 3. **Field-key rotation.** (`field-key-rotation.md`) TDD-01 §3.1.
 4. **Pepper rotation.** (`pepper-rotation.md`) §4.
@@ -471,6 +478,8 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here. To b
 12. **Hashing saturated.** (`hashing-saturated.md`)
 13. **Point-in-time restore.** (`point-in-time-restore.md`) Restore; run migrations; `auth1 sessions revoke-all`; check `signing_keys` against the keyring; announce that people must sign in again.
 14. **Job stalled.** (`job-stalled.md`) The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
+15. **Service down.** (`service-down.md`) No replica is scraped: none runs, or the scrape is broken. A replica that does not start says why in its last log line; an invalid configuration or keyring is the usual cause.
+16. **PostgreSQL down.** (`postgres-down.md`) Replicas come back by themselves once it answers.
 
 ## 7. Jobs
 
