@@ -257,20 +257,44 @@ func (f *fatal) Errorf(format string, args ...any) {
 }
 func (f *fatal) Fatalf(format string, args ...any) { f.Errorf(format, args...) }
 
+// port returns the address that a service's port is published on. Docker Desktop has been seen to
+// start a container without the ports it should publish, which compose shows as ":0"; the container
+// is then started again, which publishes them.
 func (st *stack) port(ctx context.Context, service, port string) (string, error) {
-	out, err := st.compose(ctx, "port", service, port)
-	return strings.TrimSpace(out), err
+	for try := 1; ; try++ {
+		out, err := st.compose(ctx, "port", service, port)
+		address := strings.TrimSpace(out)
+		if err != nil {
+			return "", err
+		}
+		if address != "" && !strings.HasSuffix(address, ":0") {
+			return address, nil
+		}
+		if try == 4 {
+			return "", fmt.Errorf("port %s of %s is not published: %q", port, service, address)
+		}
+		log.Printf("e2e: port %s of %s is not published; starting it again", port, service)
+		if _, err := st.compose(ctx, "restart", "--no-deps", service); err != nil {
+			return "", err
+		}
+		if _, err := st.compose(ctx, "up", "--detach", "--wait", "--no-deps", "--no-recreate", service); err != nil {
+			return "", err
+		}
+	}
 }
 
 // locate finds r's published ports and waits until it is ready.
 func (st *stack) locate(ctx context.Context, r *replica) error {
-	for port, url := range map[string]*atomic.Value{"8080": &r.api, "9090": &r.metrics} {
-		address, err := st.port(ctx, r.service, port)
-		if err != nil {
-			return err
-		}
-		url.Store("http://" + address)
+	metrics, err := st.port(ctx, r.service, "9090")
+	if err != nil {
+		return err
 	}
+	api, err := st.port(ctx, r.service, "8080")
+	if err != nil {
+		return err
+	}
+	r.metrics.Store("http://" + metrics)
+	r.api.Store("http://" + api)
 	for deadline := time.Now().Add(time.Minute); ; {
 		body, status, err := fetch(ctx, r.url()+"/readyz")
 		// Ready without Redis and the broker, but the suite needs both.
