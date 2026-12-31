@@ -1,0 +1,38 @@
+# What the ZAP scan may find and still pass (test/zap/doc.go). An entry needs a reason, and one that
+# matches nothing any more fails the scan, so that it cannot hide the next finding.
+
+# ZAP rules that are ignored: "plugin" is ZAP's rule id, and "variant" its alertRef where one check of
+# the rule is meant. Name the operations; "all: true" is for a rule that is wrong about auth1 as a whole.
+ignore:
+  - plugin: 6
+    variant: 6-5
+    name: Path Traversal
+    operations: [searchAccounts]
+    reason: >-
+      ZAP sends the last part of the path, "search", as the identifier type, and takes a 200 for a file
+      that was read if a made-up name gets another answer. "search" has the form of a type, and one that
+      is not configured finds no account by contract; ZAP's made-up name is longer than a type may be,
+      so it gets 422. No operation of auth1 reads a file that a request names.
+  - plugin: 10096
+    name: Timestamp Disclosure - Unix
+    operations: [introspectToken]
+    reason: >-
+      The numbers are the token's own iat and exp, which introspection answers by definition (RFC 7662
+      §2.2) and which the token itself carries.
+
+# Answers other than a success that prove an operation was reached.
+accept:
+  - operation: confirmEnrolment
+    status: 400
+    code: CODE_INVALID
+    reason: &totp >-
+      A TOTP code lives for 90 seconds at most, and ZAP may start later than that. CODE_INVALID is
+      given after the flow or the unconfirmed secret was found, so the handler and its use case ran.
+  - operation: confirmTotpEnrolment
+    status: 400
+    code: CODE_INVALID
+    reason: *totp
+  - operation: confirmTotpReplacement
+    status: 400
+    code: CODE_INVALID
+    reason: *totp

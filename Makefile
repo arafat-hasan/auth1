@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: build test e2e lint vuln generate spec-lint spec-diff migrate \
+.PHONY: build test e2e zap lint vuln generate spec-lint spec-diff migrate \
 	image check-image check-compose check-k8s check-alerts compose-up compose-down
 
 build:
@@ -18,6 +18,10 @@ E2E_RUN ?= .
 E2E_LOGS ?= $(CURDIR)/logs/e2e
 e2e:
 	AUTH1_E2E_LOGS='$(E2E_LOGS)' go test -tags e2e -count=1 -timeout 20m -v -run '$(subst ','\'',$(value E2E_RUN))' ./test/e2e
+
+# The ZAP scan of the running stack (test/zap): ZAP_REPORT_DIR=<directory> keeps its reports.
+zap:
+	./scripts/zap.sh
 
 lint:
 	go vet ./...

@@ -1,0 +1,19 @@
+# The ZAP scan's additions to deploy/compose/compose.yaml (TDD-08 §9). scripts/zap.sh sets the
+# directories. Paths are relative to deploy/compose.
+services:
+  auth1:
+    command: [serve, --config, /etc/zap/config.yaml]
+    volumes:
+      - ${ZAP_CONFIG_DIR:?}:/etc/zap:ro
+
+  # Run by scripts/zap.sh once the accounts are there, beside auth1, so that the scan leaves the
+  # stack's network for nothing.
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:fe2488fefce791fb4cb8588a19b0a3b055f50c66fb6fb729e0f91e3a2c9d88d8
+    profiles: [scan]
+    # -silent: no call home and no add-on update, so the rules are those of the pinned image.
+    command: [zap.sh, -cmd, -silent, -autorun, /zap/wrk/plan.yaml]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ${ZAP_WORK_DIR:?}:/zap/wrk
