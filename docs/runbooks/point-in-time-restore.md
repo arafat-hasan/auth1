@@ -188,7 +188,7 @@ Do the steps in order. Set the times of the example to yours.
 13. Repeat what step 3 listed, in this order, through the service API as the services do it. An account id
     that auth1 no longer knows was registered after T: leave it out.
     1. statuses (`account.set_status`): for each account the **last** one, `to` in `details`, `active` included;
-       else a person who was reinstated stays suspended;
+       else a person who was reinstated stays suspended. Send its `reason_code` and `until` too;
     2. roles (`account.set_roles`): `added` and `removed` in `details`. **The request replaces the whole set**, so
        read the account's roles from the directory first, apply the differences in order, and send the result;
     3. closed accounts (`account.close`), and then **every erasure** (`accounts.erase`). An account must be
@@ -199,12 +199,8 @@ Do the steps in order. Set the times of the example to yours.
        ```
 
     4. suspend, with `revoke_sessions`, each account of the third query that changed its **email or phone**, and each
-       with an `email_change` in the fourth. If T was chosen because of an attack, Security may add the
-       others of the third query. Then support finds out who the person is and, for each: sets the status back to
-       what step 1 gave, changes the email to the right one (only an active account's can be changed), and has the
-       person **reset the password through the new address**. The last part matters: a suspended account's
-       password can still be reset through the old one. auth1 has no change of a phone by support: the
-       person changes it, signed in;
+       with an `email_change` in the fourth, unless part 1 left it suspended or banned. If T was chosen because of an attack, Security may add the
+       others of the third query. Then give each one back as [below](#give-a-suspended-account-back);
     5. an `invitation` of the fourth query with a `close_reason` was withdrawn or closed: close its account, or the
        link can be accepted until `expires_at`. One without was accepted: the person can accept it again;
     6. MFA resets, invitations, and changes of address by support: ask support, since the person may have
@@ -222,6 +218,27 @@ Do the steps in order. Set the times of the example to yours.
     hashes use them.
 
 On the local stack there is no WAL archive, so no restore to a point in time.
+
+### Give a suspended account back
+
+For step 13, part 4. **Keep this order:** whoever holds an old address can act the moment the account is active. An
+account that step 13, part 1 left suspended or banned stays so: do this when it is reinstated.
+
+1. Support finds out who the person is, and has them at hand for the rest.
+2. Only if the email went back to an old one (only an active account's can be changed): set the status to
+   `active`, start the change to the right address (`startSupportIdentifierChange`), have the person open the
+   link **at once**, and suspend the account again with `revoke_sessions`. If the link is refused as closed,
+   somebody used the old address meanwhile, since a new password cancels the change: suspend and start again.
+3. While it is suspended, the person **resets the password** through the right address. This also cancels an email
+   change that was under way at T, whose links otherwise work once the account is active, and take it over.
+   - First read `mfa_enrolled` in the directory. If it is on and the person has no code for it, reset the MFA.
+   - Wait a minute after the last message to that address. A request that comes sooner, or after 3 in an hour for the
+     account (`rate_limits.reset_account`), sends nothing **and does not say so**. Somebody else's requests count
+     too: leave the account suspended and try again an hour later.
+4. Set the status to `active`.
+5. Only if the phone went back to an old one: the person signs in, changes the phone (auth1 has no change of a phone by
+   support), and then signs out every other session. A session opened with a code to the old phone, where a
+   client allows that, outlives the change.
 
 ## Verify
 
