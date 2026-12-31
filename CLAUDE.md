@@ -35,6 +35,7 @@ Rules for design and implementation work:
 ```bash
 make build                 # bin/auth1 with version and commit from git
 make test                  # go test -race -timeout 45m ./...
+make e2e                   # the acceptance suite (SDD §15) on its own stack; E2E_RUN='^TestT(9|14)[A-Z]' picks cases
 make lint                  # go vet + golangci-lint v2 (.golangci.yml)
 make vuln                  # govulncheck ./...
 make generate              # go generate ./...: internal/http/gen from api/openapi.yaml (CI fails if stale)
@@ -87,6 +88,20 @@ identity with `X-Forwarded-Client-Cert: URI=…` (add the caller to `deploy/comp
 `test/deploy` holds `deploy/k8s` to the configuration it mounts (memory from `passwords.argon2`, grace
 period, every secret file mounted, no `subPath`, service links off): a new secret file in the
 configuration needs its Secret and mount in both pods.
+
+End to end (TDD-08 §9): `test/e2e` (build tag `e2e`; `trace_test.go` has none) runs each case T-n of
+SDD §15 as one `TestT<n>…` against the built image: `TestMain` brings up `deploy/compose` with
+`stack/compose.yaml` on free ports, four auth1 services on one database: `s.a`, `s.b` (a replica; hold
+`s.replicaB` to restart it or need it up), `s.policy` (the other setting of cases with two, `policyConfig`) and
+`s.small` (one hashing slot). `AUTH1_E2E_PROJECT=<name> AUTH1_E2E_KEEP=1` keeps the stack between runs; take
+it down after changing `stack/`. The cases run in a second process of the test binary (`runCases`), so that `run`
+saves the logs and takes the stack down after a panic, a timeout or Ctrl-C too; a run of no case fails. A new case in the SDD table fails `make test` until it has its
+test.
+`newClient(t)` checks every exchange against the contract and sends each request from an address of its
+own, so per-IP limits keep their defaults; back-date rows (`ageSends`, `exec`) instead of sleeping, wait with
+`eventually`. T-9 looks for every string a client sent or got (`vault`) but the fields named in `public`: a
+new public field of an answer goes there, a secret needs nothing. The fake service's `GET /requests` has the
+delivery requests as they arrived.
 
 ## Layout and guards
 

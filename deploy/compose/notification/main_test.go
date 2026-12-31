@@ -132,6 +132,45 @@ func TestResolvesAndKeeps(t *testing.T) {
 	}
 }
 
+// TestRequestsAsReceived: a request is remembered as it came, references and all, also when it was
+// not resolved.
+func TestRequestsAsReceived(t *testing.T) {
+	t.Parallel()
+	h := &hook{status: http.StatusServiceUnavailable, values: resolved()}
+	base := start(t, h)
+	want := []string{request("c1:1", "email"), request("c1:2", "sms"), request("c1:2", "sms")}
+	for i, status := range []int{http.StatusServiceUnavailable, http.StatusAccepted, http.StatusAccepted} {
+		if i == 1 {
+			h.mu.Lock()
+			h.status = http.StatusOK
+			h.mu.Unlock()
+		}
+		if got := post(t, base, want[i]); got != status {
+			t.Fatalf("request %d: status %d, want %d", i, got, status)
+		}
+	}
+	post(t, base, "{")
+
+	resp, err := http.Get(base + "/requests") //nolint:gosec,noctx // a test server's URL
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out struct {
+		Requests []json.RawMessage `json:"requests"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range out.Requests {
+		got = append(got, string(r))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestNewestFirst(t *testing.T) {
 	t.Parallel()
 	base := start(t, &hook{status: http.StatusOK, values: resolved()})

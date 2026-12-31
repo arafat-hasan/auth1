@@ -64,7 +64,7 @@ internal/
     server/                router, server timeouts, graceful shutdown
   worker/                  relay, jobs, leader election, gauges read from the database
   ops/                     operator commands
-test/e2e/                  end-to-end suites
+test/e2e/                  the acceptance cases of SDD §15, against the built image and the local stack
 test/deploy/               what deploy/k8s must agree on with the configuration, and docs/runbooks with the code
 deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
                            recording and alert rules (prometheus)
@@ -534,11 +534,17 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 | Repository | `testcontainers-go` with PostgreSQL 18 | Every query; partial unique indexes; conditional updates; the relay claim under concurrency |
 | API | A request/response validator against `api/openapi.yaml` (`pb33f/libopenapi-validator`, which handles OpenAPI 3.1) | Every endpoint's success and error shapes |
 | Contract | `oasdiff`, the AsyncAPI CLI | Breaking changes; event examples valid |
-| End to end | Containers: PostgreSQL, Redis, RabbitMQ, a fake notification service | SDD §15 acceptance cases |
+| End to end | The built image in the stack of `deploy/compose` (PostgreSQL, Redis, RabbitMQ, a fake notification service), driven over HTTP from outside; `make e2e` | SDD §15 acceptance cases |
 | Load | k6 | Sign-in and refresh throughput; Argon2id tuning (SDD O-3) |
 | Security | `govulncheck`; a ZAP baseline scan in CI against the e2e stack | Dependency and HTTP hygiene |
 
 Every invariant (SDD §11) has at least one test that would fail if its enforcement were removed.
+
+Every acceptance case T-n of SDD §15 has one test `TestT<n>…` in `test/e2e`. `TestTraceability`, which
+runs with the unit tests, reads the table and fails when a case has no test, a test has no case, or a
+test is empty or can be skipped. The suite's files have the build tag `e2e`; CI vets and lints them with
+it. The tests use SQL only to set a case up (an expiry made past, a row copied) and to read what no API
+shows; the binary has no hook for them.
 
 ## 10. CI
 
@@ -552,8 +558,10 @@ On every pull request:
 - in jobs of their own: the image, run non-root and read-only; the local stack, brought up from
   nothing to ready, with a registration code read through the fake notification service; and the
   Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
+- the whole e2e suite, in a workflow of its own that can also be started by hand; a failure keeps the
+  containers' logs
 
-On a release tag: the e2e suite, the image build and an SBOM.
+On a release tag: the e2e suite again, the image build and an SBOM.
 
 ## 11. To be detailed
 

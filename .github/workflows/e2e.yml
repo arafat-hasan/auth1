@@ -1,0 +1,40 @@
+name: End to end
+
+# The acceptance cases of docs/design.md §15 against the built image (TDD-08 §9, §10). The suite is
+# short enough to run whole on every pull request.
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      run:
+        description: 'The cases to run, as go test -run takes them'
+        default: '.'
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Acceptance suite
+        env:
+          E2E_RUN: ${{ inputs.run || '.' }}
+        run: make e2e
+
+      # The stack holds test data and public development keys only.
+      - name: Container logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-logs
+          path: logs/e2e
+          if-no-files-found: warn
