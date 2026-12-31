@@ -66,6 +66,8 @@ internal/
   ops/                     operator commands
 test/e2e/                  the acceptance cases of SDD §15, against the built image and the local stack
 test/deploy/               what deploy/k8s must agree on with the configuration, and docs/runbooks with the code
+test/security/             the form of docs/security: the ASVS checklist and the threat review
+test/zap/                  the ZAP scan of the running stack: what it is given, and what passes
 deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
                            recording and alert rules (prometheus)
 ```
@@ -544,7 +546,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 | Contract | `oasdiff`, the AsyncAPI CLI | Breaking changes; event examples valid |
 | End to end | The built image in the stack of `deploy/compose` (PostgreSQL, Redis, RabbitMQ, a fake notification service), driven over HTTP from outside; `make e2e` | SDD §15 acceptance cases |
 | Load | k6 | Sign-in and refresh throughput; Argon2id tuning (SDD O-3) |
-| Security | `govulncheck`; a ZAP baseline scan in CI against the e2e stack | Dependency and HTTP hygiene |
+| Security | `govulncheck`; ZAP, active and signed in, over every operation of the contract; `make zap` | Dependency and HTTP hygiene |
 
 Every invariant (SDD §11) has at least one test that would fail if its enforcement were removed.
 
@@ -553,6 +555,15 @@ runs with the unit tests, reads the table and fails when a case has no test, a t
 test is empty or can be skipped. The suite's files have the build tag `e2e`; CI vets and lints them with
 it. The tests use SQL only to set a case up (an expiry made past, a row copied) and to read what no API
 shows; the binary has no hook for them.
+
+A ZAP baseline scan spiders links, and a JSON API has none, so ZAP is given the contract with live values
+as examples (`test/zap`). The scan fails unless every operation succeeded once and was then attacked past
+the rate limits, on an alert of Low risk or above that `test/zap/rules.yaml` does not ignore with a
+reason, and on an error that auth1 logged. The per-IP limits are raised in the scanned stack's
+configuration alone.
+
+`docs/security` has the review against OWASP ASVS 5.0 Level 2 and the threat model of SDD §12, and how to
+repeat it. `test/security` checks its form: every requirement once, with a status and its evidence.
 
 ## 10. CI
 
@@ -568,8 +579,9 @@ On every pull request:
   Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
 - the whole e2e suite, in a workflow of its own that can also be started by hand; a failure keeps the
   containers' logs
+- the ZAP scan (§9), in a workflow of its own, which keeps ZAP's report
 
-On a release tag: the e2e suite again, the image build and an SBOM.
+On a release tag: the e2e suite and the ZAP scan again, the image build and an SBOM.
 
 ## 11. To be detailed
 

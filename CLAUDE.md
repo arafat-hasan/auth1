@@ -36,6 +36,7 @@ Rules for design and implementation work:
 make build                 # bin/auth1 with version and commit from git
 make test                  # go test -race -timeout 45m ./...
 make e2e                   # the acceptance suite (SDD §15) on its own stack; E2E_RUN='^TestT(9|14)[A-Z]' picks cases
+make zap                   # the ZAP scan of the running stack; ZAP_REPORT_DIR=<dir> keeps the report
 make lint                  # go vet + golangci-lint v2 (.golangci.yml)
 make vuln                  # govulncheck ./...
 make generate              # go generate ./...: internal/http/gen from api/openapi.yaml (CI fails if stale)
@@ -103,6 +104,13 @@ own, so per-IP limits keep their defaults; back-date rows (`ageSends`, `exec`) i
 new public field of an answer goes there, a secret needs nothing. The fake service's `GET /requests` has the
 delivery requests as they arrived.
 
+Security (TDD-08 §9): `test/zap` seeds a stack of its own (`seed`: an account for each path, the contract with
+live examples, ZAP's plan) and judges the scan (`check`). A new operation needs its example in `seed.go`
+(`make zap` names one without), and an alert that is wrong a reason in `rules.yaml`, for its operations alone.
+`docs/security` is the ASVS 5.0 checklist and the threat review; `test/security` checks that each requirement is
+there once and that every file, test and case named exists, so renaming one of those means correcting the row,
+and a new threat in SDD §12 needs its row. A fixed finding changes its rows, the counts and the index.
+
 ## Layout and guards
 
 Code layout follows TDD-08 §2; every package has a `doc.go` naming the TDD section it implements.
@@ -127,6 +135,9 @@ microsecond, like `system.Clock`) and `NewIDs`, whose nth id is `fakes.ID(n)`.
 means a field with a `koanf` tag, its default, and a line in `config.example.yaml` (tests check
 the example lists every key with its default). The example's secret files are empty placeholders
 under `testdata/example/`.
+
+`middleware.SecurityHeaders` (TDD-04 §4.3) sets the headers of every answer; an answer that may be cached sets
+its own `Cache-Control`.
 
 HTTP (TDD-08 §2): `internal/http/server` builds the Chi router (`NewRouter(Options)`: middleware
 via `Use`, `/livez` and `/readyz` at the root, API routes under `http.base_path` through
