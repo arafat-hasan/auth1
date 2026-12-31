@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.23 (design of auth1 1.0) |
+| Version | 0.24 (design of auth1 1.0) |
 | Date | 2026-12-31 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -771,8 +771,8 @@ The full table is in TDD-07. The principles:
 
 - **Field encryption.** AES-256-GCM. The ciphertext carries a format version and a key id. The **associated data binds it to its place** (table, column, row id), so a ciphertext copied to another row or column fails to decrypt.
 - **Encrypted fields:** identifier values, display names, TOTP secrets, open challenge secrets, a refresh successor in its grace window.
-- **Keyring.** One `active` key encrypts; older keys only decrypt. Rotation adds a key, makes it active, and runs `auth1 crypto reencrypt` to rewrite old ciphertext. Then the old key is removed.
-- **Blind index.** HMAC-SHA256 under its own key, over the type and the normalised value. It is long-lived: rotating it means recomputing every index from decrypted values, a planned operator command.
+- **Keyring.** One `active` key encrypts; older keys only decrypt. Rotation adds a key, makes it active on every replica, and runs `auth1 crypto reencrypt` to rewrite old ciphertext. The old key is removed after a run that succeeds and finds nothing to rewrite.
+- **Blind index.** HMAC-SHA256 under its own key, over the type and the normalised value. It is long-lived: rotating it means recomputing every index from decrypted values, with every replica stopped (`auth1 crypto rebuild-bidx`): a replica holds one key, and two keys in use at once would break uniqueness.
 - **MACs.** OTPs and recovery codes are MAC'd under their own key. The device cookie has its own key.
 - **Pepper.** The password pepper is a separate keyring (D-7).
 - **Every secret is a mounted file**, never a configuration value. The inventory and rotation procedures are in TDD-08.
@@ -792,8 +792,8 @@ The full table is in TDD-07. The principles:
 | Scaling | CPU and memory bound on Argon2id. Replicas sized from the load test (O-3) |
 | Database | Its own database and role. Migrations run as a pre-deploy job. Expand and contract only |
 | Health | `/livez` (process); `/readyz` (PostgreSQL reachable, keyrings loaded). Redis and the broker are reported but do not fail readiness |
-| Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows, except that of sessions, where a shorter one only makes a device unknown sooner (TDD-07 §4). Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command (O-2) |
-| Backup and restore | The platform's point-in-time recovery (A-7). After any restore to an earlier point, the runbook revokes every session (`auth1 sessions revoke-all`), because the restored rows may bring back revoked sessions or used refresh tokens |
+| Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows, except that of sessions, where a shorter one only makes a device unknown sooner (TDD-07 §4). Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command, `auth1 accounts erase` (O-2, TDD-01 §5.1) |
+| Backup and restore | The platform's point-in-time recovery (A-7). After any restore to an earlier point, the runbook revokes every session (`auth1 sessions revoke-all --confirm all-accounts`), because the restored rows may bring back revoked sessions or used refresh tokens. It also repeats the key rotations and erasures made since that point (TDD-08 §6.13) |
 | Jobs | Outbox relay; flow expiry; erasing grace successors; purges; clearing audit IPs; creating audit partitions; re-encryption on request |
 | Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code and on contract lint errors (vacuum; the AsyncAPI CLI), and runs `oasdiff` against the last release tag, warn-only until `v1.0.0` |
 
@@ -1095,7 +1095,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Lockout of a victim (D) | Delays, not lockouts; device cookies keep the owner's known device usable | A victim on a new device waits out the delay. Where a client signs in by code, anyone who knows an address can use up its sends, or keep it in the pause after wrong codes: its owner then gets no sign-in code and no reset link at that address, though a password sign-in still works. The per-IP limits slow one source, and bot defence (O-8) is the place to stop many |
 | Hashing exhaustion (D) | Argon2id semaphore; 503 when full; per-IP limits before hashing | — |
 | Database dump (I) | Field encryption with bound associated data; blind indexes; peppered Argon2id; secrets outside the database | A dump together with the mounted secrets exposes values |
-| Signing-key compromise (S) | Keys only in mounted secrets; immediate rotation and `sessions revoke-all` (TDD-04) | Tokens signed with the old key work until relying services refresh the JWKS |
+| Signing-key compromise (S) | Keys only in mounted secrets; immediate rotation and `sessions revoke-all --confirm all-accounts` (TDD-04) | Tokens signed with the old key work until relying services refresh the JWKS |
 | Secrets leaking through messaging (I) | References only, resolved at send time; nothing secret in events or logs | — |
 | Audit tampering (R) | Append-only by grants; operator commands audited | A database superuser can still alter rows |
 
@@ -1117,7 +1117,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Clock skew | `nbf` failures at relying services; TOTP failures | Leeway at relying services | NTP | Node alert |
 | Every replica down | Its metrics are gone | No request is answered. Tokens already issued work until they expire | Fix what stops it | Yes |
 | No key can sign | Readiness | Not ready: no sign-in or refresh from this replica | Wait, or `keys force-activate` | Yes |
-| Restore to an earlier point | Runbook | Restored rows may revive revoked sessions | `sessions revoke-all` | — |
+| Restore to an earlier point | Runbook | Restored rows may revive revoked sessions, old keys and erased data | `sessions revoke-all --confirm all-accounts`; key rotations and erasures repeated | — |
 
 ## 14. Observability
 
@@ -1237,7 +1237,7 @@ The build order is part of the implementation plan, written after the TDDs are a
 | # | Item | Proposal | Owner |
 |---|---|---|---|
 | O-1 | The notification service's request API and resolver contract are not published. The shapes in `api/openapi.yaml` are auth1's proposal | The notification service adopts one resolver contract for every resolver, keeping D-16's rules; auth1 then pins and conforms | auth1 and notification owners |
-| O-2 | Erasing a deleted account's identifiers on request | An operator command that replaces the ciphertext and the blind index, when a product's law requires it | Product owner |
+| O-2 | Erasing a deleted account's personal data on request | Built as `auth1 accounts erase` (TDD-01 §5.1), run when a product's law requires it. Open: whether a product needs it as a service operation too | Product owner |
 | O-3 | Final Argon2id parameters and replica sizing | Set from the load test (§15) on the target hardware | auth1 owner |
 | O-4 | OpenID Connect, third-party and cross-site clients | Authorization code + PKCE on the same sessions and keys; resource-scoped audiences | auth1 owner |
 | O-5 | WebAuthn / passkeys | A second-factor type beside TOTP after 1.0; later a first factor | auth1 owner |
@@ -1271,3 +1271,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.21 | 2026-12-24 | OTP sign-in. §8.1: asking for a sign-in code always answers 202, and sends nothing to an account that may not sign in. D-17: a wrong sign-in code does not count in the account's second-factor failures; before, a stranger could lock an owner's second factor with them. D-11, §8.2: an identifier change ends the sign-ins in progress; before, the holder of a replaced number could finish one. `api/openapi.yaml`: `verifySignInOtp` answers `CODE_INVALID` for every handle and code that does not sign in, so it no longer lists `410`, and takes the device cookie and `User-Agent`; it and `requestSignInOtp` list `503`; `OtpSignInStarted.expires_at` is the code's |
 | 0.22 | 2026-12-29 | D-17: over the SMS budget a security notice by SMS is skipped and audited, and sign-in codes and resumes are refused before any lookup; before, neither was said. D-17, O-8: bot defence has one adapter in 1.0, which allows everything, and covers resume and reset requests as TDD-07 §9 does; before, the two disagreed. §10: `UNAVAILABLE` names the database pool and the SMS budget. `api/openapi.yaml`: past its limit, `issueServiceToken` answers `429` with an OAuth error; `requestRegistrationResume`, `startPasswordReset` and `resendPhoneChange` list `503`, as does every other operation that reads the database |
 | 0.23 | 2026-12-31 | §13, §14: the alerts name the service down, PostgreSQL down, no key that can sign and an invalid signing keyring; before, §13 asked for an alert on PostgreSQL that §14 did not list, and nothing was said of every replica being down. The alert on hashing reads the refused hashes alone |
+| 0.24 | 2026-12-31 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |

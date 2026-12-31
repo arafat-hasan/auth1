@@ -68,7 +68,7 @@ type fakeAudit struct {
 }
 
 func (a *fakeAudit) Write(ctx context.Context, e app.AuditEntry) error {
-	if err := e.Check(); err != nil {
+	if err := errors.Join(ctx.Err(), e.Check()); err != nil {
 		return err
 	}
 	a.entries = append(a.entries, e)
@@ -199,18 +199,56 @@ func TestOpsActor(t *testing.T) {
 	}
 }
 
-// TestOpsStoreFailure checks that a store failure is returned and not audited as a refusal.
+// TestOpsStoreFailure checks that a store failure is returned and audited as one, also when the
+// command was interrupted.
 func TestOpsStoreFailure(t *testing.T) {
 	t.Parallel()
-	o, store, audit := newOutbox(t)
-	store.err = errors.New("database down")
-	if _, err := o.Retry(t.Context(), "alice", uuid.New()); err == nil || errors.Is(err, app.ErrNotParked) {
-		t.Errorf("Retry = %v, want the store's error", err)
+	interrupted, cancel := context.WithCancel(t.Context())
+	cancel()
+	id := uuid.New()
+	for name, tt := range map[string]struct {
+		ctx    context.Context
+		err    error
+		reason string
+	}{
+		"failed":          {t.Context(), errors.New("database down"), "failed"},
+		"interrupted":     {interrupted, context.Canceled, "interrupted"},
+		"not parked":      {interrupted, app.ErrNotParked, "not parked"},
+		"outcome unknown": {interrupted, fmt.Errorf("%w: %w", app.ErrCommitUnknown, context.Canceled), "outcome unknown"},
+	} {
+		o, store, audit := newOutbox(t)
+		store.err = tt.err
+		if _, err := o.List(tt.ctx, "alice", 10); !errors.Is(err, tt.err) {
+			t.Errorf("%s: List = %v, want the store's error", name, err)
+		}
+		if _, err := o.Retry(tt.ctx, "alice", id); !errors.Is(err, tt.err) {
+			t.Errorf("%s: Retry = %v, want the store's error", name, err)
+		}
+		if _, err := o.Skip(tt.ctx, "alice", id); !errors.Is(err, tt.err) {
+			t.Errorf("%s: Skip = %v, want the store's error", name, err)
+		}
+		entry := func(action string, details map[string]any) app.AuditEntry {
+			return app.AuditEntry{ActorKind: app.ActorOperator, ActorID: "alice", Action: action, Outcome: app.OutcomeFailure, Details: details}
+		}
+		want := []app.AuditEntry{entry("outbox.list", map[string]any{"reason": tt.reason}),
+			entry("outbox.retry", map[string]any{"row": id.String(), "reason": tt.reason}),
+			entry("outbox.skip", map[string]any{"row": id.String(), "reason": tt.reason})}
+		if diff := cmp.Diff(want, audit.entries, addrs); diff != "" {
+			t.Errorf("%s: audit (-want +got):\n%s", name, diff)
+		}
 	}
-	if _, err := o.List(t.Context(), "alice", 10); err == nil {
-		t.Error("List succeeded")
+}
+
+// TestOpsFinishedThenInterrupted checks that a run interrupted after its work is audited as done.
+func TestOpsFinishedThenInterrupted(t *testing.T) {
+	t.Parallel()
+	o, _, audit := newOutbox(t, parkedRow())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := o.List(ctx, "alice", 10); err != nil {
+		t.Errorf("List = %v", err)
 	}
-	if len(audit.entries) != 0 {
-		t.Errorf("audited %+v", audit.entries)
+	if len(audit.entries) != 1 || audit.entries[0].Outcome != app.OutcomeSuccess {
+		t.Errorf("audit = %+v, want the success", audit.entries)
 	}
 }

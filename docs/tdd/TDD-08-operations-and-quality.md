@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.10 |
+| Version | 0.11 |
 | Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.23: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.24: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -19,14 +19,20 @@ testing and CI.
 | `auth1 migrate up \| down \| status \| create <name>` | Schema migrations (advisory-locked) |
 | `auth1 config check` | Load and validate a configuration and its secrets, then exit. Used in CI and before deploys |
 | `auth1 keys list \| force-activate <kid>` | Keyring state; skip the publication wait (audited) |
-| `auth1 sessions revoke-all [--account <id>]` | Revoke sessions in batches (audited) |
+| `auth1 sessions revoke-all --account <id> \| --confirm all-accounts` | Revoke one account's sessions, or everybody's in batches (audited; TDD-04 §2) |
 | `auth1 outbox list --parked \| retry <id> \| skip <id>` | Parked rows (audited) |
-| `auth1 crypto reencrypt \| rebuild-bidx` | Field-key rotation; blind-index key rotation (audited) |
-| `auth1 accounts erase <id>` | Erase a deleted account's personal data (SDD O-2; audited) |
+| `auth1 crypto reencrypt --key <id> \| rebuild-bidx` | Field-key rotation, beside live traffic; blind-index key rotation, with every replica stopped (audited; TDD-01 §3) |
+| `auth1 accounts erase <id> --confirm <id>` | Erase a deleted account's personal data (audited; TDD-01 §5.1) |
 
-Operator commands run as a Kubernetes job or `kubectl exec`, with the same configuration. They
+Operator commands run as a Kubernetes job or `kubectl exec`, with the same configuration
+(`rebuild-bidx` as a job: it needs every replica stopped). They
 write `auth_audit` rows with `actor_kind = 'operator'` and the operator name from `--actor`
-(required).
+(required). Each run that reaches the database writes one, with counts and ids only, and
+`sessions revoke-all --confirm all-accounts` also one for each account. A run refused, failed or
+interrupted writes it as a `failure` with the reason; `outcome unknown` means that the database did
+not confirm the commit, so the change may have been made. They connect as the service's role.
+What `--confirm` asks for is checked before anything is read: a flag, not a prompt, so that it works
+without a terminal.
 
 ## 2. Code layout *(guideline)*
 
@@ -345,7 +351,7 @@ telemetry:
 |---|---|---|
 | `keys.keyring_file` + PEMs | Signing keys | §6.1 |
 | `encryption.keyring_file` | Field-encryption keys | §6.3 |
-| `encryption.blind_index_key_file` | Blind-index key | Rare; `auth1 crypto rebuild-bidx` |
+| `encryption.blind_index_key_file` | Blind-index key | Rare, with every replica stopped; `auth1 crypto rebuild-bidx` (TDD-01 §3.2) |
 | `encryption.mac_key_file` | OTP and recovery-code MAC key | Rotate between batches: open OTPs fail and are resent; recovery codes must be regenerated, so effectively never |
 | `encryption.device_cookie_key_file` | Device-cookie MAC | Rotating it makes every device untrusted once |
 | `passwords.pepper_keyring_file` | Pepper keys | Add, activate; old hashes rehash at sign-in; remove the old key when no hash uses it |
@@ -465,7 +471,7 @@ Every alert has a `runbook` annotation, the path of a file named in §6.
 Each is a short procedure kept in `docs/runbooks/`, in the file named here. To be written with the implementation:
 
 1. **Signing-key rotation.** (`signing-key-rotation.md`) Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing. Without a previous key, as on a new database, no replica is ready until then, and "No key can sign" is raised too: `auth1 keys force-activate` ends the wait.
-2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all`; tell relying services to refresh their JWKS.
+2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all --confirm all-accounts`; tell relying services to refresh their JWKS.
 3. **Field-key rotation.** (`field-key-rotation.md`) TDD-01 §3.1.
 4. **Pepper rotation.** (`pepper-rotation.md`) §4.
 5. **Outbox backlog or parked rows.** (`outbox-backlog.md`)
@@ -476,7 +482,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here. To b
 10. **Denied service calls.** (`denied-service-calls.md`)
 11. **Expiry job stalled.** (`expiry-job-stalled.md`)
 12. **Hashing saturated.** (`hashing-saturated.md`)
-13. **Point-in-time restore.** (`point-in-time-restore.md`) Restore; run migrations; `auth1 sessions revoke-all`; check `signing_keys` against the keyring; announce that people must sign in again.
+13. **Point-in-time restore.** (`point-in-time-restore.md`) Restore, with every replica stopped; run migrations. If the field key was rotated since that point, put the old key back in the keyring as `decrypt` and run `auth1 crypto reencrypt` again (TDD-01 §3.1). If the blind-index key was, run `auth1 crypto rebuild-bidx` before any replica starts (TDD-01 §3.2). Repeat every `auth1 accounts erase` made since, from the operators' own record: the restored audit log lacks them, and an account that the restore reopened is closed again first, through the API. Then `auth1 sessions revoke-all --confirm all-accounts`; check `signing_keys` against the keyring; announce that people must sign in again.
 14. **Job stalled.** (`job-stalled.md`) The error logs `job run failed` and `retention kind failed` name the cause. For the partition job, act before the last partition's month ends: without one, no audit row can be written, and the requests that write one fail.
 15. **Service down.** (`service-down.md`) No replica is scraped: none runs, or the scrape is broken. A replica that does not start says why in its last log line; an invalid configuration or keyring is the usual cause.
 16. **PostgreSQL down.** (`postgres-down.md`) Replicas come back by themselves once it answers.

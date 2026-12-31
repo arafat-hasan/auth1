@@ -45,6 +45,7 @@ make spec-diff             # oasdiff breaking against the newest v* tag (warn-on
 AUTH1_APP_ENVIRONMENT=development AUTH1_DELIVERY_ADAPTER=capture ./bin/auth1 serve --config config.example.yaml   # API on :8080, metrics on :9090
 AUTH1_APP_ENVIRONMENT=development make migrate ARGS="status --config config.example.yaml --dsn-file testdata/example/secrets/db/migrator-dsn"   # also up, down [N]
 ./bin/auth1 migrate create <name>   # next numbered empty pair in migrations/
+./bin/auth1 keys list --config … --actor <name>   # operator commands: keys, sessions, outbox, crypto, accounts (TDD-08 §1)
 make compose-up            # the whole stack in Docker, ready on :8080; make compose-down removes it and its data
 make check-alerts          # promtool on deploy/prometheus: the rules and their tests
 make image                 # container image auth1:dev (IMAGE=… to name it), stamped like make build
@@ -1062,7 +1063,7 @@ Support operations (TDD-05 §6, TDD-03 §6, TDD-02 §7.2, SDD D-11, D-14): all t
 ignores `Effects.CancelFlows` and `Effects.RevokeSessions`, so `Close` itself cancels the open flows of
 every `flow.Kinds()` (`account_closed`; a new kind is covered by being listed there), then revokes the
 sessions (`account_deleted`). It emits `account.deleted` alone, for a `pending` account too; an account
-already closed is `204`, audited `changed: false`. Personal data stays until the anonymisation job; the
+already closed is `204`, audited `changed: false`. Personal data stays until `auth1 accounts erase`; the
 rows of an account closed while `pending` go with the purge (Retention, above; `TestPurgeClosedAccounts`).
 `AccountControl.ResetMFA` uses `eraseMFA` (`mfa_reset`) whatever it finds, so an unconfirmed secret and
 a waiting enrolment or replacement end too; only a confirmed factor makes it revoke every session, send
@@ -1084,3 +1085,25 @@ the runs of every service write. Tests: `internal/app/accountclose_pg_test.go`, 
 (`newResetEnv`; `inTurn` runs two transactions in a set order), `supportchange_pg_test.go`
 (`newSupportEnv`) and `cmd/auth1/supportoperations_test.go` (T-27, T-33; `controlServer.write` with an
 empty operation closes the account).
+
+Operator commands (TDD-08 §1, TDD-01 §3, §5.1, TDD-04 §2, §5.3): `internal/ops` over the ports in
+`internal/app/operator.go`, whose stores are `internal/adapters/postgres/operator_*.go`; a new command is
+wrapped in `operatorCmd` (`cmd/auth1/operator.go`: `--config`, `--actor`, and a `check` that runs before
+the configuration is read, where `--confirm` is judged) and audited through `ops.run`: `succeeded` in the
+change's transaction, `finished` for work done outside one, `failed` after it, both on a context that
+outlives an interruption, with a fixed text from `reason`, never the error's. `UnitOfWork.Do` matches
+`app.ErrCommitUnknown` when a COMMIT was sent and not answered (`outcome unknown`). `Keys.ForceActivate` only moves `first_published_at` back, for a key `active`
+or `next` in the file. `Sessions.RevokeAll` takes the sessions live at its start, 100 accounts a
+transaction, each with its event and audit row, and waits `SettleWait` for transactions begun before it
+(`ErrOpenTransaction`); `lockAccounts` locks accounts for a store without opening
+their names. `Fields.Reencrypt` reads without a lock, seals outside any transaction and replaces a value
+only if it is still the one read (`FOR NO KEY UPDATE SKIP LOCKED`), so it moves no version; it repeats
+until a pass finds nothing and is `ErrStillSealing` when that never comes. It takes the new key's id (`--key`)
+and refuses a keyring with another active (`ErrKeyNotActive`). Its pages must come from the primary key
+(`TestReencryptPlans`). **A new encrypted column goes in
+`sealedColumns`, a new blind index in `OperatorIndexes.Rebuild`** (`TestEveryEncryptedColumnCovered`,
+`TestEveryBlindIndexCovered`), and a new place for personal data in `OperatorAccounts.Erase`.
+`Indexes.Rebuild` is one transaction, refused while another connection of the service's role exists.
+`Accounts.Erase` takes `deleted` accounts only and keeps a registration or invitation flow, which the purge
+finds the account by. Tests: `internal/ops/*_test.go` (`newOpsEnv`, real repositories; `withKeys` is a
+replica under other keys; `newRebuild` closes the service's pool) and `cmd/auth1/operator_test.go`.
