@@ -20,7 +20,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 1.2.1 | 1 | Output is encoded for its context | Met | JSON answers with a fixed media type; HTML exists only in mail. [`TestRenderHTMLEscapes`](../../internal/adapters/delivery/direct/templates_test.go), [`TestRenderSubjectNewline`](../../internal/adapters/delivery/direct/templates_test.go) |
 | 1.2.2 | 1 | Built URLs are safe | Met | A link is the client's configured `link_base_url` and a base64url token; nothing in it comes from a request. [`TestResolverLinks`](../../internal/app/resolver_test.go) |
 | 1.2.3 | 1 | No JavaScript or JSON injection | Met | No JavaScript is built, and JSON only by its encoder. [`TestNonDomainError`](../../internal/http/problem/problem_test.go) |
-| 1.2.4 | 1 | Queries take parameters | Met | Values go through bun's placeholders. The one statement built with `Sprintf` takes its names from constants: [`operator_reencrypt.go`](../../internal/adapters/postgres/operator_reencrypt.go). [`TestSendCountsConcurrent`](../../internal/adapters/postgres/flows_limits_test.go) |
+| 1.2.4 | 1 | Queries take parameters | Met | Values go through bun's placeholders. What is built with `Sprintf` takes only constant names and counters: the statements of [`operator_reencrypt.go`](../../internal/adapters/postgres/operator_reencrypt.go) and the savepoints of [`uow.go`](../../internal/adapters/postgres/uow.go) |
 | 1.2.5 | 1 | No operating-system command injection | Not applicable | The binary starts no process: `os/exec` is not imported. |
 | 1.2.6 | 2 | No LDAP injection | Not applicable | No LDAP. |
 | 1.2.7 | 2 | No XPath injection | Not applicable | No XML. |
@@ -35,7 +35,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 1.3.7 | 2 | No template is built from input | Met | Templates are files read at start-up; values are only data for them. [`TestLoadRefuses`](../../internal/adapters/delivery/direct/templates_test.go), [`TestRenderHTMLEscapes`](../../internal/adapters/delivery/direct/templates_test.go) |
 | 1.3.8 | 2 | No JNDI injection | Not applicable | No Java. |
 | 1.3.9 | 2 | No memcache injection | Not applicable | No memcache. Redis is called with arguments, never with a built command. |
-| 1.3.10 | 2 | No format string from input | Met | `go vet` refuses a format that is not constant, in `make lint` and in CI. [`Makefile`](../../Makefile), [`ci.yml`](../../.github/workflows/ci.yml) |
+| 1.3.10 | 2 | No format string from input | Met | `go vet` refuses a call whose only argument is a format that is not constant, in `make lint` and in CI. [`Makefile`](../../Makefile), [`ci.yml`](../../.github/workflows/ci.yml) |
 | 1.3.11 | 2 | No mail injection | Met | A line break in an address or a subject is refused. [`TestMailHeaderInjection`](../../internal/adapters/delivery/direct/mail_test.go), [`TestRenderSubjectNewline`](../../internal/adapters/delivery/direct/templates_test.go) |
 | 1.4.1 | 2 | Memory-safe strings and pointers | Met | Go, without `unsafe` or cgo in the image. [`Dockerfile`](../../Dockerfile) |
 | 1.4.2 | 2 | No integer overflow | Met | gosec checks conversions in `golangci-lint`; limits are checked at the edge. [`.golangci.yml`](../../.golangci.yml), [`TestDirectoryBodyChecks`](../../internal/http/handlers/directory_test.go) |
@@ -139,7 +139,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 6.4.2 | 1 | No password hints or secret questions | Met | The contract has none: [`openapi.yaml`](../../api/openapi.yaml). |
 | 6.4.3 | 2 | A reset does not go round the second factor | Met | T-5, T-38 |
 | 6.4.4 | 2 | A lost factor needs proof of identity | Duty | The product's support proves who asks (SDD D-8); auth1 resets on its scoped, audited call. T-33 |
-| 6.5.1 | 2 | Each code works once | Met | T-22, [`TestVerifyAttemptSequence`](../../internal/domain/flow/verify_test.go), T-31 |
+| 6.5.1 | 2 | Each code works once | Met | [`TestVerifyConsumedNeverVerifies`](../../internal/domain/flow/verify_test.go), [`TestVerifyOTPOnce`](../../internal/app/signin_otp_verify_pg_test.go), T-31 |
 | 6.5.2 | 2 | Short recovery codes are hashed like passwords | Not met | They have 50 bits and are kept as an HMAC-SHA-256 under a mounted key, not as a salted password hash. [#152](https://github.com/arafat-hasan/auth1/issues/152). Accepted: see [README.md](README.md#accepted-risks) |
 | 6.5.3 | 2 | Codes and seeds come from a secure generator | Met | [`TestNewOTP`](../../internal/domain/flow/secret_test.go), [`TestNewSecret`](../../internal/domain/mfa/enrol_test.go), [`TestNewRecoveryCode`](../../internal/domain/mfa/enrol_test.go) |
 | 6.5.4 | 2 | Codes have at least 20 bits | Met | Six uniform digits, which the requirement names as enough. [`TestOTPUniform`](../../internal/domain/flow/secret_test.go), [`TestValidateFloors`](../../internal/config/validate_test.go) |
@@ -169,7 +169,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 7.4.2 | 1 | Disabling an account ends its sessions | Not met | Closing does. Suspending or banning leaves them, restricted to reading the state and signing out, unless the caller asks for `revoke_sessions` (SDD D-5). T-8, T-27. [#155](https://github.com/arafat-hasan/auth1/issues/155). Accepted: see [README.md](README.md#accepted-risks) |
 | 7.4.3 | 2 | Other sessions can be ended after a change of factor | Met | A password change, reset and MFA removal end them; otherwise the person can at any time. [`TestChangePasswordRevokesOthers`](../../internal/app/passwordchange_pg_test.go), T-5, T-37, [`TestRevokeOthers`](../../internal/app/mysessions_pg_test.go) |
 | 7.4.4 | 2 | Signing out is easy to find | Duty | The relying product's pages; auth1 has the operation. |
-| 7.4.5 | 2 | Administrators can end sessions | Met | One account's by the service API, all by the operator command. [`TestSessionsCmd`](../../cmd/auth1/operator_test.go), T-13 |
+| 7.4.5 | 2 | Administrators can end sessions | Met | One account's by the service API, all by the operator command. [`TestAccountControlAPI`](../../cmd/auth1/accountcontrol_test.go), [`TestSessionsCmd`](../../cmd/auth1/operator_test.go) |
 | 7.5.1 | 2 | Sensitive changes need the password again | Met | And the second factor, when there is one. T-32, T-6, [`TestReauthSameAnswer`](../../internal/app/reauth_pg_test.go) |
 | 7.5.2 | 2 | People see and, after authenticating again, end sessions | Not met | They see and end them, but without authenticating again. [`TestRevokeOne`](../../internal/app/mysessions_pg_test.go). [#156](https://github.com/arafat-hasan/auth1/issues/156) |
 | 7.6.1 | 2 | Session lifetimes agree across a federation | Not applicable | No federation. |
@@ -182,7 +182,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 8.1.1 | 1 | Rules for functions and data are documented | Met | Scopes, restricted sessions and ownership: [TDD-05](../../docs/tdd/TDD-05-service-access.md) §3 and `x-auth1-scope` in [`openapi.yaml`](../../api/openapi.yaml). |
 | 8.1.2 | 2 | Rules for fields are documented | Met | Identifier values have a scope of their own: [TDD-05](../../docs/tdd/TDD-05-service-access.md) §5. |
 | 8.2.1 | 1 | Functions need a permission | Met | [`TestEveryServiceOperationRequiresCaller`](../../internal/http/middleware/caller/api_test.go), T-10, T-28 |
-| 8.2.2 | 1 | Data needs a permission | Met | Another account's session is as if it did not exist. [`TestRevokeOneNotFound`](../../internal/app/mysessions_pg_test.go), T-24 |
+| 8.2.2 | 1 | Data needs a permission | Met | Another account's session is as if it did not exist. [`TestRevokeOneNotFound`](../../internal/app/mysessions_pg_test.go) |
 | 8.2.3 | 2 | Fields need a permission | Met | [`TestDirectoryValuesNeedScope`](../../internal/app/directory_test.go), T-11 |
 | 8.3.1 | 1 | Permissions are checked by the server | Met | [`TestEveryServiceOperationRequiresCaller`](../../internal/http/middleware/caller/api_test.go), T-10 |
 | 8.4.1 | 2 | Tenants are kept apart | Not applicable | One deployment serves one product: there are no tenants (SDD §3). |
@@ -258,10 +258,10 @@ a few words of our own: read the standard for what each one asks. The standard i
 |---|---|---|---|---|
 | 12.1.1 | 1 | TLS 1.2 or 1.3 only | Duty | The proxy or the mesh ends TLS. auth1's own calls ask for 1.2 at least. [`TestHTTPClient`](../../internal/adapters/clientkeys/store_test.go) |
 | 12.1.2 | 2 | Strong cipher suites only | Duty | The proxy or the mesh. auth1's own calls use Go's defaults. |
-| 12.1.3 | 2 | A client certificate is trusted before its name is used | Met | Only a verified chain, or the sidecar's word. [`TestWorkloadIdentity`](../../internal/http/middleware/caller/identity_test.go) |
+| 12.1.3 | 2 | A client certificate is trusted before its name is used | Met | Today by the sidecar's word alone, from a configured peer: auth1 ends no TLS, so `peer_cert`, which reads only a verified chain, finds no identity. [`TestWorkloadIdentity`](../../internal/http/middleware/caller/identity_test.go) |
 | 12.2.1 | 1 | TLS to every outside client | Duty | The proxy: [TDD-08](../../docs/tdd/TDD-08-operations-and-quality.md) §8. |
 | 12.2.2 | 1 | Publicly trusted certificates outside | Duty | The proxy. |
-| 12.3.1 | 2 | Every connection is encrypted | Not met | PostgreSQL, the broker, mail, SMS and JWKS need TLS in production. Redis cannot use it, so its password and the client addresses travel in the clear, and an `http` address for traces is accepted. [`client.go`](../../internal/adapters/redis/client.go). [#147](https://github.com/arafat-hasan/auth1/issues/147) |
+| 12.3.1 | 2 | Every connection is encrypted | Not met | PostgreSQL, the broker, mail, SMS and JWKS need TLS in production. Redis cannot use it, so its password and the client addresses travel in the clear, and an `http` address for traces is accepted. So is one for the notification service, whose encryption is the mesh's (TDD-06 §8.1). [`client.go`](../../internal/adapters/redis/client.go). [#147](https://github.com/arafat-hasan/auth1/issues/147) |
 | 12.3.2 | 2 | Certificates are verified | Not met | Mail, SMS, the broker and JWKS do. A PostgreSQL DSN with `sslmode=require`, which verifies nothing, is accepted in production. [`TestOpenAccepts`](../../internal/adapters/postgres/pool_test.go), [`TestMailBadCertificate`](../../internal/adapters/delivery/direct/mail_test.go). [#148](https://github.com/arafat-hasan/auth1/issues/148) |
 | 12.3.3 | 2 | TLS between services | Duty | The mesh (SDD §6.1, A-5). A service without one uses client credentials over TLS. |
 | 12.3.4 | 2 | Internal certificates come from trusted authorities | Duty | The deployment mounts its authority, in the DSN's `sslrootcert` or the system's store. |
@@ -282,7 +282,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 13.4.2 | 2 | No debug mode in production | Met | [`TestNewDeliveryRefusesCaptureOutsideDevelopment`](../../cmd/auth1/delivery_test.go), T-17 |
 | 13.4.3 | 2 | No directory listings | Met | No files are served; an unknown path is `404`. [`TestRouter`](../../internal/http/server/router_test.go) |
 | 13.4.4 | 2 | No `TRACE` | Met | [`TestTraceNotServed`](../../internal/http/server/framing_test.go) |
-| 13.4.5 | 2 | Documentation and monitoring are not exposed | Met | No documentation is served, and metrics have a listener of their own. [`run.go`](../../internal/http/server/run.go), [`TestRouter`](../../internal/http/server/router_test.go) |
+| 13.4.5 | 2 | Documentation and monitoring are not exposed | Met | No documentation is served, and metrics have a listener of their own. `/readyz` is on the API listener on purpose, for the platform: it names each dependency and whether it answers, and nothing else. [`run.go`](../../internal/http/server/run.go), [`TestRouter`](../../internal/http/server/router_test.go) |
 
 ## V14 Data protection
 
@@ -291,7 +291,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 14.1.1 | 2 | Sensitive data is classified | Not met | SDD D-18 names what is encrypted, but there are no protection levels. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
 | 14.1.2 | 2 | Each level has its rules | Not met | Encryption, retention and logging are documented by table and topic, not by level. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
 | 14.2.1 | 1 | Nothing sensitive in a URL | Met | Secrets are in bodies and headers, and a query on a form operation is refused. [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), [`TestResolverLinks`](../../internal/app/resolver_test.go), T-9 |
-| 14.2.2 | 2 | Nothing sensitive in server caches | Met | `no-store` by default; Redis holds addresses and counts alone. [`TestSecurityHeaders`](../../internal/http/server/securityheaders_test.go), T-9 |
+| 14.2.2 | 2 | Nothing sensitive in server caches | Met | `no-store` by default; Redis holds client addresses, service client ids and counts alone. [`TestSecurityHeaders`](../../internal/http/server/securityheaders_test.go), T-9 |
 | 14.2.3 | 2 | Nothing sensitive to third parties | Met | Messages leave as references. T-9, T-12 |
 | 14.2.4 | 2 | The rules of each level are carried out | Not met | The documented controls are (T-9, T-35), but with no levels this cannot be shown for each. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
 | 14.3.1 | 1 | The browser forgets on sign-out | Duty | auth1 clears its cookie; the relying product clears its page and memory. |
@@ -310,7 +310,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 15.2.3 | 2 | No test or sample code in production | Met | The image holds the binary, and `/dev` exists only in development. [`Dockerfile`](../../Dockerfile), T-17 |
 | 15.3.1 | 1 | Only the needed fields are returned | Met | [`TestDirectoryRecordMapping`](../../internal/http/handlers/directory_test.go), T-11 |
 | 15.3.2 | 2 | Redirects are not followed | Met | [`TestHTTPClient`](../../internal/adapters/clientkeys/store_test.go), [`TestSMSStatuses`](../../internal/adapters/delivery/direct/sms_test.go) |
-| 15.3.3 | 2 | No mass assignment | Met | A handler copies the named fields into a command. [`registration.go`](../../internal/http/handlers/registration.go), [`me.go`](../../internal/http/handlers/me.go), [`TestRevokeOneNotFound`](../../internal/app/mysessions_pg_test.go) |
+| 15.3.3 | 2 | No mass assignment | Met | A handler copies the named fields into a command. [`registration.go`](../../internal/http/handlers/registration.go), [`me.go`](../../internal/http/handlers/me.go) |
 | 15.3.4 | 2 | The client's address is the real one | Met | [`TestResolve`](../../internal/http/clientip/clientip_test.go), [`TestRouterClientIP`](../../internal/http/server/router_test.go) |
 | 15.3.5 | 2 | Types are strict | Met | Go's types, and typed claims. [`TestValidateRefusals`](../../internal/app/tokens/validate_test.go) |
 | 15.3.6 | 2 | No prototype pollution | Not applicable | No JavaScript. |

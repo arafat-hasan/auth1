@@ -182,10 +182,11 @@ func TestStartRegistrationDisplayName(t *testing.T) {
 	for name, tt := range map[string]struct {
 		value  string
 		status int
+		code   string // of the field
 	}{
-		"empty":    {"", http.StatusUnprocessableEntity},
-		"over 100": {strings.Repeat("é", 101), http.StatusUnprocessableEntity},
-		"100":      {strings.Repeat("é", 100), http.StatusCreated},
+		"empty":    {"", http.StatusUnprocessableEntity, domain.FieldRequired},
+		"over 100": {strings.Repeat("é", 101), http.StatusUnprocessableEntity, domain.FieldNotAllowed},
+		"100":      {strings.Repeat("é", 100), http.StatusCreated, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -201,8 +202,9 @@ func TestStartRegistrationDisplayName(t *testing.T) {
 				t.Fatalf("status %d; want %d: %s", rec.Code, tt.status, rec.Body)
 			}
 			if tt.status != http.StatusCreated &&
-				(reg.start.ClientID != "" || !strings.Contains(rec.Body.String(), `"field":"display_name"`)) {
-				t.Errorf("command %+v, answer %s; want a refusal naming display_name", reg.start, rec.Body)
+				(reg.start.ClientID != "" || !strings.Contains(rec.Body.String(), `"field":"display_name"`) ||
+					!strings.Contains(rec.Body.String(), `"code":"`+tt.code+`"`)) {
+				t.Errorf("command %+v, answer %s; want display_name refused as %s", reg.start, rec.Body, tt.code)
 			}
 		})
 	}

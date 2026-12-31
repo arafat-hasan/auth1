@@ -121,7 +121,9 @@ answer clear the cookie (`Max-Age=0`).
 
 ### 4.3 Response headers
 
-Every answer of the API listener has them, the probes, the errors and the preflights included:
+Every answer that auth1 writes on the API listener has them, the probes, the errors and the preflights
+included. A request that `net/http` itself refuses, such as one with two lengths, reaches no code of auth1:
+its answer is a short plain text without them.
 
 | Header | Value | Why |
 |---|---|---|

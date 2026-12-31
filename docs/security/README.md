@@ -76,8 +76,8 @@ Any other finding is accepted by nobody until the owner says so and it stands he
 
 ## The scan
 
-`make zap` starts auth1 with [its own configuration](../../test/zap/config.yaml), whose per-IP limits are out
-of the way, gives ZAP the contract with live ids, handles and tokens as examples, and attacks every operation
+`make zap` starts auth1 with [its own configuration](../../test/zap/config.yaml), whose limits (per
+IP, per account and per code) and lifetimes are out of the way, gives ZAP the contract with live ids, handles and tokens as examples, and attacks every operation
 signed in, but for sign-out, whose first success ends the session it is sent with. It fails when
 
 - an operation did not succeed once with ZAP's request, or fewer than ten requests of the scan reached it past
@@ -99,7 +99,7 @@ Before each release that changes a trust boundary, a credential or a contract, a
 2. Go through the checklist. Open what each **Met** row names and ask whether it still shows the requirement;
    ask whether each **Not applicable** is still so. Update the rows of the issues closed since.
 3. Go through SDD §12: a new threat needs its row, with the code and a test that fails without it.
-4. Take the current ZAP image, by digest, in `scripts/zap.sh`, run `make zap`, and read the informational
+4. Take the current ZAP image, by digest, in [compose.yaml](../../test/zap/compose.yaml), run `make zap`, and read the informational
    alerts of the report too, which do not fail it.
 5. File each finding with its rating. The repository is public: a high finding that can be exploited goes to
    the owner first, not into an issue.

@@ -242,7 +242,7 @@ func TestRefusals(t *testing.T) {
 		badAlg    = "alg is not RS256 or ES256"
 		notClient = "iss and sub are not one configured client"
 		badTimes  = "exp or iat missing, or a time that is not a number"
-		badJTI    = "jti missing or over 256 characters"
+		badJTI    = "jti missing, over 256 characters or with a NUL"
 	)
 	tests := []struct {
 		name   string
@@ -284,6 +284,7 @@ func TestRefusals(t *testing.T) {
 		{"no jti", claims(map[string]any{"jti": nil}), badJTI},
 		{"empty jti", claims(map[string]any{"jti": ""}), badJTI},
 		{"jti of 257 characters", claims(map[string]any{"jti": strings.Repeat("é", 257)}), badJTI},
+		{"jti with a NUL", claims(map[string]any{"jti": "a\x00b"}), badJTI},
 		{"not a JWS", func(*testing.T, *env) string { return "not.a.jws" }, badForm},
 		{"over 8 KiB", claims(map[string]any{"pad": strings.Repeat("x", 8<<10)}), badForm},
 		{"padded base64", func(t *testing.T, e *env) string { return e.mint(t) + "=" }, badForm},
