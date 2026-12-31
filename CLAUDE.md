@@ -479,7 +479,8 @@ status, the roles and the TOTP read under the lock; it resets the bucket, writes
 `app.StepCode`, not a `domain.Code`) or calls `Complete` with no flow. `Complete` (for WP-53 and
 WP-54, inside their transaction under the account and flow locks) refuses a flow that is not the
 account's `sign_in` on the client (`app.ErrCompletionMismatch`) and a session without `mfa` where
-I-16 needs one (`app.ErrMFANotPassed`), completes the flow, creates the session and its
+I-16 needs one (`app.ErrMFANotPassed`), completes the flow, ends the session of the request's
+refresh cookie (`Completion.RefreshCookie`, `replaced`; the same account's and client's only, by the final request alone), creates the session and its
 refresh token, issues the token through `app.AccessIssuer` (`tokens.Issuer.Issue`; `app` cannot
 import `tokens`), audits `sign_in` and sends the new-sign-in notice. `app.SignInThrottles`
 (`postgres.SignInThrottles`, `sign_in_throttles`): `Delay` and `KnownDevice` lock nothing, `Fail`

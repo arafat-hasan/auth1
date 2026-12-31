@@ -162,7 +162,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 7.2.1 | 1 | Sessions are verified by the server | Met | [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), T-14 |
 | 7.2.2 | 1 | Session tokens are made per session | Met | T-14, [`TestCreateIdleCapped`](../../internal/adapters/postgres/sessions_test.go) |
 | 7.2.3 | 1 | Reference tokens are random, 128 bits at least | Met | 256 bits. [`TestNewLinkTokenAndHandle`](../../internal/domain/flow/secret_test.go), [`signin_complete.go`](../../internal/app/signin_complete.go) |
-| 7.2.4 | 1 | A new sign-in ends the old session | Not met | It makes a new session and token, but the one whose cookie it replaces lives on until it expires. [#154](https://github.com/arafat-hasan/auth1/issues/154) |
+| 7.2.4 | 1 | A new sign-in ends the old session | Met | The one whose refresh cookie the request carries, when it is the same account's on the same client, since [#154](https://github.com/arafat-hasan/auth1/issues/154). A native client signs out first. [`TestSignInReplacesSession`](../../internal/app/signin_replaced_pg_test.go), [`TestSignInReplacesSessionAPI`](../../cmd/auth1/signin_replaced_test.go) |
 | 7.3.1 | 2 | Idle sessions end | Met | [`TestFindTokenLive`](../../internal/adapters/postgres/sessions_test.go), [`TestRotateIdleCapped`](../../internal/adapters/postgres/sessions_rotate_test.go) |
 | 7.3.2 | 2 | Sessions end at a fixed age | Met | [`TestCreateIdleCapped`](../../internal/adapters/postgres/sessions_test.go), [`TestRotateIdleCapped`](../../internal/adapters/postgres/sessions_rotate_test.go) |
 | 7.4.1 | 1 | An ended session is not accepted | Met | At once by auth1 and introspection. A service that checks tokens alone accepts one until it expires, 15 minutes at most (SDD D-12). [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), [`TestSignOutStopsRefresh`](../../cmd/auth1/me_test.go) |
@@ -171,7 +171,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 7.4.4 | 2 | Signing out is easy to find | Duty | The relying product's pages; auth1 has the operation. |
 | 7.4.5 | 2 | Administrators can end sessions | Met | One account's by the service API, all by the operator command. [`TestAccountControlAPI`](../../cmd/auth1/accountcontrol_test.go), [`TestSessionsCmd`](../../cmd/auth1/operator_test.go) |
 | 7.5.1 | 2 | Sensitive changes need the password again | Met | And the second factor, when there is one. T-32, T-6, [`TestReauthSameAnswer`](../../internal/app/reauth_pg_test.go) |
-| 7.5.2 | 2 | People see and, after authenticating again, end sessions | Not met | They see and end them, but without authenticating again. [`TestRevokeOne`](../../internal/app/mysessions_pg_test.go). [#156](https://github.com/arafat-hasan/auth1/issues/156) |
+| 7.5.2 | 2 | People see and, after authenticating again, end sessions | Not met | They see and end them, but without authenticating again (SDD D-9). [`TestRevokeOne`](../../internal/app/mysessions_pg_test.go). [#156](https://github.com/arafat-hasan/auth1/issues/156). Accepted: see [README.md](README.md#accepted-risks) |
 | 7.6.1 | 2 | Session lifetimes agree across a federation | Not applicable | No federation. |
 | 7.6.2 | 2 | No session without the person's action | Not applicable | No federation. Every session follows a password or a code. |
 

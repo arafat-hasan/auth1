@@ -16,8 +16,8 @@ it is no independent audit and no penetration test.
 
 | Status | Level 1 | Level 2 | Both |
 |---|---|---|---|
-| Met | 46 | 97 | 143 |
-| Not met | 3 | 11 | 14 |
+| Met | 47 | 97 | 144 |
+| Not met | 2 | 11 | 13 |
 | Not applicable | 13 | 53 | 66 |
 | Duty | 8 | 22 | 30 |
 
@@ -50,8 +50,8 @@ and its impact:
 | [#158](https://github.com/arafat-hasan/auth1/issues/158) | No time limits for updating vulnerable dependencies | Medium | Fixed |
 | [#147](https://github.com/arafat-hasan/auth1/issues/147) | Redis cannot use TLS, and traces may go over http | Low | Fixed |
 | [#150](https://github.com/arafat-hasan/auth1/issues/150) | The default signing algorithm is RS256, with 2048-bit keys allowed | Low | Fixed: RS256 is still allowed |
-| [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Open |
-| [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending other sessions does not ask for a factor again | Low | Open |
+| [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Fixed |
+| [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending other sessions does not ask for a factor again | Low | Accepted |
 | [#159](https://github.com/arafat-hasan/auth1/issues/159) | Security documents are missing or scattered | Low | Open |
 | [#151](https://github.com/arafat-hasan/auth1/issues/151) | TOTP codes and links live longer than the standard's limits | Low | Accepted; `otp.ttl` has a ceiling |
 | [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as a keyed HMAC | Low | Accepted |
@@ -70,6 +70,7 @@ An accepted risk is the owner's decision. The owner accepted these on 2027-01-01
 | [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as HMAC-SHA-256 | Without the key, which is not in the database, a code cannot be tested at all |
 | [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix, not `__Host-` | Its narrow path keeps it out of every other request |
 | [#155](https://github.com/arafat-hasan/auth1/issues/155) | Suspending or banning an account leaves its sessions, restricted | The client can tell the person what happened (SDD D-5) |
+| [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending one's sessions takes the access token alone | A thief who has the token gains little by signing the owner out, who signs in again. Asking for the password would slow a person who is throwing an intruder out (SDD D-9) |
 | [#157](https://github.com/arafat-hasan/auth1/issues/157) | TOTP uses HMAC-SHA-1 | Every authenticator app has it, and no attack on it is known. Until passkeys (SDD O-5) |
 
 Any other finding is accepted by nobody until the owner says so and it stands here.
