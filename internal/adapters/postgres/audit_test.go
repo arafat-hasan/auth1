@@ -100,6 +100,26 @@ func TestAuditWrite(t *testing.T) {
 
 // TestAuditInUnitOfWork checks that an entry written inside a use case commits or rolls back with
 // it, and that one written after the rollback, outside the transaction, stays.
+// TestAuditWriteNUL: PostgreSQL stores no NUL, and one in a request must not cost its audit entry.
+func TestAuditWriteNUL(t *testing.T) {
+	t.Parallel()
+	e := accountsDB(t)
+	err := postgres.NewAudit(e.app).Write(t.Context(), app.AuditEntry{
+		ActorKind: app.ActorAnonymous, Action: "sign_in", Outcome: app.OutcomeFailure, ClientID: "w\x00eb",
+		Details: map[string]any{"type": "\x00", "types": []string{"a\x00", `\u0000`}, "n": 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []auditRow{{
+		ActorKind: app.ActorAnonymous, Action: "sign_in", Outcome: app.OutcomeFailure, ClientID: nullString("w\uFFFDeb"),
+		Details: map[string]any{"type": "\uFFFD", "types": []any{"a\uFFFD", `\u0000`}, "n": float64(2)}, AtIsNow: true,
+	}}
+	if diff := cmp.Diff(want, auditRows(t, e)); diff != "" {
+		t.Errorf("audit rows (-want +got):\n%s", diff)
+	}
+}
+
 func TestAuditInUnitOfWork(t *testing.T) {
 	t.Parallel()
 	e := accountsDB(t)

@@ -231,6 +231,9 @@ func TestReferencesRequest(t *testing.T) {
 	if _, ok, err := e.refs.Request(ctx, "event-row"); err != nil || ok {
 		t.Errorf("an event row's request_id: %v %v; want not found", ok, err)
 	}
+	if _, ok, err := e.refs.Request(ctx, "a\x00b"); err != nil || ok {
+		t.Errorf("a request id with a NUL: %v %v; want not found", ok, err)
+	}
 
 	// A delivery row whose body is not a delivery request (here, without its recipient) is not
 	// found, and logged by its row id, never its body.
