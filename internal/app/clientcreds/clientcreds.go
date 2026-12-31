@@ -329,8 +329,9 @@ func (s *Service) check(c claims) error {
 	case c.Nbf != nil && numeric(c.Nbf).After(now.Add(leeway)):
 		return refusal("nbf in the future")
 	}
-	if c.Jti == nil || *c.Jti == "" || utf8.RuneCountInString(*c.Jti) > maxJTI {
-		return refusal("jti missing or over 256 characters")
+	// PostgreSQL, which records the jti, stores no NUL.
+	if c.Jti == nil || *c.Jti == "" || utf8.RuneCountInString(*c.Jti) > maxJTI || strings.Contains(*c.Jti, "\x00") {
+		return refusal("jti missing, over 256 characters or with a NUL")
 	}
 	return nil
 }

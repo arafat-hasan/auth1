@@ -568,7 +568,7 @@ rotates the token.
 - **Browser clients:** the refresh token travels in a cookie, `HttpOnly`, `Secure`, `SameSite=Strict`, path-scoped to the session endpoints. This relies on A-2.
 - **CORS** allows exactly the configured origins, with credentials; never a wildcard.
 - **State-changing endpoints** accept only `application/json` and check `Origin`.
-- **Response headers.** Every answer forbids content sniffing, rendering and framing, sends no referrer, and is not stored unless it says otherwise. auth1 sets these; `Strict-Transport-Security` is set by the proxy that ends TLS, since it speaks for the whole host.
+- **Response headers.** Every answer that auth1 writes forbids content sniffing, rendering and framing, sends no referrer, and is not stored unless it says otherwise. auth1 sets these; `Strict-Transport-Security` is set by the proxy that ends TLS, since it speaks for the whole host.
 - **Clients keep the access token in memory** *(guideline)*.
 - **Native clients** receive the refresh token in the body.
 
@@ -1274,4 +1274,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.23 | 2026-12-31 | §13, §14: the alerts name the service down, PostgreSQL down, no key that can sign and an invalid signing keyring; before, §13 asked for an alert on PostgreSQL that §14 did not list, and nothing was said of every replica being down. The alert on hashing reads the refused hashes alone |
 | 0.24 | 2026-12-31 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |
 | 0.25 | 2026-12-31 | §14: an invalid field or pepper keyring has an alert, as an invalid signing keyring has; before, §13 promised one and §14 named the signing keyring alone |
-| 0.26 | 2026-12-31 | D-12: every answer carries the response headers that keep a browser from sniffing, rendering, framing or storing it; `Strict-Transport-Security` is the proxy's. Before, neither was said, and no answer had any of them. §12: a recovery code is found by its keyed MAC, not compared in constant time |
+| 0.26 | 2026-12-31 | D-12: every answer carries the response headers that keep a browser from sniffing, rendering, framing or storing it; `Strict-Transport-Security` is the proxy's. Before, neither was said, and answers had only `Cache-Control`, where they held a secret or a state. §12: a recovery code is found by its keyed MAC, not compared in constant time |

@@ -561,8 +561,9 @@ as examples (`test/zap`). The scan fails unless every operation succeeded once a
 the rate limits and the credential checks, on an alert of Low risk or above that `test/zap/rules.yaml`
 does not ignore with a reason, on an error or a panic in auth1's log, when auth1 did not live through it,
 and when one of ZAP's active rules did not complete. That file also names, with the reason, an operation
-that can succeed only once and so is not attacked (sign-out). The per-IP limits are raised in the scanned stack's
-configuration alone.
+that can succeed only once and so is not attacked (sign-out). The scanned stack's
+configuration alone (`test/zap/config.yaml`) raises the limits, per IP, per account and per code, and the
+lifetimes of tokens and flows, so that they do not end the scan's requests first.
 
 `docs/security` has the review against OWASP ASVS 5.0 Level 2 and the threat model of SDD §12, and how to
 repeat it. `test/security` checks its form: every requirement once, with a status and its evidence.

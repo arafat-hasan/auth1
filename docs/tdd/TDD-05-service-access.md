@@ -45,7 +45,7 @@ They run in this order:
    the issuer's origin, `http.base_path`, `/v1/oauth/token`) or the issuer.
 6. `exp` is in the future, with no leeway. `iat` is present, not more than 30 s in the future, and
    `exp` is at most 5 minutes after it. `nbf`, if present, is not more than 30 s in the future.
-7. `jti` is 1–256 characters. The assertion has then verified, and counts in the client's window (L-15, TDD-07 §2).
+7. `jti` is 1–256 characters, none of them a NUL. The assertion has then verified, and counts in the client's window (L-15, TDD-07 §2).
 8. The scope is granted (see *Response*); an empty grant answers `invalid_scope` and records no
    `jti`.
 9. `jti` is new: `INSERT INTO client_assertions (client_id, jti, expires_at) VALUES (…)
