@@ -38,7 +38,7 @@ make test                  # go test -race -timeout 45m ./...
 make e2e                   # the acceptance suite (SDD §15) on its own stack; E2E_RUN='^TestT(9|14)[A-Z]' picks cases
 make zap                   # the ZAP scan of the running stack; ZAP_REPORT_DIR=<dir> keeps the report
 make lint                  # go vet + golangci-lint v2 (.golangci.yml)
-make vuln                  # govulncheck ./...
+make vuln                  # govulncheck ./..., also run every day (TDD-08 §10.1)
 make generate              # go generate ./...: internal/http/gen from api/openapi.yaml (CI fails if stale)
 make spec-lint             # vacuum (api/vacuum.yaml) on openapi.yaml, AsyncAPI CLI on asyncapi.yaml
 make spec-diff             # oasdiff breaking against the newest v* tag (warn-only in CI until v1.0.0)
@@ -78,7 +78,9 @@ placeholder goes in `placeholders`. `TestOperatorJob` runs the index's shell fun
 
 Deployment (TDD-08 §8, WP-84): the root `Dockerfile` copies only `cmd`, `internal` and
 `migrations`, and `.dockerignore` is an allow-list: a new top-level directory the binary needs goes in
-both. Base and stack images are pinned by tag and digest. `deploy/compose` (its README has the
+both. Base and stack images are pinned by tag and digest, each written out after `image:` (Dependabot cannot
+update one behind a YAML anchor); a new `go.mod`, Dockerfile or compose file with one goes in
+`.github/dependabot.yml` (`TestDependabotCovers`). `deploy/compose` (its README has the
 variables) runs auth1 as `auth1_app` after `roles` and `migrate`; `ready` is healthy when `/readyz`
 is, since the auth1 image has nothing to probe with, so `up --wait` waits for auth1.
 `AUTH1_SECRETS_DIR` mounts another directory as `/secrets`, whose keyrings can be replaced while the

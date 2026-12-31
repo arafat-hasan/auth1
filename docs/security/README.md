@@ -16,8 +16,8 @@ it is no independent audit and no penetration test.
 
 | Status | Level 1 | Level 2 | Both |
 |---|---|---|---|
-| Met | 44 | 95 | 139 |
-| Not met | 5 | 14 | 19 |
+| Met | 46 | 95 | 141 |
+| Not met | 3 | 14 | 17 |
 | Not applicable | 13 | 53 | 66 |
 | Duty | 8 | 21 | 29 |
 
@@ -47,7 +47,7 @@ and its impact:
 | [#146](https://github.com/arafat-hasan/auth1/issues/146) | A NUL in a request loses its audit entry | Low | Fixed |
 | [#148](https://github.com/arafat-hasan/auth1/issues/148) | `sslmode=require` is accepted in production | Medium | Fixed |
 | [#149](https://github.com/arafat-hasan/auth1/issues/149) | An empty or short password deny-list is accepted without a word | Medium | Fixed: warned of |
-| [#158](https://github.com/arafat-hasan/auth1/issues/158) | No time limits for updating vulnerable dependencies | Medium | Open |
+| [#158](https://github.com/arafat-hasan/auth1/issues/158) | No time limits for updating vulnerable dependencies | Medium | Fixed |
 | [#147](https://github.com/arafat-hasan/auth1/issues/147) | Redis cannot use TLS, and traces may go over http | Low | Open |
 | [#150](https://github.com/arafat-hasan/auth1/issues/150) | The default signing algorithm is RS256, with 2048-bit keys allowed | Low | Open |
 | [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Open |

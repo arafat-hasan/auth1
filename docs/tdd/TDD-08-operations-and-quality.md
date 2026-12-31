@@ -3,7 +3,7 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.15 |
+| Version | 0.16 |
 | Date | 2027-01-01 |
 | SDD | [design.md](../design.md) 0.26: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
@@ -589,6 +589,34 @@ On every pull request:
 - the ZAP scan (§9), in a workflow of its own, which keeps ZAP's report
 
 On a release tag: the e2e suite and the ZAP scan again, the image build and an SBOM.
+
+### 10.1 Dependencies
+
+A dependency is a Go module, the Go toolchain with its standard library, or an image that a Dockerfile or
+the local stack names. A known vulnerability in one is fixed within:
+
+| Severity | Limit |
+|---|---|
+| Critical or high, or not rated | 7 days |
+| Medium or low | 30 days |
+
+- The time runs from the day a fixed version can be had, and ends when the fix is on `master` and, once 1.0
+  is out, in a release. The severity is the one in the GitHub advisory or, for an image, its publisher's.
+- For a module and the standard library only a vulnerability that auth1's code reaches counts, as
+  `govulncheck` judges it. With no fixed version, or one that cannot be taken in time, the finding goes into
+  `docs/security/README.md` with what is done instead.
+- Any other update is taken or refused within 30 days of its proposal.
+
+**How one is noticed.** `govulncheck` runs on every pull request, on every push to `master` and once a day,
+so that a vulnerability published in a quiet week fails a run. It has no severities, so a failure is held to
+7 days until someone has read the advisory. Dependabot proposes updates every week: modules, actions, and the
+tags and digests of images. Nothing scans the images: auth1's own has only the binary on a distroless base,
+whose new digest is how its fixes arrive.
+
+**What Dependabot does not read** is looked at when a release is prepared, and sooner for a vulnerability:
+the `go` line of `go.mod`, raised with the `golang` image; the tools pinned in `Makefile`, `scripts` and the
+workflows (`govulncheck`, `golangci-lint`, the AsyncAPI CLI, the Prometheus image); and a new major version of
+PostgreSQL, which needs a decision. The test images of `internal/testing` follow their major version by tag.
 
 ## 11. To be detailed
 

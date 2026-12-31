@@ -61,7 +61,7 @@ services:
 
   # What a DBA does once per database (deploy/postgres/README.md). It is safe to run again.
   roles:
-    image: &postgres postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       PGHOST: postgres
       PGUSER: postgres
@@ -80,7 +80,7 @@ services:
       postgres: { condition: service_healthy }
 
   postgres:
-    image: *postgres
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: auth1
