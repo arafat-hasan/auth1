@@ -62,8 +62,6 @@ and its impact:
 An accepted risk is the owner's decision. None is recorded here as accepted: a proposal stands in its issue
 until the owner decides, and only then does this table say so.
 
-The review also met [#143](https://github.com/arafat-hasan/auth1/issues/143), known before it.
-
 ## The scan
 
 `make zap` starts auth1 with [its own configuration](../../test/zap/config.yaml), whose per-IP limits are out
