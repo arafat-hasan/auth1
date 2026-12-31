@@ -53,14 +53,26 @@ and its impact:
 | [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Open |
 | [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending other sessions does not ask for a factor again | Low | Open |
 | [#159](https://github.com/arafat-hasan/auth1/issues/159) | Security documents are missing or scattered | Low | Open |
-| [#151](https://github.com/arafat-hasan/auth1/issues/151) | TOTP codes and links live longer than the standard's limits | Low | Open; acceptance proposed for part of it |
-| [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as a keyed HMAC | Low | Open; acceptance proposed |
-| [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix | Low | Open; acceptance proposed |
-| [#155](https://github.com/arafat-hasan/auth1/issues/155) | Suspending an account leaves its sessions, restricted | Low | Open; acceptance proposed |
-| [#157](https://github.com/arafat-hasan/auth1/issues/157) | TOTP uses HMAC-SHA-1 | Low | Open; acceptance proposed |
+| [#151](https://github.com/arafat-hasan/auth1/issues/151) | TOTP codes and links live longer than the standard's limits | Low | Accepted in part; open for a ceiling on `otp.ttl` |
+| [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as a keyed HMAC | Low | Accepted |
+| [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix | Low | Accepted |
+| [#155](https://github.com/arafat-hasan/auth1/issues/155) | Suspending an account leaves its sessions, restricted | Low | Accepted |
+| [#157](https://github.com/arafat-hasan/auth1/issues/157) | TOTP uses HMAC-SHA-1 | Low | Accepted |
 
-An accepted risk is the owner's decision. None is recorded here as accepted: a proposal stands in its issue
-until the owner decides, and only then does this table say so.
+### Accepted risks
+
+An accepted risk is the owner's decision. The owner accepted these on 2027-01-01. Their requirements stay
+**Not met** in the checklist, and each review asks whether the reason still holds.
+
+| Issue | What is accepted | Why |
+|---|---|---|
+| [#151](https://github.com/arafat-hasan/auth1/issues/151) | A TOTP code is taken one step either side (`mfa.totp.skew_steps: 1`, the default; 2 is not accepted), and a reset link lives 30 minutes | Clocks differ (RFC 6238 §5.2), and mail can be slow. A code works once and tries are limited |
+| [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as HMAC-SHA-256 | Without the key, which is not in the database, a code cannot be tested at all |
+| [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix, not `__Host-` | Its narrow path keeps it out of every other request |
+| [#155](https://github.com/arafat-hasan/auth1/issues/155) | Suspending or banning an account leaves its sessions, restricted | The client can tell the person what happened (SDD D-5) |
+| [#157](https://github.com/arafat-hasan/auth1/issues/157) | TOTP uses HMAC-SHA-1 | Every authenticator app has it, and no attack on it is known. Until passkeys (SDD O-5) |
+
+Any other finding is accepted by nobody until the owner says so and it stands here.
 
 ## The scan
 
