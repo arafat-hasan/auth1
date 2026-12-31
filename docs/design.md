@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.24 (design of auth1 1.0) |
+| Version | 0.25 (design of auth1 1.0) |
 | Date | 2026-12-31 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -1136,7 +1136,7 @@ within 500 ms, 300 ms and 200 ms.
 - parked rows
 - refresh reuse above its usual rate
 - denied service calls
-- a key that cannot be promoted, an invalid signing keyring, no key that can sign
+- a key that cannot be promoted, an invalid signing, field or pepper keyring, no key that can sign
 - the service, PostgreSQL or Redis down
 - expiry job stalled
 - any other periodic job without a recent success
@@ -1272,3 +1272,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.22 | 2026-12-29 | D-17: over the SMS budget a security notice by SMS is skipped and audited, and sign-in codes and resumes are refused before any lookup; before, neither was said. D-17, O-8: bot defence has one adapter in 1.0, which allows everything, and covers resume and reset requests as TDD-07 §9 does; before, the two disagreed. §10: `UNAVAILABLE` names the database pool and the SMS budget. `api/openapi.yaml`: past its limit, `issueServiceToken` answers `429` with an OAuth error; `requestRegistrationResume`, `startPasswordReset` and `resendPhoneChange` list `503`, as does every other operation that reads the database |
 | 0.23 | 2026-12-31 | §13, §14: the alerts name the service down, PostgreSQL down, no key that can sign and an invalid signing keyring; before, §13 asked for an alert on PostgreSQL that §14 did not list, and nothing was said of every replica being down. The alert on hashing reads the refused hashes alone |
 | 0.24 | 2026-12-31 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |
+| 0.25 | 2026-12-31 | §14: an invalid field or pepper keyring has an alert, as an invalid signing keyring has; before, §13 promised one and §14 named the signing keyring alone |
