@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/arafat-hasan/auth1/internal/http/gen"
@@ -94,13 +95,47 @@ var patterns = func() map[string]*regexp.Regexp {
 	return out
 }()
 
-// minRequests is how many requests of an operation auth1 must have served. ZAP sends about 14 to one
-// without any input, and hundreds to the others; without the active scan there are one or two.
+// minRequests is how many requests of an operation auth1 must have served since the accounts were
+// made. ZAP sends about 14 to one without any input, and hundreds to the others; without the active
+// scan there are one or two.
 const minRequests = 10
+
+// resolveRoute is the one operation that the stack calls by itself during the scan: the fake
+// notification service resolves every message, always with success. What auth1 refused is ZAP's.
+var resolveRoute = routeOf("resolveDeliveryReferences")
+
+func routeOf(id string) string { return gen.Operations[id].Method + " " + gen.Operations[id].Path }
+
+// guarded has the operations, by route, whose credential is checked before their handler, and
+// whether it is a service's.
+var guarded = func() map[string]bool {
+	out := map[string]bool{}
+	for id, op := range gen.Operations {
+		if op.IsBearer() || op.Scope != "" {
+			out[routeOf(id)] = op.Scope != ""
+		}
+	}
+	return out
+}()
+
+// reached reports whether an answer shows that a request got past the limits and the credential
+// checks to the operation, and that ZAP sent it.
+func reached(route string, status int) bool {
+	service, credential := guarded[route]
+	switch {
+	case status == http.StatusTooManyRequests,
+		credential && status == http.StatusUnauthorized,
+		service && status == http.StatusForbidden: // a bearer operation's 403 can be its handler's
+		return false
+	case route == resolveRoute:
+		return status/100 == 4
+	}
+	return true
+}
 
 // serverLog is what auth1's log says about the scan.
 type serverLog struct {
-	requests map[string]int // by "METHOD route", without those a limit refused
+	requests map[string]int // by "METHOD route", those that reached the operation
 	faults   map[string]int // the errors auth1 logged, a request answered 5xx among them
 }
 
@@ -111,50 +146,76 @@ func readLog(file string) (serverLog, error) {
 		return serverLog{}, err
 	}
 	out := serverLog{requests: map[string]int{}, faults: map[string]int{}}
+	stray, strays := "", 0
 	for line := range bytes.Lines(raw) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
 		var e struct {
 			Level, Msg, Method, Route, Action, Error string
 			Status                                   int
 		}
 		if json.Unmarshal(line, &e) != nil {
+			// auth1 logs JSON alone: this is the Go runtime's, of a panic say, or the command's last words.
+			if strays++; strays == 1 {
+				stray = strings.TrimSpace(string(line))
+			}
 			continue
 		}
-		if e.Msg == "request" && e.Status != http.StatusTooManyRequests {
-			out.requests[e.Method+" "+e.Route]++
+		if route := e.Method + " " + e.Route; e.Msg == "request" && reached(route, e.Status) {
+			out.requests[route]++
 		}
 		if e.Level == "ERROR" {
 			out.faults[strings.Join(strings.Fields(strings.Join([]string{e.Msg, e.Method, e.Route, e.Action, e.Error}, " ")), " ")]++
 		}
 	}
+	if strays > 0 {
+		out.faults["lines that are no log record, the first: "+stray] = strays
+	}
 	return out, nil
+}
+
+// since returns the requests of l that before, an earlier reading of the same log, does not have.
+func (l serverLog) since(before serverLog) map[string]int {
+	out := map[string]int{}
+	for route, n := range l.requests {
+		out[route] = n - before.requests[route]
+	}
+	return out
 }
 
 // coverage compares the scan with the contract, and returns what is missing. Every operation must
 // have answered the contract's own request with success (2xx or 304), or with one of the answers
 // that the rules accept for it: anything less may have been refused before its handler. And auth1
-// must have served minRequests of it, which only the active scan sends, past the rate limits.
-func coverage(imported []exchange, served map[string]int, accepted []acceptedAnswer) (missing []string) {
+// must have served minRequests of it, which only the active scan sends, past the rate limits and the
+// credential checks. An operation listed as once is excused from that, and stale if it needs no excuse.
+func coverage(imported []exchange, served map[string]int, r rules) (missing, stale []string) {
 	succeeded, answers := map[string]bool{}, map[string][]string{}
 	for _, e := range imported {
 		id := operationOf(e)
-		if e.status/100 == 2 || e.status == 304 || accepts(accepted, id, e) {
+		if e.status/100 == 2 || e.status == 304 || accepts(r.Accept, id, e) {
 			succeeded[id] = true
 		}
 		answers[id] = append(answers[id], strings.TrimSpace(fmt.Sprint(e.status, " ", e.code)))
 	}
 	for _, id := range ids() {
 		op := gen.Operations[id]
+		once := slices.ContainsFunc(r.Once, func(o onceOperation) bool { return o.Operation == id })
+		attacked := served[routeOf(id)] >= minRequests
+		if once && attacked {
+			stale = append(stale, fmt.Sprintf("%s is listed as reached once, and was attacked", id))
+		}
 		switch {
 		case len(answers[id]) == 0:
 			missing = append(missing, fmt.Sprintf("%s (%s %s) was never sent", id, op.Method, op.Path))
 		case !succeeded[id]:
 			missing = append(missing, fmt.Sprintf("%s (%s %s) never succeeded: %s", id, op.Method, op.Path, strings.Join(answers[id], ", ")))
-		case served[op.Method+" "+op.Path] < minRequests:
-			missing = append(missing, fmt.Sprintf("%s (%s %s) was not attacked by the active scan: auth1 served %d requests of it",
-				id, op.Method, op.Path, served[op.Method+" "+op.Path]))
+		case !attacked && !once:
+			missing = append(missing, fmt.Sprintf("%s (%s %s) was not attacked by the active scan: %d requests reached it",
+				id, op.Method, op.Path, served[routeOf(id)]))
 		}
 	}
-	return missing
+	return missing, stale
 }
 
 func accepts(accepted []acceptedAnswer, id string, e exchange) bool {

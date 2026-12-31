@@ -23,7 +23,9 @@ const (
 	documentFile = "openapi.yaml"
 	planFile     = "plan.yaml"
 	importedFile = "imported.har" // the contract's requests, before the active scan
-	logFile      = "auth1.log"    // auth1's own, by scripts/zap.sh
+	seededFile   = "seeded.log"   // auth1's own before ZAP started, by scripts/zap.sh
+	logFile      = "auth1.log"    // auth1's own after it, by scripts/zap.sh
+	zapLogFile   = "zap.log"      // ZAP's own, by scripts/zap.sh
 	reportFile   = "report.json"
 	pageFile     = "report.html"
 )
@@ -184,6 +186,8 @@ func scanPlan(examples map[string]example) obj {
 				"policyDefinition": obj{"defaultStrength": "medium", "defaultThreshold": "medium", "rules": []any{
 					// Drives a browser against pages; auth1 has none.
 					obj{"id": 40026, "name": "Cross Site Scripting (DOM Based)", "threshold": "off"},
+					// Needs a service outside the stack that the attacked host calls; ZAP skips it without one.
+					obj{"id": 40043, "name": "Log4Shell", "threshold": "off"},
 				}}},
 			obj{"type": "passiveScan-wait", "parameters": obj{"maxDuration": 10}},
 			report("traditional-json", reportFile),

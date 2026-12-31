@@ -23,13 +23,15 @@ import (
 type rules struct {
 	Ignore []ignoredAlert   `yaml:"ignore"`
 	Accept []acceptedAnswer `yaml:"accept"`
+	Once   []onceOperation  `yaml:"once"`
 }
 
 // ignoredAlert is a ZAP rule whose alerts do not fail the scan on the operations named, or on every
 // URL with "all: true".
 type ignoredAlert struct {
 	Plugin     int      `yaml:"plugin"`
-	Variant    string   `yaml:"variant"` // ZAP's alertRef, to ignore one check of the rule alone
+	Variant    string   `yaml:"variant"`     // ZAP's alertRef, to ignore one check of the rule alone
+	NoEvidence bool     `yaml:"no_evidence"` // only alerts that quote nothing of the answer
 	Name       string   `yaml:"name"`
 	Operations []string `yaml:"operations"`
 	All        bool     `yaml:"all"`
@@ -41,6 +43,13 @@ type acceptedAnswer struct {
 	Operation string `yaml:"operation"`
 	Status    int    `yaml:"status"`
 	Code      string `yaml:"code"`
+	Reason    string `yaml:"reason"`
+}
+
+// onceOperation is an operation that the active scan cannot reach: its first success uses up the
+// credential that every later request sends.
+type onceOperation struct {
+	Operation string `yaml:"operation"`
 	Reason    string `yaml:"reason"`
 }
 
@@ -75,6 +84,10 @@ func parseRules(raw []byte) (rules, error) {
 		if len(strings.TrimSpace(i.Reason)) < minReason {
 			bad("%s: want a reason", what)
 		}
+		if i.Variant != "" && !i.NoEvidence {
+			// The report has one alertRef for all the alerts of a name, the first one's.
+			bad("%s: a variant needs no_evidence: true, or it can hide the rule's other checks", what)
+		}
 		if i.All == (len(i.Operations) > 0) {
 			bad("%s: want either its operations or all: true", what)
 		}
@@ -89,6 +102,13 @@ func parseRules(raw []byte) (rules, error) {
 			bad("%s: %d %q may be given before the handler", what, a.Status, a.Code)
 		}
 		if len(strings.TrimSpace(a.Reason)) < minReason {
+			bad("%s: want a reason", what)
+		}
+	}
+	for _, o := range r.Once {
+		what := "once " + o.Operation
+		known(what, o.Operation)
+		if len(strings.TrimSpace(o.Reason)) < minReason {
 			bad("%s: want a reason", what)
 		}
 	}
@@ -145,6 +165,9 @@ func parseReport(raw []byte) ([]alert, error) {
 			if risk == 0 {
 				continue // informational
 			}
+			if len(a.Instances) == 0 {
+				return nil, fmt.Errorf("ZAP's report: rule %d (%s) raised an alert without an instance", plugin, a.Name)
+			}
 			for _, i := range a.Instances {
 				out = append(out, alert{plugin: plugin, variant: a.AlertRef, name: a.Name, risk: a.RiskDesc, method: i.Method, url: i.URI, evidence: i.Evidence})
 			}
@@ -164,7 +187,8 @@ func judge(alerts []alert, ignored []ignoredAlert) (found []alert, stale []strin
 			id = operationOf(exchange{method: a.method, path: u.Path})
 		}
 		n := slices.IndexFunc(ignored, func(i ignoredAlert) bool {
-			return i.Plugin == a.plugin && (i.Variant == "" || i.Variant == a.variant) && (i.All || slices.Contains(i.Operations, id))
+			return i.Plugin == a.plugin && (i.Variant == "" || i.Variant == a.variant) &&
+				(!i.NoEvidence || a.evidence == "") && (i.All || slices.Contains(i.Operations, id))
 		})
 		if n < 0 {
 			found = append(found, a)
@@ -203,6 +227,14 @@ func check(work, rulesFile string) error {
 	if err != nil {
 		return err
 	}
+	seeded, err := readLog(filepath.Join(work, seededFile))
+	if err != nil {
+		return err
+	}
+	if raw, err = os.ReadFile(filepath.Join(work, zapLogFile)); err != nil { //nolint:gosec // the script's own directory
+		return err
+	}
+	broken := scannerFaults(raw)
 	if raw, err = os.ReadFile(filepath.Join(work, reportFile)); err != nil { //nolint:gosec // as above
 		return err
 	}
@@ -210,13 +242,16 @@ func check(work, rulesFile string) error {
 	if err != nil {
 		return err
 	}
-	missing := coverage(imported, served.requests, r.Accept)
+	requests := served.since(seeded)
+	missing, attacked := coverage(imported, requests, r)
 	found, stale := judge(alerts, r.Ignore)
+	stale = append(stale, attacked...)
 	total := 0
-	for _, n := range served.requests {
+	for _, n := range requests {
 		total += n
 	}
-	fmt.Printf("operations: %d of %d reached and attacked; auth1 served %d requests\n", len(gen.Operations)-len(missing), len(gen.Operations), total)
+	fmt.Printf("operations: %d of %d covered, %d of them reached once and not attacked; %d requests reached one\n",
+		len(gen.Operations)-len(missing), len(gen.Operations), len(r.Once), total)
 	fmt.Printf("alerts: %d from Low upwards, %d of them not ignored\n", len(alerts), len(found))
 	for _, m := range missing {
 		fmt.Println("NOT COVERED:", m)
@@ -230,7 +265,10 @@ func check(work, rulesFile string) error {
 	for _, f := range slices.Sorted(maps.Keys(served.faults)) {
 		fmt.Printf("FAULT: auth1 logged %d times: %s\n", served.faults[f], f)
 	}
-	if len(missing)+len(found)+len(stale)+len(served.faults) > 0 {
+	for _, b := range broken {
+		fmt.Println("SCANNER:", b)
+	}
+	if len(missing)+len(found)+len(stale)+len(served.faults)+len(broken) > 0 {
 		return errors.New("the scan failed")
 	}
 	return nil

@@ -66,7 +66,7 @@ An accepted risk is the owner's decision. The owner accepted these on 2027-01-01
 
 | Issue | What is accepted | Why |
 |---|---|---|
-| [#151](https://github.com/arafat-hasan/auth1/issues/151) | A TOTP code is taken one step either side (`mfa.totp.skew_steps: 1`, the default; 2 is not accepted), and a reset link lives 30 minutes | Clocks differ (RFC 6238 §5.2), and mail can be slow. A code works once and tries are limited |
+| [#151](https://github.com/arafat-hasan/auth1/issues/151) | A TOTP code is taken one step either side (`mfa.totp.skew_steps: 1`, the default), and a reset link lives 30 minutes (`links.reset_ttl`, the default). auth1 also allows two steps and up to 2 hours: a deployment that sets them is outside this acceptance | Clocks differ (RFC 6238 §5.2), and mail can be slow. A code works once and tries are limited |
 | [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as HMAC-SHA-256 | Without the key, which is not in the database, a code cannot be tested at all |
 | [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix, not `__Host-` | Its narrow path keeps it out of every other request |
 | [#155](https://github.com/arafat-hasan/auth1/issues/155) | Suspending or banning an account leaves its sessions, restricted | The client can tell the person what happened (SDD D-5) |
@@ -78,16 +78,17 @@ Any other finding is accepted by nobody until the owner says so and it stands he
 
 `make zap` starts auth1 with [its own configuration](../../test/zap/config.yaml), whose per-IP limits are out
 of the way, gives ZAP the contract with live ids, handles and tokens as examples, and attacks every operation
-signed in. It fails when
+signed in, but for sign-out, whose first success ends the session it is sent with. It fails when
 
-- an operation did not succeed once with ZAP's request, or auth1 served fewer than ten requests of it past its
-  limits;
+- an operation did not succeed once with ZAP's request, or fewer than ten requests of the scan reached it past
+  the limits and the credential checks. rules.yaml names the operations excused from the second, with the reason;
 - ZAP raised an alert of Low risk or above that [rules.yaml](../../test/zap/rules.yaml) does not ignore, with
   its reason, or that file ignores what no longer happens;
-- auth1 logged an error.
+- auth1 logged an error or stopped, or its log has a line that is no log record, such as a panic's;
+- one of ZAP's active rules did not complete, or ZAP logged an error.
 
 It is an active scan with generic attacks. It knows nothing of auth1's rules, such as who may do what to whom:
-the tests hold those. `ZAP_REPORT_DIR=<directory> make zap` keeps ZAP's report and auth1's log.
+the tests hold those. `ZAP_REPORT_DIR=<directory> make zap` keeps ZAP's report and both logs.
 
 ## Doing it again
 

@@ -1,11 +1,13 @@
 # What the ZAP scan may find and still pass (test/zap/doc.go). An entry needs a reason, and one that
-# matches nothing any more fails the scan, so that it cannot hide the next finding.
+# matches nothing any more fails the scan, so that it cannot hide the next finding; but an answer under
+# "accept" may be a success on a fast run, and does not.
 
 # ZAP rules that are ignored: "plugin" is ZAP's rule id, and "variant" its alertRef where one check of
 # the rule is meant. Name the operations; "all: true" is for a rule that is wrong about auth1 as a whole.
 ignore:
   - plugin: 6
     variant: 6-5
+    no_evidence: true # the rule's other checks quote the file they read
     name: Path Traversal
     operations: [searchAccounts]
     reason: >-
@@ -36,3 +38,11 @@ accept:
     status: 400
     code: CODE_INVALID
     reason: *totp
+
+# Operations that must succeed once but that the active scan cannot reach.
+once:
+  - operation: signOut
+    reason: >-
+      The first success revokes the session of the one token that ZAP sends, so every later request is
+      refused by the bearer check, and ZAP cannot sign in again for each. It takes no input but its
+      credentials, and the tests of cmd/auth1/me_test.go hold what it does with them.

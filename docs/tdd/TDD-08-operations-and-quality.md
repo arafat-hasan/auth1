@@ -558,8 +558,10 @@ shows; the binary has no hook for them.
 
 A ZAP baseline scan spiders links, and a JSON API has none, so ZAP is given the contract with live values
 as examples (`test/zap`). The scan fails unless every operation succeeded once and was then attacked past
-the rate limits, on an alert of Low risk or above that `test/zap/rules.yaml` does not ignore with a
-reason, and on an error that auth1 logged. The per-IP limits are raised in the scanned stack's
+the rate limits and the credential checks, on an alert of Low risk or above that `test/zap/rules.yaml`
+does not ignore with a reason, on an error or a panic in auth1's log, when auth1 did not live through it,
+and when one of ZAP's active rules did not complete. That file also names, with the reason, an operation
+that can succeed only once and so is not attacked (sign-out). The per-IP limits are raised in the scanned stack's
 configuration alone.
 
 `docs/security` has the review against OWASP ASVS 5.0 Level 2 and the threat model of SDD §12, and how to

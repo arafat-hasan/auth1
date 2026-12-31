@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,14 +35,16 @@ func parameterValue(path string) string {
 func TestReadLog(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "auth1.log")
-	log := `not JSON
-{"level":"INFO","msg":"request","method":"GET","route":"/v1/me","status":200}
+	log := `{"level":"INFO","msg":"request","method":"GET","route":"/v1/me","status":200}
+
 {"level":"INFO","msg":"request","method":"GET","route":"/v1/me","status":401}
 {"level":"INFO","msg":"request","method":"GET","route":"/v1/me","status":429}
 {"level":"WARN","msg":"something"}
 {"level":"ERROR","msg":"request","method":"GET","route":"/v1/me","status":503,"request_id":"a"}
 {"level":"ERROR","msg":"audit write failed","action":"sign_in","error":"syntax error"}
 {"level":"ERROR","msg":"audit write failed","action":"sign_in","error":"syntax error"}
+panic: runtime error: index out of range
+goroutine 88 [running]:
 `
 	if err := os.WriteFile(file, []byte(log), 0o600); err != nil {
 		t.Fatal(err)
@@ -50,11 +54,40 @@ func TestReadLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := serverLog{
-		requests: map[string]int{"GET /v1/me": 3},
-		faults:   map[string]int{"request GET /v1/me": 1, "audit write failed sign_in syntax error": 2},
+		requests: map[string]int{"GET /v1/me": 2},
+		faults: map[string]int{"request GET /v1/me": 1, "audit write failed sign_in syntax error": 2,
+			"lines that are no log record, the first: panic: runtime error: index out of range": 2},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("readLog = %+v; want %+v", got, want)
+	}
+}
+
+func TestReached(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		operation string
+		status    int
+		want      bool
+	}{
+		{"getMe", 200, true},
+		{"getMe", 401, false},
+		{"getMe", 429, false},
+		{"startEmailChange", 403, true}, // REAUTHENTICATION_REQUIRED, of the use case
+		{"deleteAccount", 204, true},
+		{"deleteAccount", 422, true},
+		{"deleteAccount", 401, false},
+		{"deleteAccount", 403, false},
+		{"signIn", 401, true}, // INVALID_CREDENTIALS, of the use case
+		{"refreshSession", 401, true},
+		{"signIn", 429, false},
+		{"resolveDeliveryReferences", 200, false}, // the fake notification service's
+		{"resolveDeliveryReferences", 422, true},
+		{"resolveDeliveryReferences", 403, false},
+	} {
+		if got := reached(routeOf(tt.operation), tt.status); got != tt.want {
+			t.Errorf("%s answered %d: reached %t; want %t", tt.operation, tt.status, got, tt.want)
+		}
 	}
 }
 
@@ -96,6 +129,16 @@ func TestCoverage(t *testing.T) {
 			e.status, e.code = 400, "CODE_INVALID"
 			return i, s
 		}, ""},
+		"an accepted status with another code": {func(i []exchange, s map[string]int) ([]exchange, map[string]int) {
+			e := &i[of(i, "confirmEnrolment")]
+			e.status, e.code = 400, "VALIDATION_FAILED"
+			return i, s
+		}, "never succeeded: 400 VALIDATION_FAILED"},
+		"an accepted code with another status": {func(i []exchange, s map[string]int) ([]exchange, map[string]int) {
+			e := &i[of(i, "confirmEnrolment")]
+			e.status, e.code = 410, "CODE_INVALID"
+			return i, s
+		}, "never succeeded: 410 CODE_INVALID"},
 		"another operation's accepted answer": {func(i []exchange, s map[string]int) ([]exchange, map[string]int) {
 			e := &i[of(i, "verifySignInOtp")]
 			e.status, e.code = 400, "CODE_INVALID"
@@ -104,19 +147,108 @@ func TestCoverage(t *testing.T) {
 		"never attacked": {func(i []exchange, s map[string]int) ([]exchange, map[string]int) {
 			s["PATCH /v1/me"] = 2
 			return i, s
-		}, "updateMe (PATCH /v1/me) was not attacked by the active scan: auth1 served 2 requests"},
+		}, "updateMe (PATCH /v1/me) was not attacked by the active scan: 2 requests reached it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			imported, served := tt.change(scanned())
-			missing := coverage(imported, served, accepted)
+			missing, _ := coverage(imported, served, rules{Accept: accepted})
 			if tt.want == "" && len(missing) != 0 || tt.want != "" && (len(missing) != 1 || !strings.Contains(missing[0], tt.want)) {
 				t.Errorf("missing %q; want %q", missing, tt.want)
 			}
 		})
 	}
-	if missing := coverage(nil, nil, nil); len(missing) != len(gen.Operations) {
+	if missing, _ := coverage(nil, nil, rules{}); len(missing) != len(gen.Operations) {
 		t.Errorf("an empty scan misses %d operations; want all %d", len(missing), len(gen.Operations))
+	}
+}
+
+func TestCoverageOnce(t *testing.T) {
+	t.Parallel()
+	r := rules{Once: []onceOperation{{Operation: "signOut"}}}
+	imported, served := scanned()
+	if missing, stale := coverage(imported, served, r); len(missing) != 0 || len(stale) != 1 || !strings.Contains(stale[0], "signOut") {
+		t.Errorf("attacked: missing %q, stale %q; want signOut stale", missing, stale)
+	}
+	served[routeOf("signOut")] = 1
+	if missing, stale := coverage(imported, served, r); len(missing)+len(stale) != 0 {
+		t.Errorf("reached once: missing %q, stale %q; want none", missing, stale)
+	}
+	imported = slices.DeleteFunc(imported, func(e exchange) bool { return operationOf(e) == "signOut" })
+	if missing, _ := coverage(imported, served, r); len(missing) != 1 || !strings.Contains(missing[0], "was never sent") {
+		t.Errorf("never sent: missing %q", missing)
+	}
+}
+
+func TestScannerFaults(t *testing.T) {
+	t.Parallel()
+	const (
+		at    = "2026-12-31 19:03:22,223 [ZAP-Scanner-0] "
+		start = at + "INFO  HostProcess - start host http://auth1:8080 | ShellShockScanRule strength MEDIUM threshold MEDIUM\n"
+		end   = "http://auth1:8080 | ShellShockScanRule in 1.273s with 204 message(s) sent and 0 alert(s) raised.\n"
+		done  = at + "INFO  HostProcess - completed host/plugin " + end
+	)
+	for name, tt := range map[string]struct{ log, want string }{
+		"completed": {start + done, ""},
+		"empty":     {"", "no active rule started"},
+		"cut off":   {start, "ShellShockScanRule did not complete"},
+		"stopped":   {start + at + "INFO  HostProcess - stopped host/plugin " + end, "ShellShockScanRule did not complete"},
+		"skipped":   {start + at + "INFO  HostProcess - skipped plugin [a reason] " + end, "ShellShockScanRule did not complete"},
+		"an error":  {start + done + at + "ERROR HostProcess - An error occurred while active scanning:\n", "An error occurred"},
+	} {
+		got := scannerFaults([]byte(tt.log))
+		if tt.want == "" && len(got) != 0 || tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)) {
+			t.Errorf("%s: %q; want %q", name, got, tt.want)
+		}
+	}
+}
+
+// TestCheck judges whole scans: a clean one passes, and each thing that can be wrong fails it alone.
+func TestCheck(t *testing.T) {
+	t.Parallel()
+	const reason = "reason: A reason that is long enough to say something about it"
+	var entries, requests []string
+	for _, id := range ids() {
+		op := gen.Operations[id]
+		entries = append(entries, fmt.Sprintf(`{"request":{"method":%q,"url":%q},"response":{"status":200}}`, op.Method, target+parameterValue(op.Path)))
+		line := fmt.Sprintf(`{"level":"INFO","msg":"request","method":%q,"route":%q,"status":422}`, op.Method, op.Path)
+		requests = append(requests, slices.Repeat([]string{line}, minRequests)...)
+	}
+	archive := func(entries []string) string { return `{"log":{"entries":[` + strings.Join(entries, ",") + `]}}` }
+	log := strings.Join(requests, "\n") + "\n"
+	alert := `{"site":[{"alerts":[{"pluginid":"10021","name":"Sniff","riskcode":"3","instances":[{"uri":"http://auth1:8080/v1/me","method":"GET"}]}]}]}`
+
+	for name, change := range map[string]map[string]string{
+		"clean":                 {},
+		"an alert":              {reportFile: alert},
+		"no report":             {reportFile: ""},
+		"an operation not sent": {importedFile: archive(entries[1:])},
+		"not attacked":          {logFile: strings.Join(requests[1:], "\n")},
+		"only seeded":           {seededFile: log},
+		"a stale rule":          {"rules.yaml": "ignore: [{plugin: 1, name: X, all: true, " + reason + "}]"},
+		"a stale once":          {"rules.yaml": "once: [{operation: signOut, " + reason + "}]"},
+		"an error of auth1":     {logFile: log + `{"level":"ERROR","msg":"audit write failed"}`},
+		"a panic of auth1":      {logFile: log + "panic: runtime error"},
+		"a scanner that broke":  {zapLogFile: "x [y] INFO  HostProcess - start host http://auth1:8080 | R strength MEDIUM\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				importedFile: archive(entries), seededFile: "", logFile: log, reportFile: `{"site":[{"alerts":[]}]}`, "rules.yaml": "",
+				zapLogFile: "x [y] INFO  HostProcess - start host http://auth1:8080 | R strength MEDIUM\n" +
+					"x [y] INFO  HostProcess - completed host/plugin http://auth1:8080 | R in 1s\n",
+			}
+			maps.Copy(files, change)
+			dir := t.TempDir()
+			for file, content := range files {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := check(dir, filepath.Join(dir, "rules.yaml")); (err != nil) != (name != "clean") {
+				t.Errorf("check = %v", err)
+			}
+		})
 	}
 }
 
@@ -154,6 +286,13 @@ func TestParseRules(t *testing.T) {
 		"accepted":            {"accept: [{operation: getMe, status: 400, code: CODE_INVALID, " + reason + "}]", ""},
 		"accepted no reason":  {"accept: [{operation: getMe, status: 400, code: CODE_INVALID}]", "want a reason"},
 		"accepted 401":        {"accept: [{operation: getMe, status: 401, code: TOKEN_INVALID, " + reason + "}]", "before the handler"},
+		"accepted 404":        {"accept: [{operation: getMe, status: 404, code: NOT_FOUND, " + reason + "}]", "before the handler"},
+		"accepted 429":        {"accept: [{operation: getMe, status: 429, code: RATE_LIMITED, " + reason + "}]", "before the handler"},
+		"variant":             {"ignore: [{plugin: 1, name: X, variant: 1-1, no_evidence: true, all: true, " + reason + "}]", ""},
+		"variant, evidence":   {"ignore: [{plugin: 1, name: X, variant: 1-1, all: true, " + reason + "}]", "needs no_evidence"},
+		"once":                {"once: [{operation: signOut, " + reason + "}]", ""},
+		"once no reason":      {"once: [{operation: signOut}]", "want a reason"},
+		"once of nothing":     {"once: [{operation: getYou, " + reason + "}]", `no operation "getYou"`},
 		"accepted 503":        {"accept: [{operation: getMe, status: 503, code: UNAVAILABLE, " + reason + "}]", "before the handler"},
 		"accepted no caller":  {"accept: [{operation: getMe, status: 403, code: CALLER_NOT_ALLOWED, " + reason + "}]", "before the handler"},
 		"accepted no code":    {"accept: [{operation: getMe, status: 400, " + reason + "}]", "before the handler"},
@@ -195,8 +334,25 @@ func TestJudge(t *testing.T) {
 			t.Errorf("%s: %d found, %d stale; want %d and %d", name, len(found), len(stale), tt.found, tt.stale)
 		}
 	}
-	if _, err := parseReport([]byte(`{"site":[]}`)); err == nil {
-		t.Error("a report without a site passed")
+	// Two checks of a rule in one group, which has the alertRef of the first: the one with evidence stays.
+	alerts, err = parseReport([]byte(`{"site":[{"alerts":[{"pluginid":"6","alertRef":"6-5","name":"Path Traversal","riskcode":"3","instances":[
+		{"uri":"http://auth1:8080/v1/me","method":"GET","evidence":""},{"uri":"http://auth1:8080/v1/me","method":"GET","evidence":"root:x:0:0"}]}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, stale := judge(alerts, []ignoredAlert{{Plugin: 6, Variant: "6-5", NoEvidence: true, Operations: []string{"getMe"}}})
+	if len(found) != 1 || found[0].evidence == "" || len(stale) != 0 {
+		t.Errorf("found %+v, stale %q; want the alert with evidence", found, stale)
+	}
+	for name, raw := range map[string]string{
+		"no site":     `{"site":[]}`,
+		"no instance": `{"site":[{"alerts":[{"pluginid":"6","name":"X","riskcode":"3","instances":[]}]}]}`,
+		"a rule id":   `{"site":[{"alerts":[{"pluginid":"x","name":"X","riskcode":"3","instances":[{}]}]}]}`,
+		"a risk":      `{"site":[{"alerts":[{"pluginid":"6","name":"X","riskcode":"High","instances":[{}]}]}]}`,
+	} {
+		if _, err := parseReport([]byte(raw)); err == nil {
+			t.Errorf("a report with a fault (%s) passed", name)
+		}
 	}
 }
 
