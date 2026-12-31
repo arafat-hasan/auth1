@@ -1,12 +1,18 @@
 package app_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/arafat-hasan/auth1/internal/adapters/crypto"
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 )
 
 // These are auth1_challenges_total (TDD-08 §5.2): a message sent, a try at a code and a challenge
@@ -226,4 +232,121 @@ func TestExpiredChallengesCounted(t *testing.T) {
 	if n := e.count(t, "SELECT count(*) FROM challenges WHERE closed_at IS NULL"); n != 1 {
 		t.Errorf("%d open challenges; want the live one", n)
 	}
+}
+
+// TestExhaustedCodesCounted: the last wrong try at a code counts exhausted, for each purpose with one.
+func TestExhaustedCodesCounted(t *testing.T) {
+	t.Parallel()
+	check := func(t *testing.T, m *fakes.Metrics, p flow.Purpose, try func() error) {
+		t.Helper()
+		m.Take()
+		for _, result := range []string{"wrong", "wrong", "exhausted"} {
+			if err := try(); err == nil {
+				t.Fatal("a wrong code passed")
+			}
+			wantCounted(t, m, result, "challenge", counts{string(p) + " " + result: 1})
+		}
+	}
+	t.Run("sign_in", func(t *testing.T) {
+		t.Parallel()
+		e := newOTPEnv(t)
+		c := e.sent(t, ask("sms-optional", plainPhone))
+		check(t, e.metrics, flow.PurposeSignIn, func() error { _, err := e.verify(t, c.Handle, notCode(c.code)); return err })
+	})
+	t.Run("reset_step_up", func(t *testing.T) {
+		t.Parallel()
+		e := newRecoveryEnv(t, withStepUp)
+		e.addPhone(t, e.newAccount(t, "reset@example.org", false), "+447400123987", true)
+		token, s := e.started(t, "reset@example.org")
+		wrong := notCode(e.stepUpCode(t))
+		check(t, e.metrics, flow.PurposeResetStepUp, func() error {
+			return e.complete(t, s.FlowID, token, "a new passphrase entirely", app.SecondFactorValue{}, wrong)
+		})
+	})
+	t.Run("phone_change", func(t *testing.T) {
+		t.Parallel()
+		e := newIdentifierEnv(t)
+		f := e.startPhone(t, e.plainID)
+		wrong := notCode(e.phoneCode(t, f))
+		check(t, e.metrics, flow.PurposePhoneChange, func() error { return e.verifyPhone(t, f, wrong) })
+	})
+}
+
+// TestExpiredChallengesCountedWithFlow: a challenge past its expiry that closes with its flow counts
+// expired whatever closes the flow, after the commit; one still valid counts nothing.
+func TestExpiredChallengesCountedWithFlow(t *testing.T) {
+	t.Parallel()
+	e := newExpiryEnv(t)
+	expired := func(kind flow.Kind) seeded {
+		t.Helper()
+		s := e.seed(t, kind, 0)
+		e.exec(t, "UPDATE challenges SET expires_at = now() - interval '1 second' WHERE id = ?", s.challenge)
+		return s
+	}
+	// closing runs fn with the account and the flow of s locked.
+	closing := func(s seeded, fn func(ctx context.Context, f flow.Flow) error) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			f, err := e.flows.Find(ctx, s.flow, crypto.SHA256([]byte(s.flow.String())))
+			if err != nil {
+				return err
+			}
+			if _, err := e.accounts.GetForUpdate(ctx, s.account); err != nil {
+				return err
+			}
+			if f, err = e.flows.LockFlow(ctx, f); err != nil {
+				return err
+			}
+			return fn(ctx, f)
+		}
+	}
+	cancel := func(ctx context.Context, f flow.Flow) error { return e.flows.Cancel(ctx, f.ID, flow.CloseReplaced) }
+	one := counts{"verify_identifier expired": 1}
+
+	s := expired(flow.KindSignIn)
+	undo := errors.New("undo")
+	if err := e.uow.Do(t.Context(), func(ctx context.Context) error {
+		if err := closing(s, cancel)(ctx); err != nil {
+			return err
+		}
+		return undo
+	}); !errors.Is(err, undo) {
+		t.Fatal(err)
+	}
+	wantCounted(t, e.metrics, "rolled back", "challenge", nil)
+	e.do(t, closing(s, cancel))
+	wantCounted(t, e.metrics, "Cancel", "challenge", one)
+	e.do(t, closing(e.seed(t, flow.KindSignIn, 0), cancel))
+	wantCounted(t, e.metrics, "Cancel of a valid one", "challenge", nil)
+
+	e.do(t, closing(expired(flow.KindSignIn), func(ctx context.Context, f flow.Flow) error { return e.flows.Complete(ctx, f.ID) }))
+	wantCounted(t, e.metrics, "Complete", "challenge", one)
+	e.do(t, closing(expired(flow.KindSignIn), func(ctx context.Context, f flow.Flow) error {
+		n, err := e.flows.CancelOpen(ctx, f.AccountID, f.Kind, flow.CloseReplaced)
+		if n != 1 {
+			t.Errorf("CancelOpen cancelled %d; want 1", n)
+		}
+		return err
+	}))
+	wantCounted(t, e.metrics, "CancelOpen", "challenge", one)
+	e.do(t, closing(expired(flow.KindSignIn), func(ctx context.Context, f flow.Flow) error {
+		_, closed, _, err := e.flows.FailAttempt(ctx, f, 1)
+		if !closed {
+			t.Error("FailAttempt closed nothing")
+		}
+		return err
+	}))
+	wantCounted(t, e.metrics, "FailAttempt", "challenge", one)
+	e.do(t, closing(expired(flow.KindRegistration), func(ctx context.Context, f flow.Flow) error {
+		id := uuid.New()
+		return e.flows.Open(ctx, flow.NewFlow{ID: id, Kind: f.Kind, AccountID: f.AccountID, ClientID: f.ClientID,
+			HandleHash: crypto.SHA256([]byte(id.String())), State: f.State, ExpiresAt: f.ExpiresAt})
+	}))
+	wantCounted(t, e.metrics, "Open", "challenge", one)
+
+	s = e.seed(t, flow.KindSignIn, 60)
+	e.exec(t, "UPDATE accounts SET status = 'active' WHERE id = ?", s.account)
+	if n, err := e.flows.CloseExpired(t.Context(), 10); n != 1 || err != nil {
+		t.Fatalf("CloseExpired = %d, %v; want 1", n, err)
+	}
+	wantCounted(t, e.metrics, "CloseExpired", "challenge", one)
 }

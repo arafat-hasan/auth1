@@ -216,7 +216,7 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 		}
 		return fmt.Errorf("commit: %w", err)
 	}
-	hooks.Run()
+	hooks.Run(ctx)
 	return nil
 }
 

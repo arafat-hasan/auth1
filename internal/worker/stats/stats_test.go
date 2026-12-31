@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +24,12 @@ func TestRun(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		reader := sdkmetric.NewManualReader()
-		g, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test").Float64Gauge("auth1_expired_flow_age_seconds")
+		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+		g, err := meter.Float64Gauge("auth1_expired_flow_age_seconds")
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, err := meter.Float64Gauge("auth1_dependency_up")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,6 +40,12 @@ func TestRun(t *testing.T) {
 			logs bytes.Buffer
 		)
 		s, err := stats.New(stats.Options{
+			Dependencies: func(context.Context) map[string]error {
+				mu.Lock()
+				defer mu.Unlock()
+				return map[string]error{"postgres": fail, "redis": nil}
+			},
+			DependencyUp:   up,
 			ExpiredFlow:    func(context.Context) (time.Duration, error) { mu.Lock(); defer mu.Unlock(); return age, fail },
 			ExpiredFlowAge: g, Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 		})
@@ -44,20 +56,22 @@ func TestRun(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- s.Run(ctx) }()
 		set := func(a time.Duration, err error) { mu.Lock(); defer mu.Unlock(); age, fail = a, err }
-		want := func(what string, v float64) {
+		want := func(what string, age, postgres float64) {
 			t.Helper()
 			synctest.Wait()
-			if got := value(t, reader); got != v {
-				t.Errorf("%s: %v; want %v", what, got, v)
+			want := map[string]float64{"auth1_expired_flow_age_seconds": age,
+				"auth1_dependency_up postgres": postgres, "auth1_dependency_up redis": 1}
+			if got := values(t, reader); !maps.Equal(got, want) {
+				t.Errorf("%s: %v; want %v", what, got, want)
 			}
 		}
-		want("at the start", 90)
+		want("at the start", 90, 1)
 		set(0, nil)
 		time.Sleep(15 * time.Second)
-		want("after an interval", 0)
+		want("after an interval", 0, 1)
 		set(time.Hour, errors.New("down"))
 		time.Sleep(15 * time.Second)
-		want("a failed read", 0)
+		want("an outage", 0, 0)
 		if !strings.Contains(logs.String(), "read expired flows") {
 			t.Errorf("logs %q", logs.String())
 		}
@@ -68,18 +82,26 @@ func TestRun(t *testing.T) {
 	})
 }
 
-func value(t *testing.T, reader sdkmetric.Reader) float64 {
+// values returns the gauges' values by name and dependency.
+func values(t *testing.T, reader sdkmetric.Reader) map[string]float64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &rm); err != nil {
 		t.Fatal(err)
 	}
+	out := map[string]float64{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			return m.Data.(metricdata.Gauge[float64]).DataPoints[0].Value
+			for _, dp := range m.Data.(metricdata.Gauge[float64]).DataPoints {
+				key := m.Name
+				if d, ok := dp.Attributes.Value("dependency"); ok {
+					key += " " + d.AsString()
+				}
+				out[key] = dp.Value
+			}
 		}
 	}
-	return -1
+	return out
 }
 
 func TestNewRefuses(t *testing.T) {

@@ -67,6 +67,7 @@ var catalogue = map[string]spec{
 	"auth1_sms_budget_remaining":       {kind: KindGauge},
 	"auth1_sms_budget_limit":           {kind: KindGauge},
 	"auth1_expired_flow_age_seconds":   {kind: KindGauge},
+	"auth1_dependency_up":              {kind: KindGauge},
 	"auth1_jwks_keys":                  {kind: KindGauge},
 	"auth1_signing_key_problem":        {kind: KindGauge},
 	"auth1_job_last_success_timestamp": {kind: KindGauge},

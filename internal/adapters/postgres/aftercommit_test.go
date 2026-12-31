@@ -16,7 +16,7 @@ import (
 type calls []string
 
 func (c *calls) hook(ctx context.Context, name string) {
-	app.AfterCommit(ctx, func() { *c = append(*c, name) })
+	app.AfterCommit(ctx, func(context.Context) { *c = append(*c, name) })
 }
 
 func (c *calls) want(t *testing.T, names ...string) {
@@ -34,12 +34,15 @@ func TestAfterCommitRunsOnceCommitted(t *testing.T) {
 	uow := newUoW(db)
 	var c calls
 	seen := -1
+	var hookErr error
 	if err := uow.Do(t.Context(), func(ctx context.Context) error {
 		if err := insert(ctx, db, 1); err != nil {
 			return err
 		}
 		c.hook(ctx, "outer")
-		app.AfterCommit(ctx, func() { seen = count(t, db) }) //nolint:contextcheck // outside the transaction
+		app.AfterCommit(ctx, func(ctx context.Context) { // ctx is outside the transaction
+			hookErr = postgres.Conn(ctx, db).QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&seen)
+		})
 		if err := uow.Do(ctx, func(ctx context.Context) error { c.hook(ctx, "joined"); return nil }); err != nil {
 			return err
 		}
@@ -49,8 +52,8 @@ func TestAfterCommitRunsOnceCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.want(t, "outer", "joined")
-	if seen != 1 {
-		t.Errorf("the hook saw %d rows from outside the transaction; want 1", seen)
+	if hookErr != nil || seen != 1 {
+		t.Errorf("the hook saw %d rows from outside the transaction, %v; want 1", seen, hookErr)
 	}
 }
 

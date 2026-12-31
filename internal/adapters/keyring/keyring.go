@@ -69,7 +69,7 @@ type Keyring struct {
 // The problems of the keyring that auth1_signing_key_problem tells (TDD-08 §5.2).
 const (
 	problemFileInvalid   = "file_invalid"   // the file cannot be read or parsed; the previous one is used
-	problemNotPromotable = "not_promotable" // the active key was published too late to sign
+	problemNotPromotable = "not_promotable" // the active key may not sign yet: an earlier one does, or none
 )
 
 // state is what a sync decided. It is never changed once stored.

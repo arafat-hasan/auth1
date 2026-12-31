@@ -85,7 +85,7 @@ func newSignIn(p registrationParts, signer app.TokenSigner) (*app.SignIn, error)
 			clients[c.ID] = sc
 		}
 	}
-	uow, flows := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing), postgres.NewFlows(p.db, fc, bidx)
+	uow, flows := postgres.NewUnitOfWork(p.db, cfg.Database.AcquireTimeout, p.tracing), postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	factors, err := newSecondFactor(cfg, p.keys.mac, app.SecondFactorDeps{
 		UnitOfWork: uow, Accounts: accounts, Flows: flows, Notices: notices, Metrics: p.outcomes, Clock: clock,
 	})

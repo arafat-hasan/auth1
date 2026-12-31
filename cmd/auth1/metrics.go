@@ -14,6 +14,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
+	"github.com/arafat-hasan/auth1/internal/http/health"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/caller"
 	"github.com/arafat-hasan/auth1/internal/telemetry"
 	"github.com/arafat-hasan/auth1/internal/worker/stats"
@@ -103,11 +104,27 @@ func serviceScopes() []string {
 	return slices.Compact(out)
 }
 
-// newStats builds the worker that reads auth1_expired_flow_age_seconds from flows.
-func newStats(flows *postgres.Flows, m *telemetry.Metrics, logger *slog.Logger) (*stats.Stats, error) {
+// checkDraining is the readiness check that fails while the replica stops. It is no dependency.
+const checkDraining = "draining"
+
+// newStats builds the worker that reads auth1_dependency_up from checks and
+// auth1_expired_flow_age_seconds from flows.
+func newStats(checks *health.Checker, flows *postgres.Flows, m *telemetry.Metrics, logger *slog.Logger) (*stats.Stats, error) {
+	up, err := m.Gauge("auth1_dependency_up")
+	if err != nil {
+		return nil, err
+	}
 	age, err := m.Gauge("auth1_expired_flow_age_seconds")
 	if err != nil {
 		return nil, err
 	}
-	return stats.New(stats.Options{ExpiredFlow: flows.OldestExpired, ExpiredFlowAge: age, Logger: logger})
+	return stats.New(stats.Options{
+		Dependencies: func(ctx context.Context) map[string]error {
+			out := checks.Check(ctx)
+			delete(out, checkDraining)
+			return out
+		},
+		DependencyUp: up,
+		ExpiredFlow:  flows.OldestExpired, ExpiredFlowAge: age, Logger: logger,
+	})
 }

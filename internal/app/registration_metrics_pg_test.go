@@ -88,7 +88,8 @@ func TestRegistrationsExpiredCounted(t *testing.T) {
 	t.Parallel()
 	e := newExpiryEnv(t)
 	e.seed(t, flow.KindRegistration, 60)
-	e.seed(t, flow.KindInvitation, 60)
+	invited := e.seed(t, flow.KindInvitation, 60)
+	e.exec(t, "UPDATE accounts SET registered_via = 'invitation' WHERE id = ?", invited.account)
 	e.seed(t, flow.KindRegistration, 0)
 	job := e.expiry(t, 1)
 	if err := job.Run(t.Context()); err != nil {
@@ -99,4 +100,20 @@ func TestRegistrationsExpiredCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCounted(t, e.metrics, "the next run", "registration", nil)
+}
+
+// TestInvitationCompletedCounted: an accepted invitation completes on its flow's client.
+func TestInvitationCompletedCounted(t *testing.T) {
+	t.Parallel()
+	e := newInviteEnv(t, false)
+	id := e.invite(t, "web", inviteEmail)
+	got, err := e.inv.Accept(t.Context(), acceptCmd(e.token(t, id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.metrics.Take()
+	if _, err := e.reg.Complete(t.Context(), app.CompleteRegistration{FlowID: got.FlowID, Handle: got.Handle, IP: mfaIP}); err != nil {
+		t.Fatal(err)
+	}
+	wantCounted(t, e.metrics, "completed", "registration", counts{"web completed": 1})
 }

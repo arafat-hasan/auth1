@@ -151,3 +151,11 @@ func TestNewRefusesMissingCounter(t *testing.T) {
 		t.Errorf("New = %v; want an error naming the missing counters", err)
 	}
 }
+
+func TestNewRefusesNoClients(t *testing.T) {
+	o := options(t, sdkmetric.NewManualReader())
+	o.Clients = nil
+	if _, err := metrics.New(o); err == nil || !strings.Contains(err.Error(), "Clients") {
+		t.Errorf("New = %v; want an error naming the clients", err)
+	}
+}

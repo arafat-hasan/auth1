@@ -88,14 +88,15 @@ func newExpiryEnv(t *testing.T) *expiryEnv {
 		t.Fatal(err)
 	}
 	fc := crypto.NewFieldCrypto(ring)
+	m := fakes.NewMetrics()
 	return &expiryEnv{
 		su:       openDB(t, dsn),
 		uow:      postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
 		accounts: postgres.NewAccounts(db, fc, bidx),
-		flows:    postgres.NewFlows(db, fc, bidx),
+		flows:    postgres.NewFlows(db, fc, bidx, m),
 		outbox:   postgres.NewOutbox(db, system.UUIDv7{}),
 		audit:    postgres.NewAudit(db),
-		metrics:  fakes.NewMetrics(),
+		metrics:  m,
 	}
 }
 

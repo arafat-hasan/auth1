@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -41,13 +42,29 @@ type fakeOutbox struct {
 	stats    app.OutboxStats
 	recorded chan struct{} // signalled after each outcome write
 	claimErr error
+	stall    bool // Claim and Stats answer only when their context ends
 }
 
 func newFakeOutbox(rows ...app.ClaimedDelivery) *fakeOutbox {
 	return &fakeOutbox{queue: rows, recorded: make(chan struct{}, 100)}
 }
 
-func (f *fakeOutbox) Claim(_ context.Context, n int, _ time.Duration) (app.DeliveryClaim, error) {
+// stalled waits for ctx when the outbox is stalled.
+func (f *fakeOutbox) stalled(ctx context.Context) error {
+	f.mu.Lock()
+	stall := f.stall
+	f.mu.Unlock()
+	if !stall {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeOutbox) Claim(ctx context.Context, n int, _ time.Duration) (app.DeliveryClaim, error) {
+	if err := f.stalled(ctx); err != nil {
+		return app.DeliveryClaim{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claims = append(f.claims, n)
@@ -85,7 +102,10 @@ func (f *fakeOutbox) Park(_ context.Context, c app.ClaimedDelivery, reason strin
 	return f.record(call{Op: "park", ID: c.Row.ID, Text: reason, Attempt: c.Attempt})
 }
 
-func (f *fakeOutbox) Stats(context.Context) (app.OutboxStats, error) {
+func (f *fakeOutbox) Stats(ctx context.Context) (app.OutboxStats, error) {
+	if err := f.stalled(ctx); err != nil {
+		return app.OutboxStats{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.stats, nil
@@ -560,4 +580,41 @@ func TestDeliveriesLogsInvalidBodies(t *testing.T) {
 			t.Fatalf("no log line %s", want)
 		}
 	}
+}
+
+// TestDeliveriesSurvivesStalledDatabase: a claim and a read of the gauges that get no answer end by
+// themselves and are logged, and the relay goes on once the database answers.
+func TestDeliveriesSurvivesStalledDatabase(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		out := newFakeOutbox(claimed(1, 1))
+		out.stall = true
+		logs := &syncBuffer{}
+		o := options(out, answer(app.DeliveryOutcome{Result: app.DeliverySent}))
+		o.PollInterval, o.Logger = time.Second, slog.New(slog.NewTextHandler(logs, nil))
+		r, err := relay.NewDeliveries(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		time.Sleep(time.Minute)
+		if logs.count("claim deliveries") != 1 || logs.count("read delivery backlog") == 0 {
+			t.Error("the stall was not logged")
+		}
+		out.mu.Lock()
+		out.stall = false
+		out.mu.Unlock()
+		time.Sleep(time.Minute)
+		out.mu.Lock()
+		if len(out.calls) != 1 {
+			t.Errorf("%d outcomes after the stall; want 1", len(out.calls))
+		}
+		out.mu.Unlock()
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 }

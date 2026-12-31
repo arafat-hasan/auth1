@@ -152,9 +152,10 @@ func newMFAEnv(t *testing.T) *mfaEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m := fakes.NewMetrics()
 	e := &mfaEnv{db: db, su: openDB(t, dsn), fc: fc, bidx: bidx, mac: mac, repo: postgres.NewAccounts(db, fc, bidx),
-		flows: postgres.NewFlows(db, fc, bidx), uow: postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
-		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{}, metrics: fakes.NewMetrics(),
+		flows: postgres.NewFlows(db, fc, bidx, m), uow: postgres.NewUnitOfWork(db, 5*time.Second, noop.NewTracerProvider()),
+		clock: fakes.NewClock(time.Now()), limiter: fakes.NewRateLimiter(), audit: postgres.NewAudit(db), logs: &syncBuffer{}, metrics: m,
 		sms: &testBudget{SMSBudget: postgres.NewSMSBudget(db, smsLimit)}}
 	e.accounts = &lockCounter{Accounts: e.repo}
 	rules := map[app.Rule]app.RateLimit{}

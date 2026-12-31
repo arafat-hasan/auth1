@@ -310,10 +310,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 			err = errors.Join(err, cerr)
 		}
 	}()
-	gauges, err := newStats(ports.flows, metrics, logger)
-	if err != nil {
-		return err
-	}
 	enrolment, err := newEnrolment(parts, signIn)
 	if err != nil {
 		return err
@@ -401,7 +397,7 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	}
 	var draining atomic.Bool
 	checks := health.New(logger)
-	checks.Register("draining", func(context.Context) error {
+	checks.Register(checkDraining, func(context.Context) error {
 		if draining.Load() {
 			return errDraining
 		}
@@ -414,6 +410,10 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	// The broker is reported but never fails readiness: events wait in the outbox (SDD D-19, §13).
 	if publisher != nil {
 		checks.Register("broker", publisher.Ready, false)
+	}
+	gauges, err := newStats(checks, ports.flows, metrics, logger)
+	if err != nil {
+		return err
 	}
 
 	listeners, err := bind(deps.listen, cfg.HTTP.Listen, cfg.Telemetry.MetricsListen)

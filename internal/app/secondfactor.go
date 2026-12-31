@@ -183,7 +183,7 @@ func (f *SecondFactor) Verify(ctx context.Context, a account.Account, v SecondFa
 	if err != nil || !ok {
 		return FactorPassed{}, false, err
 	}
-	AfterCommit(ctx, func() { f.d.Metrics.SecondFactor(ctx, p.Kind, true) })
+	AfterCommit(ctx, func(ctx context.Context) { f.d.Metrics.SecondFactor(ctx, p.Kind, true) })
 	return p, true, nil
 }
 

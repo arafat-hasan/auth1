@@ -140,6 +140,7 @@ func (r *Registration) RequestResume(ctx context.Context, cmd RequestResume) err
 			return err
 		}
 		// A code nobody received must not stay open: it alone would resume the flow (I-20).
+		// It was never sent, so closing it is no outcome to count (TDD-08 §5.2).
 		for i, o := range out[sent:] {
 			if opened[sent+i] {
 				if _, err := r.d.Flows.CloseChallenge(ctx, o.Challenge.ID, false); err != nil {

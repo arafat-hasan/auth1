@@ -134,3 +134,29 @@ func TestSecondFactorEnrolmentNotCounted(t *testing.T) {
 	}
 	wantCounted(t, e.metrics, "enrolment", "second_factor", nil)
 }
+
+// TestSecondFactorChangesNotCounted: enabling and replacing TOTP check a code of the new factor alone;
+// the current one, asked for to start a replacement, counts.
+func TestSecondFactorChangesNotCounted(t *testing.T) {
+	t.Parallel()
+	e := newMyTOTPEnv(t)
+	cur, _ := e.browser(t, e.plainID)
+	_, raw := e.enable(t, cur)
+	if _, err := e.confirmEnable(t, cur, e.wrongCode(raw)); err == nil {
+		t.Fatal("a wrong code confirmed")
+	}
+	if _, err := e.confirmEnable(t, cur, e.code(raw, 0)); err != nil {
+		t.Fatal(err)
+	}
+	wantCounted(t, e.metrics, "enabled", "second_factor", nil)
+	cur, _ = e.browser(t, e.accountID)
+	r := e.startReplacement(t, cur)
+	wantCounted(t, e.metrics, "a replacement started", "second_factor", counts{"totp ok": 1})
+	if err := e.confirmWith(t, cur, r, e.wrongCode(r.raw)); err == nil {
+		t.Fatal("a wrong code replaced the factor")
+	}
+	if err := e.confirmWith(t, cur, r, e.code(r.raw, 0)); err != nil {
+		t.Fatal(err)
+	}
+	wantCounted(t, e.metrics, "replaced", "second_factor", nil)
+}

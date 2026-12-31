@@ -170,3 +170,18 @@ func TestDefaultTimeout(t *testing.T) {
 		t.Errorf("timeout %v, want 2s", got)
 	}
 }
+
+// TestCheck: every check's result by name, critical or not.
+func TestCheck(t *testing.T) {
+	t.Parallel()
+
+	c := New(slog.New(slog.DiscardHandler))
+	c.timeout = 20 * time.Millisecond
+	c.Register("up", ok, true)
+	c.Register("down", fail, false)
+	c.Register("stuck", func(context.Context) error { select {} }, true)
+	got := c.Check(t.Context())
+	if len(got) != 3 || got["up"] != nil || got["down"] == nil || !errors.Is(got["stuck"], context.DeadlineExceeded) {
+		t.Errorf("Check = %v", got)
+	}
+}

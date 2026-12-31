@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
@@ -18,6 +19,10 @@ const (
 
 // Options are the reads of a Stats and the gauges they set.
 type Options struct {
+	// Dependencies returns the error of each dependency's readiness check, nil when it passes, by
+	// name, in a bounded time, for DependencyUp, which is auth1_dependency_up.
+	Dependencies func(ctx context.Context) map[string]error
+	DependencyUp metric.Float64Gauge
 	// ExpiredFlow returns how long ago the oldest flow still open expired, 0 without one, for
 	// ExpiredFlowAge, which is auth1_expired_flow_age_seconds.
 	ExpiredFlow    func(ctx context.Context) (time.Duration, error)
@@ -31,7 +36,7 @@ type Stats struct{ o Options }
 
 // New returns a Stats. It refuses a missing read or gauge.
 func New(o Options) (*Stats, error) {
-	if o.ExpiredFlow == nil || o.ExpiredFlowAge == nil {
+	if o.Dependencies == nil || o.DependencyUp == nil || o.ExpiredFlow == nil || o.ExpiredFlowAge == nil {
 		return nil, errors.New("stats: a read or a gauge is missing")
 	}
 	if o.Interval <= 0 {
@@ -43,13 +48,15 @@ func New(o Options) (*Stats, error) {
 	return &Stats{o: o}, nil
 }
 
-// Run reads at once and then every interval until ctx ends, and returns nil. A failed read is logged
-// and keeps the gauge's last value.
+// Run reads at once and then every interval until ctx ends, and returns nil. A failed read of the
+// database is logged and keeps the gauge's last value, so an outage shows in DependencyUp alone, which is
+// read first.
 func (s *Stats) Run(ctx context.Context) error {
 	t := time.NewTicker(s.o.Interval)
 	defer t.Stop()
 	for {
-		s.read(ctx)
+		s.readDependencies(ctx)
+		s.readExpiredFlow(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -58,7 +65,21 @@ func (s *Stats) Run(ctx context.Context) error {
 	}
 }
 
-func (s *Stats) read(ctx context.Context) {
+func (s *Stats) readDependencies(ctx context.Context) {
+	checks := s.o.Dependencies(ctx)
+	if ctx.Err() != nil {
+		return // the stop failed them
+	}
+	for name, err := range checks {
+		up := 1.0
+		if err != nil {
+			up = 0
+		}
+		s.o.DependencyUp.Record(ctx, up, metric.WithAttributes(attribute.String("dependency", name)))
+	}
+}
+
+func (s *Stats) readExpiredFlow(ctx context.Context) {
 	rctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	age, err := s.o.ExpiredFlow(rctx)

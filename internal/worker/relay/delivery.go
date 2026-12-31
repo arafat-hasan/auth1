@@ -59,11 +59,11 @@ type Options struct {
 	Logger *slog.Logger
 	// Age and Parked are auth1_outbox_age_seconds and auth1_outbox_parked; nil records nothing.
 	Age, Parked metric.Float64Gauge
-	// SMSSent is auth1_sms_sent_total, and SMSLeft auth1_sms_budget_remaining, read from SMSBudget
-	// with the backlog. Nil records nothing.
+	// SMSSent is auth1_sms_sent_total. SMSLeft and SMSLimit are auth1_sms_budget_remaining and
+	// auth1_sms_budget_limit, read from SMSBudget with the backlog. Nil records nothing.
 	SMSSent   metric.Int64Counter
 	SMSLeft   metric.Float64Gauge
-	SMSLimit  metric.Float64Gauge // auth1_sms_budget_limit, read with SMSLeft
+	SMSLimit  metric.Float64Gauge
 	SMSBudget app.SMSBudget
 }
 
@@ -140,7 +140,7 @@ func (d *Deliveries) recordBudget(ctx context.Context) {
 	}
 	l, err := d.o.SMSBudget.Left(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
 			d.o.Logger.Error("read sms budget", slog.Any("error", err))
 		}
 		return

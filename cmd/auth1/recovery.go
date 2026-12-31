@@ -53,7 +53,7 @@ func newRecovery(p registrationParts) (*app.Recovery, error) {
 		return nil, err
 	}
 	ids, clock := system.UUIDv7{}, system.Clock{}
-	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx)
+	accounts, flows := postgres.NewAccounts(p.db, fc, bidx), postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	outbox := postgres.NewOutbox(p.db, ids)
 	messages := app.NewMessages(p.types)
 	challenges, err := app.NewChallenges(flows, outbox, messages, mac, ids, clock, newSMSBudget(p), p.outcomes, rand.Reader,

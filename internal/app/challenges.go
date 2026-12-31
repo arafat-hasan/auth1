@@ -350,7 +350,7 @@ func (c *Challenges) SendAll(ctx context.Context, out []Addressed) error {
 // counted counts one outcome of a challenge of purpose p (auth1_challenges_total), once the
 // transaction ctx is in has committed.
 func (c *Challenges) counted(ctx context.Context, p flow.Purpose, result ChallengeLabel) {
-	AfterCommit(ctx, func() { c.count.Challenge(ctx, p, result, 1) })
+	AfterCommit(ctx, func(ctx context.Context) { c.count.Challenge(ctx, p, result, 1) })
 }
 
 // consume closes the locked challenge ch as passed and counts it; false when it had closed already.

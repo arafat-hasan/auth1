@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -31,11 +32,40 @@ type Flows struct {
 	db   *bun.DB
 	fc   app.FieldCrypto
 	bidx app.BlindIndex
+	m    app.Metrics
 }
 
-// NewFlows returns the repository on db, encrypting through fc and indexing targets with bidx.
-func NewFlows(db *bun.DB, fc app.FieldCrypto, bidx app.BlindIndex) *Flows {
-	return &Flows{db: db, fc: fc, bidx: bidx}
+// NewFlows returns the repository on db, encrypting through fc and indexing targets with bidx. It
+// counts in m the expired challenges that close with their flow.
+func NewFlows(db *bun.DB, fc app.FieldCrypto, bidx app.BlindIndex, m app.Metrics) *Flows {
+	return &Flows{db: db, fc: fc, bidx: bidx, m: m}
+}
+
+// A statement that closes flows closes their open challenges in its CTE c, which ends with
+// returnClosed; expiredClosed is then the column of those past their expiry, by purpose, that
+// countExpired reads.
+const (
+	returnClosed  = `RETURNING purpose, expires_at`
+	expiredClosed = `(SELECT coalesce(jsonb_object_agg(purpose, n), '{}') FROM (
+		SELECT purpose, count(*) AS n FROM c WHERE expires_at <= now() GROUP BY purpose) x)`
+)
+
+// countExpired counts expired, an expiredClosed, once the transaction ctx is in has committed
+// (auth1_challenges_total, TDD-08 §5.2).
+func (r *Flows) countExpired(ctx context.Context, expired []byte) error {
+	var closed map[flow.Purpose]int
+	if err := json.Unmarshal(expired, &closed); err != nil {
+		return fmt.Errorf("count expired challenges: %w", err)
+	}
+	if len(closed) == 0 {
+		return nil
+	}
+	app.AfterCommit(ctx, func(ctx context.Context) {
+		for p, n := range closed {
+			r.m.Challenge(ctx, p, app.ChallengeExpired, n)
+		}
+	})
+	return nil
 }
 
 // flowClosed is every finder's miss, the same for an unknown id, a wrong or missing handle and
@@ -157,16 +187,23 @@ func (r *Flows) Open(ctx context.Context, f flow.NewFlow) error {
 	if f.Kind != flow.KindSignIn {
 		// Flow rows before challenge rows, in one statement (G-5). A flow past expires_at that the
 		// expiry job has not closed yet closes as expired, not replaced.
-		if _, err := t.tx.ExecContext(ctx, `
+		var expired []byte
+		if err := t.tx.QueryRowContext(ctx, `
 			WITH f AS (
 				UPDATE flows SET cancelled_at = now(), pending_secret = NULL,
 					close_reason = CASE WHEN expires_at > now() THEN ? ELSE ? END
 				WHERE account_id = ? AND kind = ? AND completed_at IS NULL AND cancelled_at IS NULL
-				RETURNING id)
-			UPDATE challenges SET closed_at = now(), secret = NULL
-			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL`,
-			string(flow.CloseReplaced), string(flow.CloseExpired), f.AccountID, string(f.Kind)); err != nil {
+				RETURNING id),
+			c AS (
+				UPDATE challenges SET closed_at = now(), secret = NULL
+				WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL
+				`+returnClosed+`)
+			SELECT `+expiredClosed,
+			string(flow.CloseReplaced), string(flow.CloseExpired), f.AccountID, string(f.Kind)).Scan(&expired); err != nil {
 			return fmt.Errorf("open flow: replace: %w", err)
+		}
+		if err := r.countExpired(ctx, expired); err != nil {
+			return fmt.Errorf("open flow: %w", err)
 		}
 	}
 	if _, err := t.tx.ExecContext(ctx, `
@@ -255,7 +292,10 @@ func (r *Flows) CancelOpen(ctx context.Context, accountID uuid.UUID, kind flow.K
 	if t.account(accountID) == nil || len(t.sessions) > 0 {
 		return 0, fmt.Errorf("cancel open flows: %w", ErrLockOrder)
 	}
-	var n int
+	var (
+		n       int
+		expired []byte
+	)
 	if err := t.tx.QueryRowContext(ctx, `
 		WITH f AS (
 			UPDATE flows SET cancelled_at = now(), pending_secret = NULL,
@@ -264,9 +304,13 @@ func (r *Flows) CancelOpen(ctx context.Context, accountID uuid.UUID, kind flow.K
 			RETURNING id),
 		c AS (
 			UPDATE challenges SET closed_at = now(), secret = NULL
-			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL)
-		SELECT count(*) FROM f`,
-		string(reason), string(flow.CloseExpired), accountID, string(kind)).Scan(&n); err != nil {
+			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL
+			`+returnClosed+`)
+		SELECT (SELECT count(*) FROM f), `+expiredClosed,
+		string(reason), string(flow.CloseExpired), accountID, string(kind)).Scan(&n, &expired); err != nil {
+		return 0, fmt.Errorf("cancel open flows: %w", err)
+	}
+	if err := r.countExpired(ctx, expired); err != nil {
 		return 0, fmt.Errorf("cancel open flows: %w", err)
 	}
 	return n, nil
@@ -280,6 +324,7 @@ func (r *Flows) FailAttempt(ctx context.Context, f flow.Flow, maxAttempts int) (
 	if t == nil {
 		return 0, false, false, fmt.Errorf("count flow attempt: %w", ErrNoTransaction)
 	}
+	var expired []byte
 	err = t.tx.QueryRowContext(ctx, `
 		WITH f AS (
 			UPDATE flows SET attempts = attempts + 1,
@@ -291,13 +336,17 @@ func (r *Flows) FailAttempt(ctx context.Context, f flow.Flow, maxAttempts int) (
 			RETURNING id, attempts, cancelled_at IS NOT NULL AS closed),
 		c AS (
 			UPDATE challenges SET closed_at = now(), secret = NULL
-			WHERE flow_id IN (SELECT id FROM f WHERE closed) AND closed_at IS NULL)
-		SELECT attempts, closed FROM f`,
-		maxAttempts, maxAttempts, maxAttempts, f.ID, f.AccountID, f.HandleHash, maxAttempts).Scan(&attempts, &closed)
+			WHERE flow_id IN (SELECT id FROM f WHERE closed) AND closed_at IS NULL
+			`+returnClosed+`)
+		SELECT attempts, closed, `+expiredClosed+` FROM f`,
+		maxAttempts, maxAttempts, maxAttempts, f.ID, f.AccountID, f.HandleHash, maxAttempts).Scan(&attempts, &closed, &expired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, false, nil
 	}
 	if err != nil {
+		return 0, false, false, fmt.Errorf("count flow attempt: %w", err)
+	}
+	if err := r.countExpired(ctx, expired); err != nil {
 		return 0, false, false, fmt.Errorf("count flow attempt: %w", err)
 	}
 	return attempts, closed, true, nil
@@ -311,7 +360,10 @@ func (r *Flows) close(ctx context.Context, op string, id uuid.UUID, column strin
 	if err != nil {
 		return err
 	}
-	var n int
+	var (
+		n       int
+		expired []byte
+	)
 	err = t.tx.QueryRowContext(ctx, `
 		WITH f AS (
 			UPDATE flows SET `+column+` = now(), close_reason = nullif(?, ''), pending_secret = NULL
@@ -319,13 +371,17 @@ func (r *Flows) close(ctx context.Context, op string, id uuid.UUID, column strin
 			RETURNING id),
 		c AS (
 			UPDATE challenges SET closed_at = now(), secret = NULL
-			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL)
-		SELECT count(*) FROM f`, string(reason), id).Scan(&n)
+			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL
+			`+returnClosed+`)
+		SELECT (SELECT count(*) FROM f), `+expiredClosed, string(reason), id).Scan(&n, &expired)
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	if n == 0 {
 		return notFound("flow")
+	}
+	if err := r.countExpired(ctx, expired); err != nil {
+		return fmt.Errorf("%s: %w", op, err)
 	}
 	return nil
 }

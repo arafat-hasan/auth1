@@ -865,6 +865,7 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 	var (
 		res    SignInResult
 		answer error
+		signIn bool // answer is the sign-in's, which counts as one
 	)
 	err = r.d.UnitOfWork.Do(ctx, func(ctx context.Context) error {
 		l, miss, err := r.lock(ctx, f)
@@ -914,6 +915,7 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 			First: flow.FirstFactorPassword, IP: cmd.IP}); err != nil {
 			return err
 		} else if answer != nil {
+			signIn = true
 			return errRefused
 		}
 		if s := res.Step; s != nil {
@@ -926,6 +928,9 @@ func (r *Registration) Complete(ctx context.Context, cmd CompleteRegistration) (
 	})
 	if err == errRefused { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure
 		err = nil
+		if signIn {
+			countSignInRefusal(ctx, r.d.Metrics, c.ID, flow.StepFirstFactor, answer)
+		}
 	}
 	if err := r.settle(ctx, entry, op, err, answer); err != nil {
 		return SignInResult{}, err

@@ -102,6 +102,18 @@ func (c *Checker) Ready() http.Handler {
 	})
 }
 
+// Check runs every check as Ready does and returns each one's error, nil when it passes, by name.
+func (c *Checker) Check(ctx context.Context) map[string]error {
+	c.mu.Lock()
+	checks := slices.Clone(c.checks)
+	c.mu.Unlock()
+	out := make(map[string]error, len(checks))
+	for i, err := range c.run(ctx, checks) {
+		out[checks[i].name] = err
+	}
+	return out
+}
+
 // run runs checks concurrently, each bounded by the check timeout, and returns their errors in order.
 func (c *Checker) run(ctx context.Context, checks []check) []error {
 	errs := make([]error, len(checks))

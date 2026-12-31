@@ -45,7 +45,8 @@ const (
 // factorKinds are the kind labels of auth1_second_factor_total.
 var factorKinds = map[flow.SecondFactor]string{flow.SecondTOTP: "totp", flow.SecondRecoveryCode: "rcode"}
 
-// New returns the metrics, every series started at 0, or an error naming the missing counters.
+// New returns the metrics, every series started at 0, or an error naming what is missing: without
+// clients, every sign-in, refresh and registration would go uncounted.
 func New(o Options) (*Metrics, error) {
 	var missing []string
 	for _, c := range []struct {
@@ -59,13 +60,16 @@ func New(o Options) (*Metrics, error) {
 			missing = append(missing, c.name)
 		}
 	}
+	if len(o.Clients) == 0 {
+		missing = append(missing, "Clients")
+	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("metrics: missing %s", strings.Join(missing, ", "))
 	}
 	m := &Metrics{o: o, series: map[key]metric.MeasurementOption{}}
 	for _, id := range o.Clients {
 		client := attribute.String("client", id)
-		for _, step := range []flow.Step{flow.StepFirstFactor, flow.StepSecondFactor, flow.StepEnrolment} {
+		for _, step := range flow.Steps() {
 			for _, res := range app.SignInLabels(step) {
 				m.start(o.SignIns, key{signIn, id, string(step), string(res)},
 					client, attribute.String("step", string(step)), attribute.String("result", string(res)))

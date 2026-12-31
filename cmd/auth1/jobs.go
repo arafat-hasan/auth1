@@ -65,7 +65,7 @@ func newJobs(p jobParts) (*jobs.Scheduler, *postgres.Leader, error) {
 		return nil, nil, err
 	}
 	fc := crypto.NewFieldCrypto(p.keys.fields)
-	flows := postgres.NewFlows(p.db, fc, bidx)
+	flows := postgres.NewFlows(p.db, fc, bidx, p.outcomes)
 	uow := postgres.NewUnitOfWork(p.db, p.cfg.Database.AcquireTimeout, p.tracing)
 	expiry, err := app.NewFlowExpiry(app.FlowExpiryDeps{
 		UnitOfWork: uow,

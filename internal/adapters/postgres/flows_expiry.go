@@ -64,7 +64,10 @@ func (r *Flows) LockExpired(ctx context.Context, f flow.Flow) (flow.Flow, error)
 // flow's lock first (G-5), so the statement waits at most for a concurrent CloseExpiredChallenges,
 // which never waits itself.
 func (r *Flows) CloseExpired(ctx context.Context, limit int) (int, error) {
-	var n int
+	var (
+		n       int
+		expired []byte
+	)
 	err := Conn(ctx, r.db).QueryRowContext(ctx, `
 		WITH due AS (
 			SELECT f.id FROM flows f
@@ -77,10 +80,14 @@ func (r *Flows) CloseExpired(ctx context.Context, limit int) (int, error) {
 			RETURNING id),
 		c AS (
 			UPDATE challenges SET closed_at = now(), secret = NULL
-			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL)
-		SELECT count(*) FROM f`, limit).Scan(&n)
+			WHERE flow_id IN (SELECT id FROM f) AND closed_at IS NULL
+			`+returnClosed+`)
+		SELECT (SELECT count(*) FROM f), `+expiredClosed, limit).Scan(&n, &expired)
 	if err != nil {
 		return 0, fmt.Errorf("close expired flows: %w", err)
+	}
+	if err := r.countExpired(ctx, expired); err != nil {
+		return 0, err
 	}
 	return n, nil
 }

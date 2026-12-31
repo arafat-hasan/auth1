@@ -31,7 +31,7 @@ type Elector interface {
 
 // Job is a leader-elected job (TDD-08 §7).
 type Job struct {
-	// Name is the job's metric label (auth1_job_last_success_timestamp{job}), its log field and
+	// Name is the job's metric label (auth1_job_last_success_timestamp{job_name}), its log field and
 	// the id of the system actor of what it writes. It holds nothing personal.
 	Name string
 	// Lock is the job's advisory lock id: above 0, and unique among the jobs.

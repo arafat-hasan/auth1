@@ -449,9 +449,14 @@ func (s *SignIn) countSignedIn(ctx context.Context, clientID string, step flow.S
 	s.d.Metrics.SignIn(ctx, clientID, step, result)
 }
 
-// countRefusal counts the refusal err of a sign-in's step (auth1_sign_ins_total). It counts nothing
-// for nil, for a failure, and for a request refused before its credential was looked at.
+// countRefusal is countSignInRefusal on s's metrics.
 func (s *SignIn) countRefusal(ctx context.Context, clientID string, step flow.Step, err error) {
+	countSignInRefusal(ctx, s.d.Metrics, clientID, step, err)
+}
+
+// countSignInRefusal counts the refusal err of a sign-in's step (auth1_sign_ins_total). It counts
+// nothing for nil, for a failure, and for a request refused by its validation or its Origin.
+func countSignInRefusal(ctx context.Context, m Metrics, clientID string, step flow.Step, err error) {
 	var result SignInLabel
 	switch {
 	case hasCode(err, domain.CodeInvalidCredentials, domain.CodeCodeInvalid, domain.CodeChallengeClosed):
@@ -459,6 +464,9 @@ func (s *SignIn) countRefusal(ctx context.Context, clientID string, step flow.St
 	case hasCode(err, domain.CodeSignInDelayed, domain.CodeRateLimited):
 		result = SignInDelayed
 	case hasCode(err, domain.CodeRegistrationIncomplete):
+		if step != flow.StepFirstFactor {
+			return // no account goes back to pending, so no later step has the label
+		}
 		result = SignInPending
 	case hasCode(err, domain.CodeAccountRestricted):
 		result = SignInRestricted
@@ -467,7 +475,7 @@ func (s *SignIn) countRefusal(ctx context.Context, clientID string, step flow.St
 	default:
 		return
 	}
-	s.d.Metrics.SignIn(ctx, clientID, step, result)
+	m.SignIn(ctx, clientID, step, result)
 }
 
 // secondStep returns the second step the account must take on client c (TDD-03 §3.4), empty for
@@ -517,8 +525,8 @@ func (p FirstFactorPassed) matches() bool {
 // required, a sign_in flow at enrolment (MFA_ENROLMENT_REQUIRED); otherwise the sign-in completes
 // at once (Complete). A code's flow (p.Flow) moves to the step or is completed, rather than a new
 // one opened; one that does not match p is ErrCompletionMismatch, a fault. Any error is a failure,
-// for the caller to roll back. What it decides counts in
-// auth1_sign_ins_total once the caller commits. The flow's handle is drawn in the transaction: crypto/rand is not
+// for the caller to roll back. A session or a next step counts in
+// auth1_sign_ins_total once the caller commits; the caller counts a refusal, which rolls back. The flow's handle is drawn in the transaction: crypto/rand is not
 // the slow work G-4 keeps out. The caller audits an opened step.
 func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res SignInResult, answer, err error) {
 	c, ok := s.o.Clients[p.ClientID]
@@ -541,7 +549,7 @@ func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res
 		if err != nil {
 			return SignInResult{}, nil, err
 		}
-		AfterCommit(ctx, func() { s.countSignedIn(ctx, c.ID, flow.StepFirstFactor, signed) })
+		AfterCommit(ctx, func(ctx context.Context) { s.countSignedIn(ctx, c.ID, flow.StepFirstFactor, signed) })
 		return SignInResult{Tokens: &signed}, nil, nil
 	}
 	step, err := s.openStep(ctx, p, code)
@@ -552,7 +560,7 @@ func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res
 	if code == StepMFAEnrolmentRequired {
 		next = SignInEnrolmentRequired
 	}
-	AfterCommit(ctx, func() { s.d.Metrics.SignIn(ctx, c.ID, flow.StepFirstFactor, next) })
+	AfterCommit(ctx, func(ctx context.Context) { s.d.Metrics.SignIn(ctx, c.ID, flow.StepFirstFactor, next) })
 	return SignInResult{Step: &step}, nil, nil
 }
 

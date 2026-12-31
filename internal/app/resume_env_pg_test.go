@@ -90,8 +90,9 @@ func newResumeEnvWith(t *testing.T, verify flow.Method) *resumeEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &resumeEnv{db: db, su: openDB(t, dsn), fc: fc, flows: postgres.NewFlows(db, fc, bidx), limiter: fakes.NewRateLimiter(),
-		metrics: fakes.NewMetrics()}
+	m := fakes.NewMetrics()
+	e := &resumeEnv{db: db, su: openDB(t, dsn), fc: fc, flows: postgres.NewFlows(db, fc, bidx, m), limiter: fakes.NewRateLimiter(),
+		metrics: m}
 	rules := map[app.Rule]app.RateLimit{}
 	for _, r := range app.Rules() {
 		rules[r] = app.RateLimit{Limit: 1000, Window: time.Hour}
