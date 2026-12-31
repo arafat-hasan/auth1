@@ -34,7 +34,7 @@ func newAccountsCmd(environ func() []string) *cobra.Command {
 		}
 		return nil
 	}, func(c *cobra.Command, _ []string, e operatorEnv) error {
-		keys, problems := loadCryptoKeys(e.cfg, slog.New(slog.NewTextHandler(c.ErrOrStderr(), nil)))
+		keys, problems := loadCryptoKeys(e.cfg, slog.New(slog.NewTextHandler(c.ErrOrStderr(), nil)), nil)
 		if len(problems) > 0 {
 			return printProblems(c.ErrOrStderr(), problems)
 		}

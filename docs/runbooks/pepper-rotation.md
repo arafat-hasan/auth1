@@ -1,6 +1,7 @@
 # Pepper rotation
 
-A planned operation; no alert starts it. It needs no downtime, and takes months to finish.
+Alert: `Auth1PepperKeyringInvalid`. A rotation is a planned operation, which no alert starts. It needs no
+downtime, and takes months to finish.
 
 ## What it means
 
@@ -13,7 +14,17 @@ moves the rest.
 **The danger:** without its pepper, a hash cannot be checked. Remove the old key while hashes use it,
 and those people get `503` instead of a sign-in until it is back.
 
+`Auth1PepperKeyringInvalid` means that a replica could not read the keyring file, or found it invalid. Nothing
+fails yet: the running replicas keep the last good keyring. But a change that was made is **not in use**, and a
+replica that restarts **does not start**.
+
 ## Confirm
+
+Which replicas cannot use the file:
+
+```promql
+max by (instance) (auth1_keyring_invalid{keyring="pepper"}) == 1
+```
 
 How many hashes use each key:
 
@@ -33,6 +44,25 @@ Every `pepper_kid` of the query must be in the keyring. If one is missing, those
 `account_id` and the `pepper_kid`.
 
 ## Act
+
+### `Auth1PepperKeyringInvalid`
+
+1. Do not restart any replica: a new one would not start.
+2. Find what is wrong. The [Job](README.md#run-an-operator-command) names the file and the fault, and
+   `"msg":"keyring reload failed"` in the logs has the same `error`, written once for each bad file:
+
+   ```bash
+   operator_job config check --config=/config/config.yaml
+   ```
+
+3. Correct it, or put the last good keyring back, in the Secret `auth1-pepper`
+   ([how](README.md#change-a-secret-or-the-configuration)). The usual causes: not exactly one `active` key;
+   a state other than `active` and `verify`; an id used twice; a key that is not 32 bytes in base64.
+   Do not drop a key to make the file valid: values may still need it.
+4. The replicas read it again by themselves, within 2 to 3 minutes, and the alert ends. If a rotation was
+   under way, the step that changed the file has **not** happened: repeat it.
+
+### Rotate the pepper
 
 The steps change the Secret `auth1-pepper` ([how](README.md#change-a-secret-or-the-configuration)).
 The example goes from key 1 to key 2; an id is a number that was never used before.
@@ -87,11 +117,12 @@ Security's decision.
 ## Verify
 
 - The query of [Confirm](#confirm) counts more under the new key after each sign-in.
-- No log line since the change has `"msg":"stored password unusable"` or `"msg":"keyring reload failed"`. The second
-  is written only once for a bad file, so this searches the whole log:
+- `Auth1PepperKeyringInvalid` does not fire: `max(auth1_keyring_invalid{keyring="pepper"})` is 0, 3 minutes after the
+  last change.
+- No log line since the change has `"msg":"stored password unusable"`:
 
   ```bash
-  kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --tail=-1 | grep -E 'stored password unusable|keyring reload failed'
+  kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --tail=-1 | grep -E 'stored password unusable'
   ```
 
 - `sum by (result) (rate(auth1_sign_ins_total{step="first_factor"}[5m]))` has `ok` as before.

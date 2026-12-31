@@ -14,6 +14,8 @@ the whole step first.
 | `Auth1Down` | critical | [Service down](service-down.md) |
 | `Auth1PostgresDown` | critical | [PostgreSQL down](postgres-down.md) |
 | `Auth1NoSigningKey`, `Auth1SigningKeyringInvalid` | critical | [Signing-key rotation](signing-key-rotation.md) |
+| `Auth1FieldKeyringInvalid` | critical | [Field-key rotation](field-key-rotation.md) |
+| `Auth1PepperKeyringInvalid` | critical | [Pepper rotation](pepper-rotation.md) |
 | `Auth1SigningKeyNotPromotable` | warning | [Signing-key rotation](signing-key-rotation.md) |
 | `Auth1SLOBurnFast` | critical | [SLO burn](slo-burn.md) |
 | `Auth1SLOBurnSlow` | warning | [SLO burn](slo-burn.md) |
@@ -254,10 +256,12 @@ nobody else can read the screen or its history.
 recovery code, and a new `bidx.key` finds no account until the indexes are rebuilt with every replica
 stopped (TDD-01 §3.2, §3.3).
 
-**Check after you apply, before anything restarts.** An invalid field or pepper keyring **raises no
-alert**: the running replicas keep the last good one, and the next pod that starts fails. `auth1 config
-check` checks the whole configuration with its key files, and changes nothing. Run it as the
-[Job](#run-an-operator-command), whose new pod mounts what the cluster has now:
+**Check after you apply, before anything restarts.** With an invalid keyring the running
+replicas keep the last good one, and the next pod that starts fails. `Auth1SigningKeyringInvalid`,
+`Auth1FieldKeyringInvalid` or `Auth1PepperKeyringInvalid` fires once a replica has read it, up to 3 minutes
+after the change. `auth1 config check` tells you sooner: it checks the whole configuration with its key
+files, and changes nothing. Run it as the [Job](#run-an-operator-command), whose new pod mounts what the
+cluster has now:
 
 ```bash
 operator_job config check --config=/config/config.yaml
@@ -274,9 +278,9 @@ kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m
 ```
 
 For the field and pepper keyrings, `"msg":"keyring reload failed"` is written **once for each bad file**,
-not again while it stays bad. A search of the last hour misses a file that broke yesterday: search without
-`--since`, or run `config check`. `"msg":"keyring reloaded"` shows the ids and states it read, as in
-`keyring(decrypt 1, active 2)`.
+not again while it stays bad: a search of the last hour misses a file that broke yesterday. The metric
+`auth1_keyring_invalid` is 1 for as long as it is bad. `"msg":"keyring reloaded"` shows the ids and states
+it read, as in `keyring(decrypt 1, active 2)`.
 
 ## Stop and start every replica
 

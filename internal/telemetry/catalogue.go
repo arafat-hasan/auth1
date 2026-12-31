@@ -70,6 +70,7 @@ var catalogue = map[string]spec{
 	"auth1_dependency_up":              {kind: KindGauge},
 	"auth1_jwks_keys":                  {kind: KindGauge},
 	"auth1_signing_key_problem":        {kind: KindGauge},
+	"auth1_keyring_invalid":            {kind: KindGauge},
 	"auth1_job_last_success_timestamp": {kind: KindGauge},
 	"http.server.request.duration":     {kind: KindHistogram, unit: "s", buckets: httpDurationBuckets},
 }

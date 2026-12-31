@@ -13,6 +13,8 @@ tests:
       - { series: 'auth1_dependency_up{dependency="broker", instance="a"}', values: '1x240' }
       - { series: 'auth1_signing_key_problem{problem="file_invalid", instance="a"}', values: '0x240' }
       - { series: 'auth1_signing_key_problem{problem="not_promotable", instance="a"}', values: '0x240' }
+      - { series: 'auth1_keyring_invalid{keyring="fields", instance="a"}', values: '0x240' }
+      - { series: 'auth1_keyring_invalid{keyring="pepper", instance="a"}', values: '0x240' }
       - { series: 'auth1_rate_limiter_errors_total{instance="a"}', values: '0x240' }
       - { series: 'auth1_hash_rejected_total{instance="a"}', values: '0x240' }
       - { series: 'auth1_sms_budget_remaining{instance="a"}', values: '100x240' }
@@ -56,6 +58,12 @@ tests:
         alertname: Auth1SigningKeyringInvalid
         exp_alerts: []
       - eval_time: 1m
+        alertname: Auth1FieldKeyringInvalid
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1PepperKeyringInvalid
+        exp_alerts: []
+      - eval_time: 1m
         alertname: Auth1RedisDown
         exp_alerts: []
       - eval_time: 1m
@@ -113,6 +121,12 @@ tests:
         alertname: Auth1SigningKeyringInvalid
         exp_alerts: []
       - eval_time: 10m
+        alertname: Auth1FieldKeyringInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: Auth1PepperKeyringInvalid
+        exp_alerts: []
+      - eval_time: 10m
         alertname: Auth1RedisDown
         exp_alerts: []
       - eval_time: 10m
@@ -168,6 +182,12 @@ tests:
         exp_alerts: []
       - eval_time: 4h
         alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1FieldKeyringInvalid
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: Auth1PepperKeyringInvalid
         exp_alerts: []
       - eval_time: 4h
         alertname: Auth1RedisDown
@@ -234,6 +254,12 @@ tests:
         exp_alerts: []
       - eval_time: 1m
         alertname: Auth1SigningKeyringInvalid
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1FieldKeyringInvalid
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: Auth1PepperKeyringInvalid
         exp_alerts: []
       - eval_time: 1m
         alertname: Auth1RedisDown

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.12 |
+| Version | 0.13 |
 | Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.24: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.25: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -398,6 +398,7 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 | `auth1_dependency_up` | gauge | `dependency` (`postgres`, `keyring`, `redis`, `broker`). 1 while its readiness check (§8) passes, else 0, checked by every replica every 15 s; `broker` is absent where the relay of events is off |
 | `auth1_jwks_keys` | gauge | `state` |
 | `auth1_signing_key_problem` | gauge | `problem` (`file_invalid`, `not_promotable`). 1 while the last read of the keyring has the problem, else 0. `file_invalid` is set at each poll, `not_promotable` at each that reaches the database (TDD-04 §5.2) |
+| `auth1_keyring_invalid` | gauge | `keyring` (`fields`, `pepper`). 1 while the last read of that file (§4) failed or found it invalid, else 0. It starts at 0, since an invalid file stops the start, and is set at each poll, every 30 s, whether or not the content changed |
 | `auth1_job_last_success_timestamp` | gauge | `job_name`: not `job`, the label Prometheus gives every series it scrapes |
 
 Plus the standard HTTP server metrics (OpenTelemetry semantic conventions), with `http.route`. The
@@ -449,6 +450,8 @@ have no labels of a deployment: where one Prometheus scrapes several, add a sele
 | Denied service calls | `Auth1ServiceCallsDenied` | any increase | §6.10 |
 | Key not promotable | `Auth1SigningKeyNotPromotable` | `auth1_signing_key_problem{problem="not_promotable"}` is 1 on any replica | §6.1 |
 | Signing keyring invalid | `Auth1SigningKeyringInvalid` | `auth1_signing_key_problem{problem="file_invalid"}` is 1 on any replica | §6.1 |
+| Field keyring invalid | `Auth1FieldKeyringInvalid` | `auth1_keyring_invalid{keyring="fields"}` is 1 on any replica | §6.3 |
+| Pepper keyring invalid | `Auth1PepperKeyringInvalid` | `auth1_keyring_invalid{keyring="pepper"}` is 1 on any replica | §6.4 |
 | No key can sign | `Auth1NoSigningKey` | `auth1_dependency_up{dependency="keyring"}` is 0 on any replica for 1 min | §6.1 |
 | Service down | `Auth1Down` | no replica exposes `auth1_dependency_up` for 2 min | §6.15 |
 | PostgreSQL down | `Auth1PostgresDown` | `auth1_dependency_up{dependency="postgres"}` is 0 on any replica for 1 min | §6.16 |
@@ -459,6 +462,7 @@ have no labels of a deployment: where one Prometheus scrapes several, add a sele
 | SMS budget | `Auth1SMSBudgetLow`, `Auth1SMSBudgetExhausted` | remaining < 10% of `auth1_sms_budget_limit`, or exhausted | §6.7 |
 
 - **Service down and PostgreSQL down** need their own alerts. A replica that is not ready gets no requests, so the SLO alerts lose their input within seconds; the gauges read from the database keep their last value; and with no replica left there is no series at all.
+- **An invalid keyring** is critical though nothing fails yet: the running replicas keep the last valid one, and the next that starts does not. The log line `keyring reload failed` comes once for each bad content, so it may be gone by the time someone looks.
 - **SLO burn** has no floor: with few requests in the window, one failure is a high rate and raises it. A deployment with little traffic raises the threshold or adds a minimum of requests.
 - **Hashing saturated** needs a refusal in every 2 min of the 5: a single burst does not raise it.
 - **Refresh reuse** has a floor, since after a quiet week, or on a new deployment, the average is near 0 and one reuse would pass 3 times it.
@@ -472,8 +476,8 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 
 1. **Signing-key rotation.** (`signing-key-rotation.md`) Add the key as `next`; wait `min_publish_before_use`; set it `active` and the old one `retired`; after access TTL + 5 min, remove the old key from the file. Setting a key `active` before the wait is over raises the "Key not promotable" alert until the wait ends (TDD-04 §5.2); that is expected, and the previous key keeps signing. Without a previous key, as on a new database, no replica is ready until then, and "No key can sign" is raised too: `auth1 keys force-activate` ends the wait.
 2. **Signing-key compromise.** (`signing-key-compromise.md`) Add the new key as `active`; `auth1 keys force-activate`; remove the compromised key; `auth1 sessions revoke-all --confirm all-accounts`; tell relying services to refresh their JWKS. Where auth1 accepts service tokens, the key also forges those, with any scope and without a session: only its removal ends that.
-3. **Field-key rotation.** (`field-key-rotation.md`) TDD-01 §3.1.
-4. **Pepper rotation.** (`pepper-rotation.md`) §4.
+3. **Field-key rotation.** (`field-key-rotation.md`) TDD-01 §3.1. "Field keyring invalid": restart nothing, and correct the file or put the last valid one back; the replicas read it by themselves.
+4. **Pepper rotation.** (`pepper-rotation.md`) §4. "Pepper keyring invalid": as for the field keyring.
 5. **Outbox backlog or parked rows.** (`outbox-backlog.md`)
 6. **Redis down.** (`redis-down.md`)
 7. **SMS budget exhausted, or suspected toll fraud.** (`sms-budget.md`)

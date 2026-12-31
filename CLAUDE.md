@@ -189,7 +189,8 @@ Crypto (TDD-01 §3, TDD-08 §4): the ports are `app.FieldCrypto` (`Seal` / `Open
 `internal/adapters/crypto` implements them, with `crypto.SHA256` for tokens and handles. Keyrings
 are `ParseKeyring(data, otherState)` (a `keys:` list of `{id, key, state}`, one `active`; the
 field keyring's other state is `decrypt`); `WatchedKeyring` holds the field keyring behind an atomic
-pointer and its `Run` re-reads the file every 30 s, keeping the last good one when the file is bad.
+pointer and its `Run` re-reads the file every 30 s, keeping the last good one when the file is bad and
+setting `auth1_keyring_invalid{keyring}` at every poll (`WithInvalidGauge`).
 `Key` and `Keyring` redact themselves under `fmt` and `slog`; never take key bytes out of them
 for logging. `cmd/auth1/keys.go` loads the keyring and key files for `config check` and `serve`.
 The example's `fields/`, `mac/mac.key` and `pepper/` are public development keys (`testdata/example/README.md`).

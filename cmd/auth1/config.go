@@ -82,7 +82,7 @@ func checkConfig(cmd *cobra.Command, path string, environ []string) error {
 		warnResolverCallers(warnings(cmd.ErrOrStderr()), cfg)
 		_, clientKeyProblems := loadClientKeys(cfg, nil, slog.New(slog.DiscardHandler))
 		problems = append(problems, clientKeyProblems...)
-		_, keyProblems := loadCryptoKeys(cfg, slog.New(slog.DiscardHandler))
+		_, keyProblems := loadCryptoKeys(cfg, slog.New(slog.DiscardHandler), nil)
 		problems = append(problems, keyProblems...)
 		problems = append(problems, keyringProblems(cfg)...)
 	}

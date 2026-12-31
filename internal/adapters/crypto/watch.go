@@ -8,6 +8,9 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // DefaultReloadInterval is how often a WatchedKeyring re-reads its file (TDD-08 §7: keyring sync,
@@ -23,11 +26,14 @@ type WatchedKeyring struct {
 	otherState string
 	logger     *slog.Logger
 	interval   time.Duration
+	gauge      metric.Float64Gauge // auth1_keyring_invalid; nil for none
+	name       string              // the gauge's keyring label
 
 	current atomic.Pointer[Keyring]
 
 	// Run's state, touched only by its goroutine.
 	seen    [sha256.Size]byte // the content last read, valid or not
+	seenBad bool              // that content is invalid
 	readErr string            // the last read error, logged once
 }
 
@@ -42,6 +48,12 @@ func WithInterval(d time.Duration) WatchOption {
 			w.interval = d
 		}
 	}
+}
+
+// WithInvalidGauge makes Run set g (auth1_keyring_invalid, TDD-08 §5.2), labelled with keyring: 0 when
+// it starts, then at every poll 1 if the file cannot be read or is invalid, else 0. A nil g sets none.
+func WithInvalidGauge(g metric.Float64Gauge, keyring string) WatchOption {
+	return func(w *WatchedKeyring) { w.gauge, w.name = g, keyring }
 }
 
 // NewWatchedKeyring loads the keyring file at path (see ParseKeyring for otherState). A file that
@@ -74,6 +86,7 @@ func (w *WatchedKeyring) Current() *Keyring { return w.current.Load() }
 // in use and is logged as an error, naming the file and the reason (never a key), once for each
 // distinct content.
 func (w *WatchedKeyring) Run(ctx context.Context) error {
+	w.record(ctx, false) // the constructor refuses an invalid file
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
 	for {
@@ -81,13 +94,26 @@ func (w *WatchedKeyring) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
-			w.reload(ctx)
+			w.record(ctx, !w.reload(ctx))
 		}
 	}
 }
 
-// reload reads the file once and swaps the keyring if the content changed and is valid.
-func (w *WatchedKeyring) reload(ctx context.Context) {
+// record sets the gauge, if there is one.
+func (w *WatchedKeyring) record(ctx context.Context, invalid bool) {
+	if w.gauge == nil {
+		return
+	}
+	v := 0.0
+	if invalid {
+		v = 1
+	}
+	w.gauge.Record(ctx, v, metric.WithAttributes(attribute.String("keyring", w.name)))
+}
+
+// reload reads the file once and swaps the keyring if the content changed and is valid. It reports
+// whether the file was read and is valid, also when its content has not changed.
+func (w *WatchedKeyring) reload(ctx context.Context) bool {
 	data, err := os.ReadFile(w.path)
 	if err != nil {
 		if msg := err.Error(); msg != w.readErr {
@@ -95,22 +121,23 @@ func (w *WatchedKeyring) reload(ctx context.Context) {
 			w.logger.LogAttrs(ctx, slog.LevelError, "keyring reload failed",
 				slog.String("file", w.path), slog.String("error", msg))
 		}
-		return
+		return false
 	}
 	defer clear(data)
 	w.readErr = ""
 	sum := sha256.Sum256(data)
 	if sum == w.seen {
-		return
+		return !w.seenBad
 	}
-	w.seen = sum
 	k, err := ParseKeyring(data, w.otherState)
+	w.seen, w.seenBad = sum, err != nil
 	if err != nil {
 		w.logger.LogAttrs(ctx, slog.LevelError, "keyring reload failed",
 			slog.String("file", w.path), slog.String("error", err.Error()))
-		return
+		return false
 	}
 	w.current.Store(k)
 	w.logger.LogAttrs(ctx, slog.LevelInfo, "keyring reloaded",
 		slog.String("file", w.path), slog.Any("keyring", k))
+	return true
 }
