@@ -1,2 +1,10 @@
-// Package e2e holds the end-to-end suites run on a release tag (TDD-08 §9, §10).
+// Package e2e is the end-to-end suite (TDD-08 §9, §10): each acceptance case T-n of SDD §15 as a
+// test TestT<n>…, over HTTP against the built image and the real stack of deploy/compose, with the
+// additions in stack/. "make e2e" runs it, and CI does on a release tag.
+//
+// Its files have the build tag e2e, which keeps them out of "go test ./...". TestTraceability has no
+// tag: it fails there when a case has no test.
+//
+// AUTH1_E2E_PROJECT names the compose project, AUTH1_E2E_KEEP=1 keeps the stack for the next run, and
+// AUTH1_E2E_LOGS is the directory the containers' logs are saved in when a test fails.
 package e2e

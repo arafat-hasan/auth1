@@ -1,0 +1,41 @@
+# The end-to-end suite's additions to deploy/compose/compose.yaml (TDD-08 §9): the suite's
+# configuration, three more auth1 services on the same infrastructure, and the ports of PostgreSQL
+# and RabbitMQ on the loopback address. The harness (../stack_test.go) sets E2E_DIR, which holds the
+# two configurations it writes from config.yaml. Paths are relative to deploy/compose.
+services:
+  auth1: &auth1
+    command: [serve, --config, /etc/e2e/config.yaml]
+    environment:
+      # The harness records the active key as published before auth1 starts (T-15).
+      AUTH1_KEYS_MIN_PUBLISH_BEFORE_USE: 15m
+    volumes:
+      - ${E2E_DIR:?}:/etc/e2e:ro
+
+  # A second replica (T-15, T-29).
+  auth1-b:
+    extends: { file: compose.yaml, service: auth1 }
+    <<: *auth1
+
+  # The other settings of the cases that have two (T-6, T-10, T-21, T-38).
+  auth1-policy:
+    extends: { file: compose.yaml, service: auth1 }
+    <<: *auth1
+    command: [serve, --config, /etc/e2e/policy.yaml]
+
+  # One hashing slot in little memory (T-36): the hashes of a burst, all at once, would not fit.
+  auth1-small:
+    extends: { file: compose.yaml, service: auth1 }
+    <<: *auth1
+    environment:
+      AUTH1_KEYS_MIN_PUBLISH_BEFORE_USE: 15m
+      AUTH1_PASSWORDS_ARGON2_MEMORY: 64MiB
+      AUTH1_PASSWORDS_ARGON2_MAX_CONCURRENT: 1
+      AUTH1_PASSWORDS_ARGON2_QUEUE_TIMEOUT: 100ms
+    mem_limit: 384m
+    memswap_limit: 384m
+
+  postgres:
+    ports: [127.0.0.1:0:5432]
+
+  rabbitmq:
+    ports: [127.0.0.1:0:5672]
