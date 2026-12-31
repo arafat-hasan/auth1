@@ -30,7 +30,7 @@ cleanup() {
   compose --profile scan down --volumes --remove-orphans --timeout 30 >"$work/down" 2>&1 ||
     { cat "$work/down"; echo "the stack $COMPOSE_PROJECT_NAME may be left behind"; } >&2
   docker image rm "$AUTH1_IMAGE" "$NOTIFICATION_IMAGE" >/dev/null 2>&1 || true
-  rm -rf "$work"
+  rm -rf "$work" || true
 }
 trap cleanup EXIT
 
