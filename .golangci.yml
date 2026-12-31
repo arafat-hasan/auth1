@@ -1,5 +1,8 @@
 version: "2"
 
+run:
+  build-tags: [e2e] # else test/e2e is not linted
+
 linters:
   default: none
   enable:
@@ -13,6 +16,12 @@ linters:
     - revive
     - sqlclosecheck
     - staticcheck
+  exclusions:
+    rules:
+      # The suite's project name, directories and URLs come from whoever runs it.
+      - path: ^test/e2e/
+        linters: [gosec]
+        text: taint analysis
 
 formatters:
   enable:

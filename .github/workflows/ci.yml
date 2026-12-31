@@ -30,7 +30,7 @@ jobs:
         run: ./bin/auth1 config check --config config.example.yaml
 
       - name: Vet
-        run: go vet ./...
+        run: go vet ./... && go vet -tags e2e ./test/e2e
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9

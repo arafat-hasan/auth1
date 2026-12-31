@@ -21,6 +21,7 @@ make compose-down
 | `http://localhost:8080` | The API, `/livez` and `/readyz` |
 | `http://localhost:9090/metrics` | Metrics |
 | `http://localhost:8025/messages?to=<address>` | The messages sent to an address, resolved, newest first |
+| `http://localhost:8025/requests` | The delivery requests as they arrived, with references only, oldest first |
 
 ## Read a registration code
 

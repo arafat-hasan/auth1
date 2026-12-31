@@ -1,0 +1,92 @@
+# auth1's configuration in the end-to-end suite: development only. The harness also writes
+# policy.yaml from it, with the changes of policyConfig in ../stack_test.go.
+app:
+  environment: development
+http:
+  issuer: http://localhost:8080
+  # Docker's networks, so that X-Forwarded-For sets the client IP: the suite gives each request an
+  # address of its own, and the per-IP limits keep their defaults.
+  trusted_proxies: &docker [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+clients:
+  - id: web
+    audience: example-web
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: true
+    refresh_transport: cookie
+    origins: [http://localhost:3000]
+    link_base_url: http://localhost:3000/account
+  - id: native
+    audience: example-native
+    allowed_roles: [user, admin]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: true
+    refresh_transport: body
+    link_base_url: http://localhost:3000/account
+  - id: secure
+    audience: example-secure
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    mfa: required
+    self_registration: true
+    refresh_transport: body
+    link_base_url: http://localhost:3000/account
+  - id: otp
+    audience: example-otp
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password, otp]
+    otp_channel: sms
+    self_registration: true
+    refresh_transport: body
+    link_base_url: http://localhost:3000/account
+  - id: staff
+    audience: example-staff
+    allowed_roles: [admin]
+    default_roles: [admin]
+    first_factors: [password]
+    self_registration: false
+    refresh_transport: body
+identifiers:
+  email: { required: true, verify: email_code, sign_in: true }
+  phone: { required: false, verify: sms_otp, sign_in: true, calling_codes: ["44"] }
+passwords:
+  # The floor, and a long queue: the tests run in parallel on few processors.
+  argon2: { memory: 19MiB, iterations: 2, max_concurrent: 4, queue_timeout: 20s }
+mfa:
+  totp: { issuer: Example }
+delivery:
+  adapter: notification
+  notification:
+    request_url: http://notification:8025/v1/requests
+service_auth:
+  mode: mesh
+  mesh:
+    trusted_sidecar_cidrs: *docker
+  callers:
+    - identity: spiffe://cluster.local/ns/example/sa/notification
+      scopes: [delivery:resolve]
+    - identity: spiffe://cluster.local/ns/example/sa/support
+      scopes:
+        - tokens:introspect
+        - directory:read
+        - directory:read:identifiers
+        - accounts:status:write
+        - accounts:roles:write
+        - accounts:identifiers:write
+        - accounts:mfa:reset
+        - accounts:delete
+        - accounts:invite
+        - delivery:resolve
+    - identity: spiffe://cluster.local/ns/example/sa/reader
+      scopes: [directory:read]
+rate_limits:
+  sms_budget_per_hour: 1000
+  # A first delay that a slow request cannot outlast (T-16, T-34).
+  sign_in_failures: { threshold: 5, first_delay: 1m, max_delay: 15m }
+# Four services share one PostgreSQL.
+database: { dsn_file: /etc/auth1/dsn, max_conns: 10, acquire_timeout: 10s }
+amqp:     { url_file: /etc/auth1/amqp-url }

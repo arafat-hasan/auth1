@@ -69,8 +69,9 @@ type service struct {
 	identity string // the workload identity sent, as a mesh sidecar would send it
 	client   *http.Client
 
-	mu   sync.Mutex
-	seen []accepted // oldest first
+	mu       sync.Mutex
+	seen     []accepted        // oldest first
+	received []json.RawMessage // the bodies as they arrived, oldest first
 }
 
 func newService(auth1URL, identity string) *service {
@@ -85,6 +86,7 @@ func (s *service) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/requests", s.accept)
 	mux.HandleFunc("GET /messages", s.messages)
+	mux.HandleFunc("GET /requests", s.requests)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return mux
 }
@@ -93,6 +95,7 @@ func (s *service) routes() http.Handler {
 // and 503, so that auth1 sends it again, when the hook did not resolve it.
 func (s *service) accept(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	s.receive(body)
 	var req deliveryRequest
 	if err != nil || json.Unmarshal(body, &req) != nil || req.RequestID == "" || req.Type == "" || req.Recipient == "" {
 		http.Error(w, "not a delivery request", http.StatusBadRequest)
@@ -121,6 +124,27 @@ func (s *service) accept(w http.ResponseWriter, r *http.Request) {
 		log.Printf("%s: kept %s", req.RequestID, req.Type)
 	}
 	w.WriteHeader(s.keep(a))
+}
+
+// receive remembers body as it arrived, before anything of it is resolved, whatever becomes of it.
+func (s *service) receive(body []byte) {
+	if !json.Valid(body) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.received) == capacity {
+		s.received = slices.Delete(s.received, 0, 1)
+	}
+	s.received = append(s.received, body)
+}
+
+// requests answers the delivery requests received, oldest first, with their references unresolved.
+func (s *service) requests(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	out := append([]json.RawMessage{}, s.received...)
+	s.mu.Unlock()
+	writeJSON(w, map[string]any{"requests": out})
 }
 
 // known returns the answer to a request already accepted, 0 for a new one.
@@ -168,9 +192,13 @@ func (s *service) messages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	writeJSON(w, map[string]any{"messages": out})
+}
+
+func writeJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"messages": out}) // fails only on a gone client
+	_ = json.NewEncoder(w).Encode(body) // fails only on a gone client
 }
 
 // resolve asks auth1's hook for the values of refs.
