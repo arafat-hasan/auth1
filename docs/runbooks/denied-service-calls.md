@@ -37,7 +37,7 @@ The log line `"msg":"service call denied"` has the `request_id` and the route, a
 What each service may do now:
 
 ```bash
-kubectl get configmap auth1-config -o json | jq -r '.data["config.yaml"]' | grep -A20 'callers:'
+kubectl get configmap auth1-config -o json | jq -r '.data["config.yaml"]' | sed -n '/^ *callers:/,/^[^ ]/p'
 ```
 
 ## Act
@@ -56,7 +56,13 @@ kubectl get configmap auth1-config -o json | jq -r '.data["config.yaml"]' | grep
          scopes: [delivery:resolve]
    ```
 
-   Check it, then restart:
+   Apply it, and check it with the [Job](README.md#run-an-operator-command), which reads what is applied now:
+
+   ```bash
+   operator_job config check --config=/config/config.yaml
+   ```
+
+   Only when it ends with `exit code 0`, restart:
 
    ```bash
    kubectl rollout restart deployment/auth1 && kubectl rollout status deployment/auth1

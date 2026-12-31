@@ -100,7 +100,7 @@ the Secret `auth1-signing` ([how](README.md#change-a-secret-or-the-configuration
    ends; that is expected.
 7. Wait `tokens.access_ttl` + 5 minutes (20 minutes) from the `RETIRED` time. auth1 takes the old key
    out of the JWKS by itself then.
-8. Check that the JWKS no longer has the old kid (below), and remove the old key and its PEM from the
+8. Check that the JWKS **has the new kid and not the old one** (below): an empty answer proves nothing. Then remove the old key and its PEM from the
    Secret. Destroy your copies of it.
 
 ## Verify
@@ -113,7 +113,7 @@ the Secret `auth1-signing` ([how](README.md#change-a-secret-or-the-configuration
   ```
 
   ```bash
-  curl -s http://localhost:8080/.well-known/jwks.json | jq -r '.keys[].kid'
+  curl -fsS http://localhost:8080/.well-known/jwks.json | jq -r '.keys[].kid'
   ```
 
 - Both problems are 0 on every replica, and every replica has its keyring:

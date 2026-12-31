@@ -28,7 +28,8 @@ histogram_quantile(0.95, sum by (le) (rate(auth1_hash_duration_seconds_bucket[5m
 histogram_quantile(0.95, sum by (le) (rate(auth1_hash_queue_seconds_bucket[5m])))
 ```
 
-Load or attack? The share of `invalid`:
+Load or attack? The share of `invalid`. A right password is `ok`, or `mfa_required` or `enrolment_required` where a
+second step follows:
 
 ```promql
 sum by (client, result) (rate(auth1_sign_ins_total{step="first_factor"}[5m]))
@@ -55,7 +56,7 @@ LIMIT 20;
    2. Block the networks at the ingress, and turn on its bot protection for `POST /v1/sessions`,
       `/v1/registrations` and `/v1/password-resets` if it has any.
    3. Tell Security.
-2. **Load** (mostly `ok`), or while you block an attack: add replicas. Each adds its own slots, needs
+2. **Load** (mostly right passwords), or while you block an attack: add replicas. Each adds its own slots, needs
    640 MiB and 1 CPU, and opens at most `database.max_conns` + 3 connections, so check that PostgreSQL's
    `max_connections` has room.
 
@@ -76,7 +77,7 @@ password that is then set or used is stored more weakly.
 ## Verify
 
 - `sum(rate(auth1_hash_rejected_total[2m]))` is 0, and the alert clears.
-- The wait for a slot is below 0.1 s, and `ok` sign-ins are at their usual rate.
+- The wait for a slot is below 0.1 s, and right passwords (`ok`, `mfa_required`) are at their usual rate.
 
 ## Roll back
 

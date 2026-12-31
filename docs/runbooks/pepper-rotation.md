@@ -56,14 +56,21 @@ The example goes from key 1 to key 2; an id is a number that was never used befo
        state: verify
    ```
 
-4. Wait until **every** replica has logged `"msg":"keyring reloaded"` with the pepper keyring's `file`.
-   A pod that started after the change logs nothing.
+4. Check the new file with the [Job](README.md#run-an-operator-command):
 
    ```bash
-   kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m --tail=-1 | grep '"msg":"keyring reloaded"' | grep pepper
+   operator_job config check --config=/config/config.yaml
    ```
 
-5. Swap the states in one change: the new key `active`, the old one `verify`. Wait again as in step 4.
+   Then wait until **every** replica has logged that it read key 2 as `verify` (put your own id in the
+   pattern). A pod that started after the change logs nothing.
+
+   ```bash
+   kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m --tail=-1 | grep '"msg":"keyring reloaded"' | grep pepper | grep 'verify 2[,)]'
+   ```
+
+5. Swap the states in one change: the new key `active`, the old one `verify`. Check and wait again
+   as in step 4, now with `active 2[,)]` as the last pattern: the lines of step 4 are still there.
 6. Leave both keys there. Count again after some weeks: the number under the old key falls as people
    sign in, and rarely reaches 0, because some accounts are never used again.
 7. **Remove the old key only when the count under it is 0.** While it is above 0, keep the key as
@@ -80,10 +87,11 @@ Security's decision.
 ## Verify
 
 - The query of [Confirm](#confirm) counts more under the new key after each sign-in.
-- No log line has `"msg":"stored password unusable"` or `"msg":"keyring reload failed"`:
+- No log line since the change has `"msg":"stored password unusable"` or `"msg":"keyring reload failed"`. The second
+  is written only once for a bad file, so this searches the whole log:
 
   ```bash
-  kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=1h --tail=-1 | grep -E 'stored password unusable|keyring reload failed'
+  kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --tail=-1 | grep -E 'stored password unusable|keyring reload failed'
   ```
 
 - `sum by (result) (rate(auth1_sign_ins_total{step="first_factor"}[5m]))` has `ok` as before.

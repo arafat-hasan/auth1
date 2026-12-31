@@ -7,7 +7,12 @@ appears that auth1 did not issue.
 
 Whoever has the private key can make an access token for **any account with any role**, and every
 service that checks tokens offline accepts it. auth1's own API and introspection also ask for a live
-session, so a forged token needs a real session id to pass there.
+session, so a forged **user** token needs a real session id to pass there.
+
+**A forged service token needs nothing else.** The same key signs the tokens of `POST /v1/oauth/token`, and
+auth1 takes the caller and its scopes from the token. If `service_auth.mode` is `client_credentials` or
+`both`, whoever has the key can call every operation of auth1 that takes a service token: read
+identifiers, set roles, close accounts, reset MFA. Only step 4 ends that: revoking sessions does not. With `mesh`, auth1 accepts no service token.
 
 Speed matters more than smoothness: the steps skip the usual wait, sign everybody out, and make some
 services refuse good tokens for a few minutes.
@@ -30,6 +35,18 @@ services refuse good tokens for a few minutes.
    FROM auth_audit
    WHERE action IN ('keys.force_activate', 'keys.list') AND at > now() - interval '30 days'
    ORDER BY at DESC;
+   ```
+
+4. If auth1 accepts service tokens, look for what was done with forged ones. Set the time to the earliest
+   moment of the leak, and compare each caller with what that service says it did:
+
+   ```sql
+   -- role: auth1_app
+   SELECT actor_id, action, outcome, count(*), min(at) AS first, max(at) AS last
+   FROM auth_audit
+   WHERE actor_kind = 'service' AND at > timestamptz '2026-12-31 11:00:00+00'
+   GROUP BY 1, 2, 3
+   ORDER BY 1, 4 DESC;
    ```
 
 A key that is `next` and has never signed is dangerous too: it is already in the JWKS.
@@ -70,7 +87,7 @@ where it says so.
 4. Within 30 s, `auth1 keys list` shows `LAST SIGNED` on the new key. Then remove the leaked key and its
    PEM from the Secret. **This is the step that ends the forgery:** the leaked key leaves the JWKS at
    the replicas' next read. auth1 refuses its tokens from then on; other services do when they fetch
-   the JWKS again.
+   the JWKS again. Services that call auth1 with a service token are refused too, until they get a new one.
 5. **Irreversible.** Sign everybody out. An attacker who read tokens or session ids keeps a way in
    otherwise, and sessions go on refreshing after step 4.
 
@@ -84,15 +101,27 @@ where it says so.
    answer is cacheable for 5 minutes, but a library may keep it longer. Until then that service accepts
    forged tokens.
 7. Tell support that everybody must sign in again.
-8. Find out how the key leaked before you store the next one in the same place. If the whole Secret
-   store was read, the [field key](field-key-rotation.md) and the [pepper](pepper-rotation.md) leaked too.
+8. If auth1 accepts service tokens, run the query of Confirm, step 4 again, and have the owners of the
+   accounts' services undo what no service admits to: roles, statuses, closures, MFA resets.
+9. Find out how the key leaked before you store the next one in the same place. If the whole Secret
+   store was read, everything in it leaked. Replace it in this order:
+
+   | Secret | How |
+   |---|---|
+   | `auth1-db`, `auth1-migrator-db` | **First:** they open the database itself, the second one with every right on it. The DBA sets new passwords |
+   | `auth1-amqp` | The broker's owner sets a new password |
+   | The credentials of `delivery.direct`, if used | The mail server's or SMS gateway's owner |
+   | `auth1-fields`, the keyring | [Field-key rotation](field-key-rotation.md) |
+   | `auth1-fields`, `bidx.key` | With it and a copy of the database, one can test whether an address has an account. Changing it needs every replica stopped (TDD-01 §3.2): Security decides |
+   | `auth1-pepper` | [Pepper rotation](pepper-rotation.md) |
+   | `auth1-mac`: `mac.key`, `device.key` | A new `mac.key` **voids every recovery code** and the codes under way; a new `device.key` makes every device unknown. Security decides |
 
 ## Verify
 
 - The JWKS has the new kid and not the leaked one, at the address the services use:
 
   ```bash
-  curl -s https://<issuer host>/.well-known/jwks.json | jq -r '.keys[].kid'
+  curl -fsS https://<issuer host>/.well-known/jwks.json | jq -r '.keys[].kid'
   ```
 
 - No session from before the revocation is live. The time this returns is later than the start of step 5:

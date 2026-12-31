@@ -68,8 +68,11 @@ unless `AUTH1_REQUIRE_DOCKER=1` (set in CI), which makes them fail.
 Runbooks (TDD-08 §6): `docs/runbooks`, one file for each entry of §6, with the same six sections, and
 `README.md` with the alerts and the shared commands. `test/deploy/runbooks_test.go` checks them, so a
 renamed command, flag, metric, log message, configuration key or column fails there: correct the runbook
-too. In a runbook, quote a log message as `"msg":"…"`, and give SQL as one read-only statement whose first
-line is `-- role: auth1_app`; the test runs it.
+too. In a runbook, quote a log message as `"msg":"…"`, search the logs with `grep -E '…'`, whose alternatives
+are checked too, and give SQL as one read-only statement whose first line is `-- role: auth1_app`; the test
+runs it. An `auth1` command in a code block is run up to the reading of its configuration, so a new
+placeholder goes in `placeholders`. `TestOperatorJob` runs the index's shell function against a stub of
+`kubectl`, and `make check-alerts` parses the PromQL.
 
 Deployment (TDD-08 §8, WP-84): the root `Dockerfile` copies only `cmd`, `internal` and
 `migrations`, and `.dockerignore` is an allow-list: a new top-level directory the binary needs goes in

@@ -85,8 +85,10 @@ configuration and secrets. Define this function once in your shell:
 
 ```bash
 operator_job() {
-  kubectl delete job auth1-operator --ignore-not-found --cascade=foreground
-  kubectl get deployment auth1 -o json | jq --args '
+  local job='' state='' code='' tries=0
+  kubectl delete job auth1-operator --ignore-not-found --cascade=foreground || return 1
+  job=$(kubectl get deployment auth1 -o json) || return 1
+  job=$(printf '%s' "$job" | jq --args '
     .spec.template.spec as $pod | {
       apiVersion: "batch/v1", kind: "Job",
       metadata: {name: "auth1-operator", labels: {"app.kubernetes.io/name": "auth1"}},
@@ -95,15 +97,29 @@ operator_job() {
         spec: ($pod | .restartPolicy = "Never" | del(.affinity)
           | .containers |= map(select(.name == "auth1")
               | .args = $ARGS.positional | del(.ports, .livenessProbe, .readinessProbe)))}}}' \
-    -- "$@" | kubectl apply -f -
-  until kubectl logs --follow job/auth1-operator -c auth1 2>/dev/null; do sleep 2; done
-  local code=''
-  until [ -n "$code" ]; do
+    -- "$@") || return 1
+  printf '%s' "$job" | kubectl create -f - || return 1
+  until kubectl logs --follow job/auth1-operator -c auth1 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then
+      kubectl logs job/auth1-operator -c auth1
+      echo 'FAILED: no output after 2 minutes. The Job is still there and may yet run'
+      return 1
+    fi
+    sleep 2
+  done
+  while :; do
     sleep 1
-    code=$(kubectl get pods -l job-name=auth1-operator \
-      -o jsonpath='{.items[0].status.containerStatuses[?(@.name=="auth1")].state.terminated.exitCode}')
+    state=$(kubectl get pods -l job-name=auth1-operator -o jsonpath='{range .items[*]}{.status.phase}{" "}{.status.containerStatuses[?(@.name=="auth1")].state.terminated.exitCode}{end}') || continue
+    code=${state#* }
+    [ -n "$code" ] && break
+    case "$state" in
+      Pending*|Running*|Unknown*) ;;
+      *) echo "FAILED: the pod ended without an exit code (${state:-no pod}). The command may have done a part"; return 1 ;;
+    esac
   done
   echo "exit code $code"
+  return "$code"
 }
 ```
 
@@ -111,9 +127,10 @@ operator_job() {
 operator_job keys list --config=/config/config.yaml --actor="$OPERATOR"
 ```
 
-It prints the command's output and its exit code: 0 is success. The function deletes the Job of the
-previous command first, so copy an output you need. If it prints nothing for a minute, press Ctrl-C
-and read `kubectl describe pods -l job-name=auth1-operator`.
+It prints the command's output and its exit code, which it also returns. **Only the line `exit code 0` is
+success:** without that line the command did not run, or did not finish. The function deletes the Job of
+the previous command first, so copy an output you need. If it says `FAILED`, or prints nothing for a
+minute, read `kubectl describe pods -l job-name=auth1-operator`.
 
 On the local stack:
 
@@ -138,7 +155,7 @@ spec:
   securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
   containers:
     - name: psql
-      image: postgres:18
+      image: postgres:18-alpine
       command: [sleep, "3600"]
       env:
         - { name: DSN, valueFrom: { secretKeyRef: { name: auth1-db, key: dsn } } }
@@ -152,8 +169,9 @@ EOF
 kubectl wait --for=condition=Ready pod/auth1-psql && kubectl exec -it auth1-psql -c psql -- sh -c 'psql "$DSN"'
 ```
 
-`PGSSLROOTCERT=system` trusts the public authorities. With a private one, mount its certificate as the
-service does and name that file.
+`PGSSLROOTCERT=system` trusts the public authorities, whose certificates the `alpine` image has and the
+plain `postgres:18` lacks. With a private authority, mount its certificate as the service does and name
+that file.
 
 On the local stack:
 
@@ -236,19 +254,29 @@ nobody else can read the screen or its history.
 recovery code, and a new `bidx.key` finds no account until the indexes are rebuilt with every replica
 stopped (TDD-01 §3.2, §3.3).
 
-**Check before you apply.** An invalid field or pepper keyring **raises no alert**: the running
-replicas keep the last good one and log `"msg":"keyring reload failed"`, and the next pod that starts
-fails. So after every change of a keyring, look for that line, and for its opposite:
+**Check after you apply, before anything restarts.** An invalid field or pepper keyring **raises no
+alert**: the running replicas keep the last good one, and the next pod that starts fails. `auth1 config
+check` checks the whole configuration with its key files, and changes nothing. Run it as the
+[Job](#run-an-operator-command), whose new pod mounts what the cluster has now:
+
+```bash
+operator_job config check --config=/config/config.yaml
+```
+
+If it fails, put the last good version back at once. With `kubectl exec` the same command reads the files
+that the old pod has mounted, which are the **old** ones for up to 2 minutes, and says `configuration OK`
+of them.
+
+Then see that the replicas have read a new keyring:
 
 ```bash
 kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m --tail=-1 | grep -E 'keyring (reloaded|reload failed|changed|invalid)'
 ```
 
-`auth1 config check` checks the whole configuration with its key files, and changes nothing:
-
-```bash
-kubectl exec deployment/auth1 -c auth1 -- /auth1 config check --config /config/config.yaml
-```
+For the field and pepper keyrings, `"msg":"keyring reload failed"` is written **once for each bad file**,
+not again while it stays bad. A search of the last hour misses a file that broke yesterday: search without
+`--since`, or run `config check`. `"msg":"keyring reloaded"` shows the ids and states it read, as in
+`keyring(decrypt 1, active 2)`.
 
 ## Stop and start every replica
 

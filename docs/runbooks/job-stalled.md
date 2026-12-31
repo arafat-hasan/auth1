@@ -55,8 +55,12 @@ The name ends in the year and month. **If this month's is missing, requests fail
 
    ```text
    SET default_transaction_read_only = off;
+   SET lock_timeout = '2s';
    SELECT auth_audit_create_partitions(2);
    ```
+
+   **Do not leave out the `lock_timeout`.** Without it the command waits behind any transaction that reads the
+   audit log, and every request that writes an audit row waits behind the command.
 
    It returns how many it created, and can be run again. `lock timeout` means that a transaction holds the
    table: wait a moment and repeat it, or find that transaction (step 3).

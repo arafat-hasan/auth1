@@ -11,7 +11,7 @@ codes to numbers that earn them a share.
 `Auth1SMSBudgetLow`: less than 10% of this hour is left. `Auth1SMSBudgetExhausted`: nothing is, and until
 the hour ends:
 
-- a request that needs a text message answers `503` with `Retry-After`: registration with a phone, sign-in by SMS code, a phone change;
+- a request that needs a text message answers `503` with `Retry-After`: registration or an accepted invitation with a phone, sign-in by SMS code, a phone change, a password reset that asks for an SMS code;
 - a security notice by SMS is skipped, and the audit log says so;
 - everything by email, password sign-in and TOTP work as before.
 
@@ -53,7 +53,7 @@ SELECT action, client_id, set_masklen(ip, CASE family(ip) WHEN 4 THEN 24 ELSE 48
 FROM auth_audit
 WHERE at > now() - interval '1 hour'
   AND action IN ('registration.start', 'registration.resend', 'registration.resume_request',
-                 'sign_in.otp_request', 'phone_change.start', 'phone_change.resend', 'password_reset.start')
+                 'invitation.accept', 'sign_in.otp_request', 'phone_change.start', 'phone_change.resend', 'password_reset.start')
 GROUP BY 1, 2, 3
 ORDER BY count(*) DESC
 LIMIT 20;
@@ -87,6 +87,8 @@ The numbers themselves are encrypted. The SMS provider's report has their countr
 2. Check that Redis is up: without it the per-IP limits do not apply. See [Redis down](redis-down.md).
 3. If a country is abused, take its calling code out of `identifiers.phone.calling_codes` and restart.
    **Disruptive:** nobody can register or sign in with a number of that country until it is back.
+   If it is the **only** code and phones are `required` or used for `sign_in`, auth1 refuses the empty list
+   and the new pods do not start: use step 4 instead.
 4. If the attack goes on, set `rate_limits.sms_budget_per_hour` to 1 and restart. **Disruptive:** that
    stops text messages for everybody. 0 is refused while an SMS method is configured.
 5. Ask the SMS provider to block the destinations, and for a report of the hour.

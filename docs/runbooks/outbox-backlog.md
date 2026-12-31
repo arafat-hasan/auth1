@@ -6,6 +6,7 @@ Alerts: `Auth1DeliveryOutboxAge`, `Auth1EventOutboxAge`, `Auth1OutboxParked`.
 
 auth1 writes every message (codes, links, notices) and every event to the table `outbox` in the same
 transaction as the change, and a relay on each replica sends them. Nothing is lost while a row waits.
+**A message does not wait for ever:** after `outbox.max_attempts` (20) failures, about an hour, it is parked.
 
 | Alert | Meaning | Impact |
 |---|---|---|
@@ -55,13 +56,17 @@ Go by `last_error`:
 
 | `last_error` | Cause | Do |
 |---|---|---|
-| `notification: service answered 5…`, `notification: timed out`, `notification: dns lookup failed`, another network failure | The notification service is down or not reachable at `delivery.notification.request_url` | Tell its owner. Nothing to do in auth1: it retries, at first after 1 s and later every 5 minutes |
+| `notification: service answered 5…`, `notification: timed out`, `notification: dns lookup failed`, another network failure | The notification service is down or not reachable at `delivery.notification.request_url` | Tell its owner. auth1 retries by itself, at first after 1 s and later every 5 minutes, for **about an hour**; then see below |
 | `notification: service answered 429` | It is overloaded | The same |
-| `smtp: …`, `sms: …` (the `direct` adapter) | The mail server or SMS gateway | Tell its owner; check its address, credentials and certificate |
+| `smtp: …`, `sms: …` (the `direct` adapter) | The mail server or SMS gateway is down, busy or not reachable | Tell its owner; check its address and certificate. Refused credentials do not wait: they [park](#rows-are-parked-auth1outboxparked) |
 | Empty, with few or no `attempts` | The relay does not run or does not keep up | Look for `"msg":"claim deliveries"` in the logs, which names the database's error. Then restart: `kubectl rollout restart deployment/auth1` |
 
-When the service is back, waiting rows go out at their next retry, at most 5 minutes later. You cannot
+When the service is back, waiting rows go out at their next retry, about 5 minutes later at most. You cannot
 speed that up, and need not: codes that have expired by then are dropped, and people ask for a new one.
+
+**If it was away for about an hour or more,** the older messages are parked and **do not go out by
+themselves**, and this alert clears although they were not sent. Among them can be invitations, links and
+security notices that are still good. [List them and retry each](#rows-are-parked-auth1outboxparked).
 
 ### Events wait (`Auth1EventOutboxAge`)
 
@@ -95,6 +100,9 @@ speed that up, and need not: codes that have expired by then are dropped, and pe
    | `parked: attempts exhausted: …` | It failed `outbox.max_attempts` times (20) for the reason that follows | Correct that, then retry |
    | `notification: service answered 4…` | The notification service refuses the request: an unknown message type, or auth1's identity | Ask its owner which. Then retry |
    | `direct: no template`, `direct: template failed`, `direct: no transport for the channel` | The `direct` adapter's templates or transports | Correct `delivery.direct`, restart, then retry |
+   | `smtp: … refused (5…)` | The mail server refuses for good. `auth`: the user name or password; `mail`: the sender; `rcpt`: that recipient | For `auth` and `mail`, correct `delivery.direct` or its password file, restart, then retry. For `rcpt`, a retry fails too, unless the server's owner changes something |
+   | `sms: gateway answered 4…` | The SMS gateway refuses: usually the token (401, 403), else the sender or the number | Correct `delivery.direct` or its token file, restart, then retry |
+   | Another text on a message | See the text | Correct what it names, or escalate to the auth1 owner with the row's id and type |
    | Another text on an event | The broker refuses it, or the event cannot be published | Escalate to the auth1 owner, with the row's id and type |
 
 3. Send a row again, one command for each:

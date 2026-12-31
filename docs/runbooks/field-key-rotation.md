@@ -27,17 +27,18 @@ kubectl get secret auth1-fields -o json | jq -r '.data["keyring.yaml"] | @base64
 Exactly one key is `active`. Note its id and choose the next: a number from 1 to 65535 that was
 **never used before**, in the backups either.
 
-An invalid field keyring raises no alert. Look for `"msg":"keyring reload failed"` with the field
-keyring's `file` before you start, and correct that first:
+An invalid field keyring raises no alert, and the replicas log it only once. Check the one in the cluster
+before you start, with the [Job](README.md#run-an-operator-command), and correct what it finds first:
 
 ```bash
-kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=1h --tail=-1 | grep 'keyring reload failed'
+operator_job config check --config=/config/config.yaml
 ```
 
 ## Act
 
 The steps change the Secret `auth1-fields` ([how](README.md#change-a-secret-or-the-configuration)).
-It also holds `bidx.key`: **leave that file as it is.** The example goes from key 1 to key 2.
+It also holds `bidx.key`: **leave that file as it is.** If the Secret leaked, `bidx.key` leaked with it, and
+changing it is an operation of its own ([Signing-key compromise](signing-key-compromise.md#act), step 9). The example goes from key 1 to key 2.
 
 1. Make the key, 32 random bytes in base64:
 
@@ -59,17 +60,24 @@ It also holds `bidx.key`: **leave that file as it is.** The example goes from ke
        state: decrypt
    ```
 
-4. Wait until **every** replica has logged `"msg":"keyring reloaded"` with the field keyring's `file`
-   (`/secrets/fields/keyring.yaml`; the pepper keyring logs the same message with its own):
+4. Run `config check` as in [Confirm](#confirm). Then wait until **every** replica has logged that it read
+   key 2 as `decrypt` (put your own id in the pattern):
 
    ```bash
-   kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m --tail=-1 | grep '"msg":"keyring reloaded"' | grep fields
+   kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m --tail=-1 | grep '"msg":"keyring reloaded"' | grep fields | grep 'decrypt 2[,)]'
    ```
 
    Compare the pod names with `kubectl get pods -l app.kubernetes.io/component=server`. A pod that
    started after the change read the new file at its start and logs nothing.
-5. Swap the states in one change: the new key `active`, the old one `decrypt`. Wait for every replica
-   again, as in step 4.
+5. Swap the states in one change: the new key `active`, the old one `decrypt`. Run `config check`, and wait
+   until every replica has logged the **new** state. The lines of step 4 are still there, so look for `active 2`:
+
+   ```bash
+   kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=10m --tail=-1 | grep '"msg":"keyring reloaded"' | grep fields | grep 'active 2[,)]'
+   ```
+
+   Do not go on before every pod is there: one that still writes with the old key can do so after step 7
+   has said 0.
 6. Re-encrypt. It runs beside traffic, locks nobody out and can be stopped and run again.
 
    ```bash
@@ -82,7 +90,7 @@ It also holds `bidx.key`: **leave that file as it is.** The example goes from ke
    | It says | Do |
    |---|---|
    | `the field keyring this command reads has another active key` | The new keyring has not reached that pod. Wait, and repeat step 6 |
-   | `INCOMPLETE, keep the old key: …` and `values are still under another key` | A replica still writes with the old key. Repeat step 4's check, then step 6 |
+   | `INCOMPLETE, keep the old key: …` and `values are still under another key` | A replica still writes with the old key. Repeat step 5's check, then step 6 |
    | `INCOMPLETE, keep the old key: …` and `… could not be opened` | Values are under a key that is not in the keyring. **Do not remove any key.** Find the key of that time and add it as `decrypt`; else escalate |
 
 8. **Disruptive if done early.** Only after step 7 said 0: remove the old key from the keyring. Keep the

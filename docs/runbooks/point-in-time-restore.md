@@ -11,7 +11,9 @@ The database goes back to a moment T. Everything after T is gone, and some of it
 |---|---|---|
 | Sessions | Revoked sessions live again, and newer ones are unknown | 11 |
 | Passwords, TOTP factors, recovery codes | **Old passwords and used recovery codes work again** | 11, 14 |
-| Suspended, banned, closed and erased accounts, removed roles | **Access that was taken away is back**, and so is erased personal data | 13 |
+| Email addresses and phone numbers | **An address its owner gave up works again:** whoever holds it can reset the password or sign in by code. Signing everybody out does not prevent that | 13 |
+| Statuses, closures, erasures and roles | **Access that was taken away is back**, and so is erased personal data. Access that was given is gone | 13 |
+| Links and flows under way at T | A link that was used or cancelled after T works again until it expires: an email change up to 24 h after it began, an invitation 72 h, a password reset 30 min | 3, 13 |
 | Values under an old field key | Cannot be read without that key | 6, 9 |
 | Indexes under an old blind-index key | No account is found, and one address can be registered twice | 10 |
 | Published signing keys | A key added since T waits again: nobody can sign in meanwhile | 8 |
@@ -63,6 +65,32 @@ Do the steps in order. Set the times of the example to yours.
    WHERE at > timestamptz '2026-12-31 11:00:00+00' AND actor_kind = 'account'
    GROUP BY 1, 2
    ORDER BY 3 DESC;
+   ```
+
+   Whose sign-in changed. These are the people whom step 13 protects:
+
+   ```sql
+   -- role: auth1_app
+   SELECT account_id, action, min(at) AS first, max(at) AS last
+   FROM auth_audit
+   WHERE at > timestamptz '2026-12-31 11:00:00+00' AND outcome = 'success' AND account_id IS NOT NULL
+     AND action IN ('email_change.confirm', 'phone_change.verify', 'password.change', 'password_reset.complete',
+                    'mfa.enrol', 'mfa.replace', 'mfa.remove', 'mfa.recovery_codes')
+   GROUP BY 1, 2
+   ORDER BY 1, 3;
+   ```
+
+   Which links would work again, because they were used or cancelled after T and have not expired:
+
+   ```sql
+   -- role: auth1_app
+   SELECT account_id, kind, close_reason, coalesce(completed_at, cancelled_at) AS closed, expires_at
+   FROM flows
+   WHERE kind IN ('email_change', 'password_reset', 'invitation')
+     AND created_at <= timestamptz '2026-12-31 11:00:00+00'
+     AND coalesce(completed_at, cancelled_at) > timestamptz '2026-12-31 11:00:00+00'
+     AND expires_at > now()
+   ORDER BY expires_at;
    ```
 
    If it cannot be read, use the operators' own record and those of the services that call auth1.
@@ -155,22 +183,36 @@ Do the steps in order. Set the times of the example to yours.
     ```
 
 12. [Start the replicas](README.md#stop-and-start-every-replica). If you can, keep the public route closed at
-    the ingress until step 13 is done: until then a banned person can sign in.
+    the ingress until step 13 is done: until then a banned person can sign in, and whoever holds an old
+    address can take its account.
 13. Repeat what step 3 listed, in this order, through the service API as the services do it. An account id
     that auth1 no longer knows was registered after T: leave it out.
-    1. statuses (`account.set_status`: suspended and banned) and removed roles (`account.set_roles`);
-    2. closed accounts (`account.close`), and then **every erasure** (`accounts.erase`). An account must be
+    1. statuses (`account.set_status`): for each account the **last** one, `to` in `details`, `active` included;
+       else a person who was reinstated stays suspended;
+    2. roles (`account.set_roles`): `added` and `removed` in `details`. **The request replaces the whole set**, so
+       read the account's roles from the directory first, apply the differences in order, and send the result;
+    3. closed accounts (`account.close`), and then **every erasure** (`accounts.erase`). An account must be
        closed before it is erased. **Irreversible:** check each id twice.
 
        ```bash
        kubectl exec deployment/auth1 -c auth1 -- /auth1 accounts erase <account id> --confirm <account id> --config /config/config.yaml --actor "$OPERATOR"
        ```
 
-    3. MFA resets, invitations, and changes of address by support: ask support, since the person may have
+    4. suspend, with `revoke_sessions`, each account of the third query that changed its **email or phone**, and each
+       with an `email_change` in the fourth. If T was chosen because of an attack, Security may add the
+       others of the third query. Then support finds out who the person is and, for each: sets the status back to
+       what step 1 gave, changes the email to the right one (only an active account's can be changed), and has the
+       person **reset the password through the new address**. The last part matters: a suspended account's
+       password can still be reset through the old one. auth1 has no change of a phone by support: the
+       person changes it, signed in;
+    5. an `invitation` of the fourth query with a `close_reason` was withdrawn or closed: close its account, or the
+       link can be accepted until `expires_at`. One without was accepted: the person can accept it again;
+    6. MFA resets, invitations, and changes of address by support: ask support, since the person may have
        to take part.
-14. People who changed a password, or turned on MFA, after T have the old state again. If T was chosen
-    because of an attack, Security decides whether those people must reset their passwords: the counts of
-    step 3 say how many there are.
+14. People who changed a password, or turned on or replaced MFA, after T have the old state again: **a
+    password or device that they replaced because it was stolen works again**. Whatever the reason for the restore,
+    tell each account of the third query of step 3 to change its password and check its MFA. If the
+    restore answers an attack, Security decides whether they are suspended until then.
 15. Tell the owners of the services that consume events: account versions went back, so a consumer that
     drops an event with a version it has already seen **ignores real changes**. They must read all accounts
     again from the directory (`listAccounts`, scope `directory:read`) and take its versions as they are, also

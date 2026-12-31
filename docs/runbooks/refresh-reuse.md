@@ -11,7 +11,7 @@ from the owner. So it **revokes the whole session**, and the person must sign in
 A few a day are normal. The alert fires when the last hour has at least 5 and more than 3 times the
 usual. The causes, most likely first:
 
-- a client application with a bug: it refreshes twice at once, or keeps an old token after a crash. A new release is the usual start;
+- a client application with a bug: it keeps an old token after a crash, or two parts of it each keep their own copy. Two refreshes at once are not enough: within the window both are answered. A new release is the usual start;
 - a network that loses answers, so that clients retry with the old token late;
 - **stolen refresh tokens**.
 
@@ -37,7 +37,7 @@ ORDER BY 1 DESC, 3 DESC;
 ```
 
 Did the token come from another place than the sign-in? For each reuse of the last hour, the address
-that presented the old token and the address of the sign-in:
+that presented the old token and the address of the sign-in that began the same session:
 
 ```sql
 -- role: auth1_app
@@ -45,13 +45,16 @@ SELECT r.at, r.client_id, r.account_id, r.ip AS reused_from, i.ip AS signed_in_f
 FROM auth_audit r
 LEFT JOIN LATERAL (
     SELECT ip FROM auth_audit s
-    WHERE s.action = 'sign_in' AND s.account_id = r.account_id AND s.client_id = r.client_id AND s.at < r.at
-    ORDER BY s.at DESC LIMIT 1
+    WHERE s.action = 'sign_in' AND s.account_id = r.account_id
+      AND s.details->>'session_id' = r.details->>'session_id'
+    LIMIT 1
 ) i ON true
 WHERE r.action = 'refresh_reuse' AND r.at > now() - interval '1 hour'
 ORDER BY r.at DESC
 LIMIT 50;
 ```
+
+`signed_in_from` is empty when `retention.audit_client_details` has cleared the address.
 
 **A client bug looks like:** one client, many accounts, the same address in both columns, a start at a
 release. **Theft looks like:** few addresses or one network in `reused_from` for many accounts, far from
