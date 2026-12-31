@@ -153,7 +153,12 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	warnResolverCallers(logger, cfg)
 	otel.SetTextMapPropagator(tel.Propagator())
 
-	keys, problems := loadCryptoKeys(cfg, logger, nil)
+	metrics := telemetry.NewMetrics(tel.MeterProvider())
+	keyringInvalid, err := metrics.Gauge("auth1_keyring_invalid")
+	if err != nil {
+		return err
+	}
+	keys, problems := loadCryptoKeys(cfg, logger, keyringInvalid)
 	if len(problems) > 0 {
 		return printProblems(cmd.ErrOrStderr(), problems)
 	}
@@ -195,7 +200,6 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 		}
 	}()
 
-	metrics := telemetry.NewMetrics(tel.MeterProvider())
 	duration, err := metrics.Histogram("http.server.request.duration")
 	if err != nil {
 		return err

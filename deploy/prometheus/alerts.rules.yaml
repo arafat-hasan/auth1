@@ -72,6 +72,19 @@ groups:
         annotations:
           summary: "The signing keyring file is invalid; the last valid one is in use"
           runbook: docs/runbooks/signing-key-rotation.md
+      # Nothing fails yet, but a replica that restarts does not start.
+      - alert: Auth1FieldKeyringInvalid
+        expr: max(auth1_keyring_invalid{keyring="fields"}) == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "The field keyring file is invalid; the last valid one is in use"
+          runbook: docs/runbooks/field-key-rotation.md
+      - alert: Auth1PepperKeyringInvalid
+        expr: max(auth1_keyring_invalid{keyring="pepper"}) == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "The pepper keyring file is invalid; the last valid one is in use"
+          runbook: docs/runbooks/pepper-rotation.md
       - alert: Auth1NoSigningKey
         expr: min(auth1_dependency_up{dependency="keyring"}) == 0
         for: 1m

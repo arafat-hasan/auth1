@@ -1,6 +1,7 @@
 # Field-key rotation
 
-A planned operation; no alert starts it. It needs no downtime.
+Alert: `Auth1FieldKeyringInvalid`. A rotation is a planned operation, which no alert starts. It needs no
+downtime.
 
 ## What it means
 
@@ -16,7 +17,17 @@ is lost. So:
 - the old key goes only after a run that **succeeds and reports 0**;
 - the old key is then kept outside the keyring for as long as a backup from before may be restored.
 
+`Auth1FieldKeyringInvalid` means that a replica could not read the keyring file, or found it invalid. Nothing
+fails yet: the running replicas keep the last good keyring. But a change that was made is **not in use**, and a
+replica that restarts **does not start**.
+
 ## Confirm
+
+Which replicas cannot use the file:
+
+```promql
+max by (instance) (auth1_keyring_invalid{keyring="fields"}) == 1
+```
 
 The keyring in the cluster, without the keys:
 
@@ -27,14 +38,33 @@ kubectl get secret auth1-fields -o json | jq -r '.data["keyring.yaml"] | @base64
 Exactly one key is `active`. Note its id and choose the next: a number from 1 to 65535 that was
 **never used before**, in the backups either.
 
-An invalid field keyring raises no alert, and the replicas log it only once. Check the one in the cluster
-before you start, with the [Job](README.md#run-an-operator-command), and correct what it finds first:
+Check the keyring in the cluster before you start a rotation, with the
+[Job](README.md#run-an-operator-command), and correct what it finds first:
 
 ```bash
 operator_job config check --config=/config/config.yaml
 ```
 
 ## Act
+
+### `Auth1FieldKeyringInvalid`
+
+1. Do not restart any replica: a new one would not start.
+2. Find what is wrong. The [Job](README.md#run-an-operator-command) names the file and the fault, and
+   `"msg":"keyring reload failed"` in the logs has the same `error`, written once for each bad file:
+
+   ```bash
+   operator_job config check --config=/config/config.yaml
+   ```
+
+3. Correct it, or put the last good keyring back, in the Secret `auth1-fields`
+   ([how](README.md#change-a-secret-or-the-configuration)). The usual causes: not exactly one `active` key;
+   a state other than `active` and `decrypt`; an id used twice; a key that is not 32 bytes in base64.
+   Do not drop a key to make the file valid: values may still need it.
+4. The replicas read it again by themselves, within 2 to 3 minutes, and the alert ends. If a rotation was
+   under way, the step that changed the file has **not** happened: repeat it.
+
+### Rotate the key
 
 The steps change the Secret `auth1-fields` ([how](README.md#change-a-secret-or-the-configuration)).
 It also holds `bidx.key`: **leave that file as it is.** If the Secret leaked, `bidx.key` leaked with it, and
@@ -104,7 +134,8 @@ Tell Security.
 ## Verify
 
 - A run of step 6 after step 8 still says `moved 0 values`.
-- No line since the change has `"msg":"keyring reload failed"`.
+- `Auth1FieldKeyringInvalid` does not fire: `max(auth1_keyring_invalid{keyring="fields"})` is 0, 3 minutes after the
+  last change.
 - No request fails for want of a key: `sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))`
   is where it was.
 - The runs are in the audit log:
