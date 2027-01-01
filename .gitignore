@@ -276,3 +276,8 @@ redis_insight_data/
 # Temporary files
 tmp/
 temp/ 
+
+# Claude Code: personal settings and notes, and worktrees
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
