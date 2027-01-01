@@ -25,7 +25,8 @@ the pods run what you checked. Each release's notes have the digest, and the com
 image: ghcr.io/arafat-hasan/auth1@sha256:<the digest in the release's notes>
 ```
 
-A copy made with every platform (`skopeo copy --all --preserve-digests`) keeps the digest.
+It is for `linux/amd64` nodes: for others, build it with `make image`. A copy made with
+`skopeo copy --preserve-digests` keeps the digest.
 
 ## Order
 

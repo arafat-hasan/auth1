@@ -27,14 +27,14 @@ cat <<NOTES
 $image@$digest
 \`\`\`
 
-Deploy it by this digest, which the tag \`${tag#v}\` also names. To check that this repository's release workflow
+It is for \`linux/amd64\`. On an arm64 machine, build auth1 from source with \`make image\`. Deploy it by this digest, which the tag \`${tag#v}\` also names. To check that this repository's release workflow
 built it from this tag:
 
 \`\`\`bash
 gh attestation verify oci://$image@$digest --repo $repository --signer-workflow $repository/.github/workflows/release.yml --source-ref refs/tags/$tag
 \`\`\`
 
-The bills of materials below (SPDX) are attested too: add \`--predicate-type https://spdx.dev/Document/v2.3\`. To
+The bill of materials below (SPDX) is attested too: add \`--predicate-type https://spdx.dev/Document/v2.3\`. To
 build the image again and compare the digest, run \`scripts/release-image.sh\` at the tag:
 
 \`\`\`bash

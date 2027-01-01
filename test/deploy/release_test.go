@@ -194,6 +194,22 @@ func TestReleaseNotes(t *testing.T) {
 	}
 }
 
+// TestImageBuildsAnywhere: a release is for linux/amd64 alone, which only release-image.sh may say, so that
+// "make image" and the local stack go on building for the machine they run on (TDD-08 §8).
+func TestImageBuildsAnywhere(t *testing.T) {
+	t.Parallel()
+	named := regexp.MustCompile(`(?i)amd64|arm64|x86_64|aarch64|platform:|--platform=linux`)
+	for _, file := range []string{"Dockerfile", "Makefile", "deploy/compose/compose.yaml"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, file)) //nolint:gosec // a file here
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := named.Find(data); found != nil {
+			t.Errorf("%s names a platform: %s", file, found)
+		}
+	}
+}
+
 type workflow struct {
 	On          map[string]yaml.Node
 	Permissions map[string]string

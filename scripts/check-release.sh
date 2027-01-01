@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Does with an image what a release does (TDD-08 §8, §10), but for the real registry: builds it twice, each time
 # with a builder of its own and no cache, and compares the digests; checks it as check-image.sh does; writes the
-# bills of materials; and pushes it to a registry of its own, which it removes.
+# bill of materials; and pushes it to a registry of its own, which it removes.
 #
 #   scripts/check-release.sh <version> <commit>
 set -euo pipefail
@@ -35,15 +35,16 @@ fi
 ok "two builds of $commit are $first"
 
 ./scripts/release-archive.sh load "$work/first.tar" "$name:check"
+platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$name:check")
+[ "$platform" = linux/amd64 ] || fail "the image is for $platform, want linux/amd64"
+ok "is for $platform"
 ./scripts/check-image.sh "$name:check" "$version" "$commit"
 
-./scripts/release-archive.sh sbom "$work/first.tar" "$work/sbom"
-for sbom in "$work"/sbom/*.json; do
-  # One of auth1's own modules, so that an empty list does not pass.
-  jq -e '.spdxVersion == "SPDX-2.3" and any(.packages[]; .name == "github.com/go-chi/chi/v5")' "$sbom" >/dev/null ||
-    fail "$(basename "$sbom") does not list auth1's modules"
-  ok "$(basename "$sbom") lists $(jq '.packages | length' "$sbom") packages"
-done
+./scripts/release-archive.sh sbom "$work/first.tar" "$work/sbom.spdx.json"
+# One of auth1's own modules, so that an empty list does not pass.
+jq -e '.spdxVersion == "SPDX-2.3" and any(.packages[]; .name == "github.com/go-chi/chi/v5")' \
+  "$work/sbom.spdx.json" >/dev/null || fail "the bill of materials does not list auth1's modules"
+ok "the bill of materials lists $(jq '.packages | length' "$work/sbom.spdx.json") packages"
 
 registry=registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
 docker network create "$name" >/dev/null
@@ -56,10 +57,10 @@ ok "pushed as $first, and again"
 
 # Another image under the same tag, and one that is not what was checked.
 (cd "$work" && mkdir other && tar -xf first.tar -C other &&
-  jq --arg platform amd64 '.manifests |= map(select(.platform.architecture == $platform))' \
-    "other/blobs/sha256/${first#sha256:}" >index && other=$(shasum -a 256 index | cut -d' ' -f1) &&
-  rm "other/blobs/sha256/${first#sha256:}" && cp index "other/blobs/sha256/$other" &&
-  jq --arg digest "sha256:$other" --argjson size "$(wc -c <index)" \
+  jq '.annotations.other = "true"' "other/blobs/sha256/${first#sha256:}" >manifest &&
+  other=$(shasum -a 256 manifest | cut -d' ' -f1) &&
+  rm "other/blobs/sha256/${first#sha256:}" && cp manifest "other/blobs/sha256/$other" &&
+  jq --arg digest "sha256:$other" --argjson size "$(wc -c <manifest)" \
     '.manifests[0].digest = $digest | .manifests[0].size = $size' other/index.json >index.json &&
   mv index.json other/index.json && tar -cf other.tar -C other blobs index.json oci-layout && echo "sha256:$other" >other.digest)
 other=$(cat "$work/other.digest")

@@ -2,9 +2,9 @@
 # Handles the archive that scripts/release-image.sh writes (TDD-08 §10), with tools pinned by digest:
 #
 #   scripts/release-archive.sh digest <archive.tar>                        prints the image's digest
-#   scripts/release-archive.sh load <archive.tar> <name>                   loads it, for this machine's platform
-#   scripts/release-archive.sh sbom <archive.tar> <directory>              writes a bill of materials per platform
-#   scripts/release-archive.sh push <archive.tar> <digest> <name:tag>      pushes it, every platform
+#   scripts/release-archive.sh load <archive.tar> <name>                   loads it into docker
+#   scripts/release-archive.sh sbom <archive.tar> <file.spdx.json>         writes its bill of materials
+#   scripts/release-archive.sh push <archive.tar> <digest> <name:tag>      pushes it
 #
 # push takes the login that docker has, and refuses an archive that is not the image of that digest, and a tag
 # that names another image already. A test sets INSECURE_REGISTRY=1, for a registry without TLS, and SKOPEO_NETWORK.
@@ -40,15 +40,9 @@ load)
   docker load --quiet --input "$work/docker.tar" >&2
   ;;
 sbom)
-  mkdir -p "${3:?directory}"
-  directory=$(cd "$3" && pwd)
-  index=$(digest)
-  platforms=$(tar -xOf "$archive" "blobs/sha256/${index#sha256:}" | jq -er '.manifests[].platform | "\(.os)/\(.architecture)"')
-  for platform in $platforms; do
-    docker run --rm --network none --env SYFT_CHECK_FOR_APP_UPDATE=false --volume "$archive:/image.tar:ro" \
-      "$syft" scan oci-archive:/image.tar --platform "$platform" --source-name auth1 --output spdx-json --quiet \
-      >"$directory/sbom-${platform//\//-}.spdx.json"
-  done
+  docker run --rm --network none --env SYFT_CHECK_FOR_APP_UPDATE=false --volume "$archive:/image.tar:ro" \
+    "$syft" scan oci-archive:/image.tar --platform linux/amd64 --source-name auth1 --output spdx-json --quiet \
+    >"${3:?file}"
   ;;
 push)
   want=${3:?digest} to=${4:?name:tag}
@@ -66,7 +60,7 @@ push)
   # Git tag does not move, so a second run builds the same image.
   before=$(published 2>/dev/null) || before=
   [ -z "$before" ] || [ "$before" = "$want" ] || fail "$to is $before already"
-  run_skopeo copy --quiet --all --preserve-digests --authfile /work/auth.json "--dest-tls-verify=$secure" \
+  run_skopeo copy --quiet --preserve-digests --authfile /work/auth.json "--dest-tls-verify=$secure" \
     oci-archive:/image.tar "docker://$to" >&2
   after=$(published)
   [ "$after" = "$want" ] || fail "$to is $after after the push, not $want"

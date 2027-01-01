@@ -565,10 +565,11 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
   directories: a file mounted alone (`subPath`) never changes, so a rotated keyring would not arrive.
 - **Reproducible:** the same commit, version, base images and BuildKit give the same image, byte for byte. So
   anyone can build a release again and compare its digest with the published one. `scripts/release-image.sh`
-  is that build: an index of `linux/amd64` and `linux/arm64`, every time in it the commit's
+  is that build, on a machine of any architecture: for `linux/amd64` alone, every time in it the commit's
   (`SOURCE_DATE_EPOCH`, `rewrite-timestamp`), the commit stamped by its full id, and BuildKit pinned by digest.
-  The bills of materials and the provenance (§10.2) are attached beside the image and are no part of it. An
-  image of `make image` holds the same binary, and has a digest of its own.
+  The bill of materials and the provenance (§10.2) are attached beside the image and are no part of it. An
+  image of `make image` has a digest of its own, and is for the processor of the machine that builds it: developers
+  on arm64 run auth1 and the local stack natively. So the `Dockerfile` and the stack name no architecture.
 
 ## 9. Testing
 
@@ -677,11 +678,10 @@ after `vX.Y.Z-rc.N` on the same commit has rehearsed it. `.github/workflows/rele
 1. `scripts/release-check.sh` refuses a tag of another form, a commit that is not on `master` or whose CI run
    there did not pass, and a version without an entry in `CHANGELOG.md`.
 2. The e2e suite and the ZAP scan run at the tag.
-3. The image is built twice, on an amd64 and on an arm64 machine, and the digests must be equal (§8).
-4. That image is checked as `make check-image` does, on both architectures, and a bill of materials (SPDX)
-   is written for each.
+3. The image is built twice, for `linux/amd64`, on an amd64 and on an arm64 machine, and the digests must be equal (§8).
+4. That image is checked as `make check-image` does, and its bill of materials (SPDX) is written.
 5. Only then does one job publish. It pushes the archive whose digest was checked, as
-   `ghcr.io/<owner>/auth1:X.Y.Z`; attests the provenance and the bills of materials to that digest; and writes the
+   `ghcr.io/<owner>/auth1:X.Y.Z`; attests the provenance and the bill of materials to that digest; and writes the
    GitHub release from the version's entry, with links to the SDD, the TDDs and the contracts at the tag.
 
 - **Rights.** Every job but the last can only read. Every action in a release is pinned by its commit, and every

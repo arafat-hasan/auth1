@@ -1,6 +1,6 @@
 name: Release
 
-# A tag vX.Y.Z or vX.Y.Z-rc.N becomes an image, its bills of materials and provenance, and a GitHub release
+# A tag vX.Y.Z or vX.Y.Z-rc.N becomes an image, its bill of materials and provenance, and a GitHub release
 # (TDD-08 §10). Every job before "publish" can only read. What it does to the image is in scripts/, where
 # "make check-release" and test/deploy test it without a tag.
 on:
@@ -48,7 +48,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/zap.yml
 
-  # Two builds on machines of different architectures, which must give the same image.
+  # Two builds of the image for linux/amd64, on machines of different architectures, which must be the same.
   build:
     needs: [check]
     runs-on: ubuntu-latest
@@ -94,13 +94,10 @@ jobs:
           digest=$(./scripts/release-image.sh "$GITHUB_REF_NAME" "$COMMIT" release/image.tar)
           echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
 
-  # The image that will be published, on each platform that it is for.
+  # The image that will be published.
   image:
     needs: [check, build, rebuild]
-    strategy:
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -140,12 +137,12 @@ jobs:
         with:
           name: image
           path: release
-      - name: Bills of materials
-        run: ./scripts/release-archive.sh sbom release/image.tar sbom
+      - name: Bill of materials
+        run: ./scripts/release-archive.sh sbom release/image.tar sbom.spdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
-          path: sbom
+          path: sbom.spdx.json
           if-no-files-found: error
 
   publish:
@@ -171,7 +168,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sbom
-          path: sbom
       - name: Notes
         run: ./scripts/release-notes.sh "$GITHUB_REF_NAME" "$IMAGE" "$DIGEST" >notes.md
 
@@ -189,20 +185,12 @@ jobs:
           subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
           create-storage-record: false
-      - name: Bill of materials, linux/amd64
+      - name: Bill of materials
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
-          sbom-path: sbom/sbom-linux-amd64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-      - name: Bill of materials, linux/arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ env.DIGEST }}
-          sbom-path: sbom/sbom-linux-arm64.spdx.json
+          sbom-path: sbom.spdx.json
           push-to-registry: true
           create-storage-record: false
 
@@ -215,4 +203,4 @@ jobs:
           flags=()
           if [ "$PRERELEASE" = true ]; then flags=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "auth1 $VERSION" --notes-file notes.md "${flags[@]}" sbom/*.spdx.json
+            --title "auth1 $VERSION" --notes-file notes.md "${flags[@]}" sbom.spdx.json

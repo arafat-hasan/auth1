@@ -24,8 +24,8 @@ info:
     name: auth1 maintainers
     url: https://github.com/arafat-hasan/auth1
   license:
-    name: Proprietary
-    identifier: LicenseRef-Proprietary
+    name: Apache-2.0
+    identifier: Apache-2.0
 servers:
   - url: '{origin}{basePath}'
     description: A deployment

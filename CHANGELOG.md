@@ -61,8 +61,11 @@ carry your load, is open (SDD O-3): the only load tests so far ran on a laptop. 
 - Secrets mounted as files: [the inventory](docs/security/inventories.md) has each key and how long it may live.
 - A list of common passwords (`passwords.deny_list_file`). Without one auth1 starts, warns, and accepts them.
 
-The image is for `linux/amd64` and `linux/arm64`. It is distroless and runs as a non-root user, on a
+The published image is for `linux/amd64`. On another processor, such as a developer's arm64 laptop, `make image`
+and `make compose-up` build one for it from source. The image is distroless and runs as a non-root user, on a
 read-only root filesystem. [deploy/k8s](deploy/k8s/README.md) is where to start.
+
+auth1 is under the Apache License 2.0 ([LICENSE](LICENSE)).
 
 ### What it does not do
 
