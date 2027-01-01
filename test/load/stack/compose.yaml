@@ -1,0 +1,63 @@
+# The load test's additions to deploy/compose/compose.yaml (TDD-08 §9): auth1 under a pod's limits,
+# each part on CPUs of its own, and k6. "test/load run" sets the variables; an empty CPU set is every
+# CPU. Paths are relative to deploy/compose.
+services:
+  # As many as --scale says. Nothing is published: the command asks them inside the stack.
+  auth1:
+    command: [serve, --config, /etc/load/config.yaml]
+    environment:
+      AUTH1_PASSWORDS_ARGON2_MEMORY: ${LOAD_ARGON2_MEMORY:?}
+      AUTH1_PASSWORDS_ARGON2_ITERATIONS: ${LOAD_ARGON2_ITERATIONS:?}
+      AUTH1_PASSWORDS_ARGON2_MAX_CONCURRENT: ${LOAD_ARGON2_MAX_CONCURRENT:?}
+      AUTH1_DATABASE_MAX_CONNS: ${LOAD_MAX_CONNS:?}
+    volumes:
+      - ../../test/load/stack/config.yaml:/etc/load/config.yaml:ro
+    ports: !reset []
+    cpus: ${LOAD_AUTH1_CPUS:?}
+    cpuset: ${LOAD_AUTH1_CPUSET-}
+    mem_limit: ${LOAD_AUTH1_MEMORY:?}
+    memswap_limit: ${LOAD_AUTH1_MEMORY:?} # no swap, as in a pod
+
+  postgres:
+    # Room for the pools of several replicas; the rest as the image has it, fsync included.
+    command: [postgres, -c, max_connections=300]
+    ports: [127.0.0.1:0:5432]
+    cpuset: ${LOAD_INFRA_CPUSET-}
+
+  redis:
+    cpuset: ${LOAD_INFRA_CPUSET-}
+
+  rabbitmq:
+    cpuset: ${LOAD_INFRA_CPUSET-}
+
+  # Run once for each run of the load.
+  k6:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    profiles: [load]
+    cpuset: ${LOAD_K6_CPUSET-}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      K6_NO_USAGE_REPORT: "true"
+    volumes:
+      - ../../test/load/k6:/scripts:ro
+      - ${LOAD_DIR:?}/data:/data:ro
+      - ${LOAD_DIR:?}/results:/results
+
+  # Times single hashes (test/load hash): the command itself, built for Linux, in a container with a
+  # pod's limits and nothing beside it. The image is only what holds it.
+  hash:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    profiles: [load]
+    entrypoint: [/load]
+    cpus: ${LOAD_AUTH1_CPUS:?}
+    cpuset: ${LOAD_AUTH1_CPUSET-}
+    mem_limit: ${LOAD_AUTH1_MEMORY:?}
+    memswap_limit: ${LOAD_AUTH1_MEMORY:?}
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ${LOAD_DIR:?}/load:/load:ro
+      - ../../testdata/example/secrets/pepper:/secrets/pepper:ro

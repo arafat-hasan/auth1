@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/arafat-hasan/auth1/internal/adapters/postgres"
@@ -223,6 +225,83 @@ func TestOpenPoolExhausted(t *testing.T) {
 		if err := use(t.Context()); err != nil {
 			t.Errorf("%s with the pool free again: %v", name, err)
 		}
+	}
+}
+
+// TestOpenRecordsWait: every wait for a connection of the pool is recorded, of a statement and of a
+// transaction, and also the one that timed out, whose length says why the request failed. One that the
+// caller gave up is not.
+func TestOpenRecordsWait(t *testing.T) {
+	t.Parallel()
+	reader := sdkmetric.NewManualReader()
+	waits, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test").Float64Histogram("auth1_db_pool_wait_seconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// recorded returns how many waits there were since the start, and their sum in seconds.
+	recorded := func() (n uint64, seconds float64) {
+		t.Helper()
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(t.Context(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				for _, dp := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+					if dp.Attributes.Len() != 0 {
+						t.Errorf("a wait has the labels %v; want none", dp.Attributes)
+					}
+					n, seconds = n+dp.Count, seconds+dp.Sum
+				}
+			}
+		}
+		return n, seconds
+	}
+	cfg := dbConfig(dsnFile(t, pgtest.Empty(t)))
+	cfg.MaxConns, cfg.AcquireTimeout = 1, 10*time.Second
+	db, err := postgres.Open(cfg, config.EnvDevelopment, postgres.WithWait(waits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	const held = 300 * time.Millisecond
+	release := hold(t, db, 1)
+	if n, _ := recorded(); n != 1 {
+		t.Fatalf("%d waits after the first connection, want 1", n)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := db.ExecContext(ctx, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a caller that gave up: %v", err)
+	}
+	n, before := recorded()
+	if n != 1 {
+		t.Errorf("%d waits after a caller gave up, want still 1", n)
+	}
+	time.AfterFunc(held, release)
+	uow := postgres.NewUnitOfWork(db, cfg.AcquireTimeout, noop.NewTracerProvider())
+	if err := uow.Do(t.Context(), func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	n, after := recorded()
+	if n != 2 || after-before < held.Seconds()/2 {
+		t.Errorf("%d waits, the last of %.3f s; want 2, about %v", n, after-before, held)
+	}
+
+	cfg.AcquireTimeout = 200 * time.Millisecond
+	short, err := postgres.Open(cfg, config.EnvDevelopment, postgres.WithWait(waits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = short.Close() })
+	hold(t, short, 1)
+	n, before = recorded()
+	if _, err := short.ExecContext(t.Context(), "SELECT 1"); !errors.Is(err, app.ErrStoreUnavailable) {
+		t.Fatalf("with the pool exhausted: %v; want ErrStoreUnavailable", err)
+	}
+	if m, after := recorded(); m != n+1 || after-before < 0.15 {
+		t.Errorf("%d waits more, %.3f s; want the one that timed out after 0.2 s", m-n, after-before)
 	}
 }
 

@@ -3,7 +3,7 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.5 |
+| Version | 0.6 |
 | Date | 2027-01-01 |
 | SDD | [design.md](../design.md) 0.21: D-7, D-8, D-9, D-10, I-16 … I-19 |
 | Owner | Arafat Hasan |
@@ -43,8 +43,14 @@ A stored hash's parameters are bounded too: memory at most 1 GiB, iterations and
 most 16. A PHC string beyond them is refused as invalid before anything is allocated, so a corrupt
 row cannot exhaust memory, and the configuration may not exceed them (TDD-08 §3.1).
 
-The final values come from the load test (SDD O-3). Target: 100–250 ms per hash on the production
-CPU, with `max_concurrent × memory` within the pod's memory limit plus headroom.
+**These defaults are provisional.** They were chosen without a measurement on a production CPU. The
+final values come from the load test (SDD O-3), which is built (TDD-08 §9) but has not run on one.
+Target: 100–250 ms per hash on the production CPU, with `max_concurrent × memory` within the pod's
+memory limit plus headroom. They are never lowered below the floors, nor only to reach a latency.
+
+`make load-hash` times one hash by memory, iterations and hashes at once, under a pod's limits. The CPU
+must be of production's kind: `golang.org/x/crypto/argon2` has assembly for amd64 and none for arm64, so
+a laptop with an ARM processor says nothing about an amd64 server.
 
 ### 1.4 Verification
 

@@ -38,3 +38,25 @@ jobs:
           name: e2e-logs
           path: logs/e2e
           if-no-files-found: warn
+
+  # That the load test works (test/load), not how fast auth1 is: a shared runner proves no latency.
+  load-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Load scripts at a few requests a second
+        run: make load-smoke
+
+      # Figures, k6's output and auth1's log, of test data only.
+      - name: Results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-smoke
+          path: logs/load
+          if-no-files-found: warn

@@ -182,7 +182,11 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	// The pools connect on first use, so serve starts while PostgreSQL is down; /readyz reports it
 	// through a probe pool of its own, so busy request connections do not fail readiness. They
 	// close after the servers have shut down (deferred after telemetry, so they close first).
-	db, err := postgres.Open(cfg.Database, cfg.App.Environment)
+	poolWait, err := metrics.Histogram("auth1_db_pool_wait_seconds")
+	if err != nil {
+		return err
+	}
+	db, err := postgres.Open(cfg.Database, cfg.App.Environment, postgres.WithWait(poolWait))
 	if err != nil {
 		return err
 	}

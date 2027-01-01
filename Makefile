@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
-.PHONY: build test e2e zap lint vuln generate spec-lint spec-diff migrate \
+.PHONY: build test e2e zap load load-hash load-smoke lint vuln generate spec-lint spec-diff migrate \
 	image check-image check-compose check-k8s check-alerts compose-up compose-down
 
 build:
@@ -22,6 +22,19 @@ e2e:
 # The ZAP scan of the running stack (test/zap): ZAP_REPORT_DIR=<directory> keeps its reports.
 zap:
 	./scripts/zap.sh
+
+# The load test (test/load/README.md): a stack of its own with the limits of deploy/k8s, k6 at the target
+# rates of SDD §5, results in logs/load. LOAD_ARGS are its flags, as in make load LOAD_ARGS='-runs 3 -lose 1'.
+load:
+	go run ./test/load run $(LOAD_ARGS)
+
+# The time of one Argon2id hash by memory, iterations and hashes at once, under a pod's limits.
+load-hash:
+	go run ./test/load hash $(LOAD_ARGS)
+
+# The same scripts at a few requests a second: the answers are judged, no latency is.
+load-smoke:
+	go run ./test/load run -smoke $(LOAD_ARGS)
 
 lint:
 	go vet ./...
