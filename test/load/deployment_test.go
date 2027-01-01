@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/arafat-hasan/auth1/internal/config"
@@ -19,8 +20,13 @@ func TestReadDeployment(t *testing.T) {
 		t.Errorf("%d replicas of %v CPU, want the 2 of 2 that the targets are for", d.Replicas, d.CPUs)
 	}
 	a := d.Argon2
-	if want := (256*config.MiB + config.ByteSize(a.MaxConcurrent)*a.Memory) * 5 / 4; d.Memory != want {
-		t.Errorf("memory limit %s, want %s", d.Memory, want)
+	if d.Memory != 640*config.MiB || d.GoMemory != 512*config.MiB {
+		t.Errorf("memory limit %s, GOMEMLIMIT %s; not read", d.Memory, d.GoMemory)
+	}
+	// What other slots and hashes get must be by the rule that the manifest follows.
+	sized := d
+	if sized.size(); sized != d {
+		t.Errorf("TDD-08 §8 gives %s and %s, the manifest has %s and %s", sized.Memory, sized.GoMemory, d.Memory, d.GoMemory)
 	}
 	if a.Iterations < 2 || a.QueueTimeout <= 0 || d.MaxConns < 1 {
 		t.Errorf("argon2 %+v, max_conns %d: not read", a, d.MaxConns)
@@ -66,5 +72,29 @@ func TestQuantity(t *testing.T) {
 	}
 	if _, err := memoryQuantity("640M"); err == nil {
 		t.Error("memoryQuantity accepted a unit it does not know")
+	}
+}
+
+// TestMemoryLimits: other slots or hashes get the limits that TDD-08 §8 gives them, and a limit given by
+// hand counts.
+func TestMemoryLimits(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string][2]config.ByteSize{
+		"":                                     {640, 512},
+		"-max-concurrent 2":                    {512, 384},
+		"-memory 128MiB -max-concurrent 2":     {704, 512},
+		"-pod-memory 600MiB":                   {600, 472},
+		"-pod-memory 600MiB -max-concurrent 2": {600, 472},
+		"-go-memory 0":                         {640, 0},
+		"-pod-memory 600MiB -go-memory 500MiB": {600, 500},
+		"-memory 128MiB -pod-memory 128MiB":    {128, 0},
+	} {
+		p, err := parseLoad(repoRoot(), strings.Fields(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := p.Deployment; d.Memory != want[0]*config.MiB || d.GoMemory != want[1]*config.MiB {
+			t.Errorf("%q: %s, GOMEMLIMIT %s; want %d and %d MiB", args, d.Memory, d.goMemory(), want[0], want[1])
+		}
 	}
 }

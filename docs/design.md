@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.30 (design of auth1 1.0) |
+| Version | 0.31 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -435,7 +435,7 @@ role is removed, the account's sessions are revoked *(cfg: `roles.revoke_session
 - **Length and NIST.** NIST SP 800-63B-4 asks for 15 characters when a password is the only factor, and allows 8 alongside a second factor. Since MFA is optional (D-8), many accounts sign in with a password alone. The default of 12 is a **conscious deviation** for usability, offset by the deny-list, the identifier check, throttling (D-17) and breached-password screening at the deny-list's size. A deployment that wants strict conformance sets `min_length: 15`.
 - **Hash: Argon2id** (RFC 9106), stored as a PHC string with its parameters. Defaults: 64 MiB memory, 2 iterations, parallelism 1 *(cfg)*. Floors: 19 MiB, 2 iterations (the OWASP minimum profile). The parameters are tuned so one hash takes about 100–250 ms on the target CPU (O-3).
 - **Pepper.** The password is HMAC-SHA256'd under a secret pepper key before hashing. A database dump alone cannot be attacked offline. The pepper's key id is stored beside the hash, so the pepper can be rotated by rehashing at sign-in.
-- **Bounded memory.** A semaphore per replica bounds concurrent hashes (`max_concurrent` × memory is the peak). A request that cannot get a slot within a short wait gets `503 UNAVAILABLE` with `Retry-After`. Hashing never runs inside a database transaction.
+- **Bounded memory.** A semaphore per replica bounds concurrent hashes: at most `max_concurrent` × memory is in use at once. What finished hashes leave behind stays until Go collects it, so each replica also has a limit for Go's memory, below that of its container (TDD-08 §8). A request that cannot get a slot within a short wait gets `503 UNAVAILABLE` with `Retry-After`. Hashing never runs inside a database transaction.
 - **Rehash on sign-in** when the stored parameters or pepper key are older than the configured ones.
 - **Unknown identifiers** still run one hash against a fixed dummy, so timing does not reveal whether an account exists.
 - A **password change** needs reauthentication (D-9), revokes every other session, sends a notice and emits `account.password_changed`.
@@ -1295,3 +1295,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.28 | 2027-01-01 | D-12: a completed sign-in ends the session whose refresh cookie it replaces; before, that session lived until it expired. D-9: says why ending one's sessions asks for no password; before, it was left out without a reason |
 | 0.29 | 2027-01-01 | D-12: says why sessions last 7 days idle and 30 in all, against NIST SP 800-63B-4, and what a deployment that needs AAL2 sets; before, the lifetimes had no reason. D-18: names the inventories of keys, data and logs, and the request hash of an idempotency key is a MAC; before, it had no key, and a request can hold an address |
 | 0.30 | 2027-01-01 | §5: the throughput that the latencies are to hold at, and the deployment they are for; before, the load test had no target rate. §15: what the load test covers, overload and a lost replica included. O-3 stays open: no test has run on hardware like production's |
+| 0.31 | 2027-01-01 | D-7: `max_concurrent` × memory bounds what hashes use, not a replica's memory; before, it was called the peak, and replicas were killed for memory in the load test. Each replica gets a limit for Go's memory |

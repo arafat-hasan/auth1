@@ -44,7 +44,7 @@ first and look for the cause afterwards.
    | `configuration has … problem(s):` and a list | Each line names a key and what is wrong. Correct the ConfigMap or the Secret ([how](README.md#change-a-secret-or-the-configuration)) |
    | A line about `keys.keyring_file`, `encryption.keyring_file` or `passwords.pepper_keyring_file` | An invalid keyring. The replicas that ran before kept the last good one, so the change may be days old. Put the last good keyring back |
    | `AUTH1_…: no configuration key has this environment variable` | Something sets it. A Service named `auth1` does, if `enableServiceLinks` is not `false` |
-   | Nothing, and `kubectl describe pod` says `OOMKilled` | The memory limit is too small for `passwords.argon2.max_concurrent` × `passwords.argon2.memory` ([Sizes](../../deploy/k8s/README.md#sizes)) |
+   | Nothing, and `kubectl describe pod` says `OOMKilled` | The memory limit is too small for `passwords.argon2.max_concurrent` × `passwords.argon2.memory`, or `GOMEMLIMIT` is missing or too near it ([Sizes](../../deploy/k8s/README.md#sizes)) |
 
 3. Test a correction without starting the service, with the [Job](README.md#run-an-operator-command):
 

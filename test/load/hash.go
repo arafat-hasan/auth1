@@ -25,6 +25,8 @@ type hashPoint struct {
 	Memory     config.ByteSize `json:"memory"`
 	Iterations int             `json:"iterations"`
 	AtOnce     int             `json:"at_once"`
+	PodMemory  config.ByteSize `json:"pod_memory"` // the container's limit
+	GoMemory   string          `json:"go_memory"`  // GOMEMLIMIT
 	Killed     bool            `json:"oom_killed"` // the container, for memory; nothing else is set then
 	Go         string          `json:"go"`
 	// For each run: the median and the p95 of its hashes, in milliseconds, and the hashes a second.
@@ -53,7 +55,8 @@ func runHash(ctx context.Context, args []string) (err error) {
 	runs := fs.Int("runs", 5, "runs of each combination")
 	hashes := fs.Int("hashes", 40, "hashes of each run")
 	fs.Float64Var(&d.CPUs, "cpus", d.CPUs, "the container's CPU limit")
-	fs.TextVar(&d.Memory, "pod-memory", d.Memory, "the container's memory limit")
+	var pod config.ByteSize
+	fs.TextVar(&pod, "pod-memory", pod, "the container's memory limit; the default is what TDD-08 §8 gives a pod for each combination")
 	cpuset := fs.String("cpuset", "", "the host's CPUs to keep to")
 	outDir := fs.String("out", "", "the directory for the results; default logs/load/<time>")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -94,10 +97,20 @@ func runHash(ctx context.Context, args []string) (err error) {
 		return err
 	}
 	r.Environment.Images, r.Environment.Binary = nil, "" // none of them runs
+	plain := s.env
 	for i, p := range points {
+		d.Argon2 = p.argon2()
+		if d.size(); pod != 0 {
+			d.Memory, d.GoMemory = pod, goShare(pod, p.Memory)
+		}
+		s.env = slices.Clone(plain)
+		for name, value := range variables(d, cpuPlan{Auth1: *cpuset}) {
+			s.env = append(s.env, name+"="+value)
+		}
 		if p, err = s.timeHash(ctx, p, *runs, *hashes); err != nil {
 			break
 		}
+		p.PodMemory, p.GoMemory = d.Memory, d.goMemory()
 		r.Points = append(r.Points, p)
 		log.Printf("load: %d of %d: %s", i+1, len(points), p.line())
 	}

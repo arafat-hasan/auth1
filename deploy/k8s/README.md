@@ -31,7 +31,9 @@ published for `keys.min_publish_before_use` before it signs.
 
 ## Sizes
 
-- **Memory:** 256 MiB + `passwords.argon2.max_concurrent` × `memory`, + 25%. Change both together.
+- **Memory:** `GOMEMLIMIT` is 256 MiB + `passwords.argon2.max_concurrent` × `memory`. The container's request and
+  limit are `GOMEMLIMIT` + `memory` + 64 MiB. Change all of them together. Without `GOMEMLIMIT`, or with one near
+  the container's limit, the garbage of finished hashes gets the pod killed.
 - **PostgreSQL connections:** each replica opens at most `database.max_conns` + 3: the pool, the
   readiness probe's own connection, the relay's `LISTEN` and the job leader's lock. During a rollout
   the two new pods can run while both old ones are still stopping (Kubernetes does not count a stopping

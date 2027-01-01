@@ -37,7 +37,7 @@ data:
     mfa:
       totp: { issuer: Example }
     passwords:
-      argon2: { memory: 64MiB, max_concurrent: 4 } # the Deployment's memory follows from these
+      argon2: { memory: 64MiB, max_concurrent: 4 } # the Deployment's memory and GOMEMLIMIT follow from these
     delivery:
       adapter: notification
       notification:

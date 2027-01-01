@@ -136,7 +136,10 @@ func parseLoad(root string, args []string) (loadPlan, error) {
 	fs.IntVar(&p.PerUser, "sessions-per-user", 10, "sessions of each of k6's virtual users")
 	fs.IntVar(&p.Deployment.Replicas, "replicas", d.Replicas, "auth1 replicas")
 	fs.Float64Var(&p.Deployment.CPUs, "cpus", d.CPUs, "a replica's CPU limit")
-	fs.TextVar(&p.Deployment.Memory, "pod-memory", d.Memory, "a replica's memory limit")
+	pod := d.Memory
+	fs.TextVar(&pod, "pod-memory", pod, "a replica's memory limit; with other slots or another -memory the default is what TDD-08 §8 gives them")
+	goMemory := d.GoMemory
+	fs.TextVar(&goMemory, "go-memory", goMemory, "a replica's GOMEMLIMIT, 0 for none; the default follows from the other two")
 	fs.IntVar(&p.Deployment.MaxConns, "max-conns", d.MaxConns, "database.max_conns")
 	fs.TextVar(&p.Deployment.Argon2.Memory, "memory", d.Argon2.Memory, "passwords.argon2.memory")
 	fs.IntVar(&p.Deployment.Argon2.Iterations, "iterations", d.Argon2.Iterations, "passwords.argon2.iterations")
@@ -148,6 +151,17 @@ func parseLoad(root string, args []string) (loadPlan, error) {
 	fs.StringVar(&p.out, "out", "", "the directory for the results; default logs/load/<time>")
 	if err := fs.Parse(args); err != nil {
 		return p, err
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["memory"] || given["max-concurrent"] {
+		p.Deployment.size()
+	}
+	if given["pod-memory"] {
+		p.Deployment.Memory, p.Deployment.GoMemory = pod, goShare(pod, p.Deployment.Argon2.Memory)
+	}
+	if given["go-memory"] {
+		p.Deployment.GoMemory = goMemory
 	}
 	p.Rates["signin"], p.Rates["refresh"], p.Rates["jwks"] = *signIn, *refresh, *jwks
 	if p.smoke {
@@ -201,7 +215,8 @@ func variables(d deployment, cpus cpuPlan) map[string]string {
 		"LOAD_ARGON2_MEMORY": d.Argon2.Memory.String(), "LOAD_ARGON2_ITERATIONS": strconv.Itoa(d.Argon2.Iterations),
 		"LOAD_ARGON2_MAX_CONCURRENT": strconv.Itoa(d.Argon2.MaxConcurrent), "LOAD_MAX_CONNS": strconv.Itoa(d.MaxConns),
 		"LOAD_AUTH1_CPUS": strconv.FormatFloat(d.CPUs, 'g', -1, 64), "LOAD_AUTH1_MEMORY": strconv.FormatInt(int64(d.Memory), 10),
-		"LOAD_AUTH1_CPUSET": cpus.Auth1, "LOAD_INFRA_CPUSET": cpus.Infra, "LOAD_K6_CPUSET": cpus.K6,
+		"LOAD_AUTH1_GOMEMLIMIT": d.goMemory(),
+		"LOAD_AUTH1_CPUSET":     cpus.Auth1, "LOAD_INFRA_CPUSET": cpus.Infra, "LOAD_K6_CPUSET": cpus.K6,
 	}
 }
 

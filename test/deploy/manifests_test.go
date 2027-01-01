@@ -3,6 +3,7 @@ package deploy
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -49,6 +50,7 @@ type container struct {
 		ReadOnly  bool   `yaml:"readOnly"`
 		SubPath   string `yaml:"subPath"`
 	} `yaml:"volumeMounts"`
+	Env       []struct{ Name, Value string }
 	Resources struct {
 		Requests, Limits map[string]string
 	}
@@ -248,9 +250,18 @@ func TestDeployment(t *testing.T) {
 	if got := dsnUser(t, objects, pod, c, cfg.Database.DSNFile.Path()); got != "auth1_app" {
 		t.Errorf("the service connects as %q, want auth1_app", got)
 	}
-	// 256 MiB + max_concurrent × argon2.memory, + 25% (TDD-08 §8).
-	hashing := int64(cfg.Passwords.Argon2.MaxConcurrent) * int64(cfg.Passwords.Argon2.Memory)
-	want := strconv.FormatInt((256<<20+hashing)*5/4>>20, 10) + "Mi"
+	// Go's limit is 256 MiB + max_concurrent × argon2.memory. The pod's is one hash and 64 MiB above it,
+	// since Go goes past its limit by about one hash (TDD-08 §8).
+	hash := int64(cfg.Passwords.Argon2.Memory)
+	goLimit := 256<<20 + int64(cfg.Passwords.Argon2.MaxConcurrent)*hash
+	var env []string
+	for _, e := range c.Env {
+		env = append(env, e.Name+"="+e.Value)
+	}
+	if want := []string{fmt.Sprintf("GOMEMLIMIT=%dMiB", goLimit>>20)}; !slices.Equal(env, want) {
+		t.Errorf("env = %q, want %q", env, want)
+	}
+	want := strconv.FormatInt((goLimit+hash+64<<20)>>20, 10) + "Mi"
 	if c.Resources.Requests["memory"] != want || c.Resources.Limits["memory"] != want {
 		t.Errorf("memory = %v of %v, want %s for both", c.Resources.Requests, c.Resources.Limits, want)
 	}

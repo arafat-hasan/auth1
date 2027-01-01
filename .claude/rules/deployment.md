@@ -26,6 +26,6 @@ paths:
 - Any peer on a Docker network is a trusted proxy and sidecar there, so a test picks its client IP with
   `X-Forwarded-For` and its service identity with `X-Forwarded-Client-Cert: URI=…` (add the caller to
   `deploy/compose/auth1/config.yaml`).
-- `test/deploy` holds `deploy/k8s` to the configuration it mounts (memory from `passwords.argon2`, grace
+- `test/deploy` holds `deploy/k8s` to the configuration it mounts (`GOMEMLIMIT` and memory from `passwords.argon2`, grace
   period, every secret file mounted, no `subPath`, service links off): a new secret file in the
   configuration needs its Secret and mount in both pods.
