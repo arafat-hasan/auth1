@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/arafat-hasan/auth1/internal/testing/fakes"
 	"github.com/arafat-hasan/auth1/internal/testing/redistest"
 )
 
@@ -235,7 +236,7 @@ func TestResetClientWithoutLinkBase(t *testing.T) {
 }
 
 // TestResetOffWithoutEmail: a deployment with no identifier type of the email channel has no
-// password reset (SDD D-10): serve starts, and the reset operations answer 501.
+// password reset (SDD D-10): serve starts, and the reset operations answer 501, without a code.
 func TestResetOffWithoutEmail(t *testing.T) {
 	s := startRegServerEdit(t, func(t *testing.T, cfg string) string {
 		t.Helper()
@@ -247,14 +248,27 @@ func TestResetOffWithoutEmail(t *testing.T) {
 		}
 		return out
 	})
-	// The stub's 501 is outside the contract, so the answer is read without its check.
+	// post checks each request and answer against the contract.
+	for path, body := range map[string]string{ //nolint:gosec // made-up tokens and a test password
+		"/v1/password-resets":       `{"client_id":"web","value":"+447700900123"}`,
+		"/v1/password-resets/start": `{"token":"` + strings.Repeat("a", 43) + `"}`,
+		"/v1/password-resets/" + fakes.ID(1).String() + "/complete": `{"token":"` + strings.Repeat("a", 43) +
+			`","new_password":"correct-horse-battery-staple"}`,
+	} {
+		a := s.post(t, path, body)
+		a.want(t, http.StatusNotImplemented, "")
+		if code, ok := a.body["code"]; ok {
+			t.Errorf("%s: the 501 has the code %v, want none", path, code)
+		}
+	}
+	// The contract comes first: post would refuse to send this.
 	resp, err := http.Post(s.api+"/v1/password-resets", "application/json", //nolint:noctx // a test
-		strings.NewReader(`{"client_id":"web","value":"+447700900123"}`))
+		strings.NewReader(`{"client_id":1}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Errorf("request: %d, want the stub's 501", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("a request that does not bind: %d, want 422", resp.StatusCode)
 	}
 }

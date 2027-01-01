@@ -961,6 +961,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '501': { $ref: '#/components/responses/NoPasswordReset' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/password-resets/start:
@@ -986,6 +987,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '501': { $ref: '#/components/responses/NoPasswordReset' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/password-resets/{flowId}/complete:
@@ -1010,6 +1012,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '501': { $ref: '#/components/responses/NoPasswordReset' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
   /v1/invitations/accept:
@@ -1676,6 +1679,11 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    NoPasswordReset:
+      description: 'This deployment has no password reset, because none of its identifier types is an email. The problem has no `code`: no request can change it, and people reset through the product''s support'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemWithoutCode' }
     Unavailable:
       description: '`UNAVAILABLE`: a dependency is down, no database connection is free, the hashing capacity is full, or the SMS budget is spent'
       headers:
@@ -1719,6 +1727,15 @@ components:
             properties:
               field: { type: string }
               code: { type: string, description: 'One of required, not_allowed, unknown, not_future (SDD §10)' }
+
+    ProblemWithoutCode:
+      type: object
+      description: RFC 9457 problem details of an operation that the deployment does not offer
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, example: 'about:blank' }
+        title: { type: string }
+        status: { type: integer }
 
     AccountStatus:
       type: string

@@ -173,8 +173,9 @@ func (pw *Writer) WriteBindError(w http.ResponseWriter, r *http.Request, err err
 	pw.Write(w, r, &domain.Error{Code: domain.CodeValidationFailed, Detail: unboundDetail})
 }
 
-// WriteNotImplemented renders the 501 of an operation that has no handler yet. The problem has no
-// code: the SDD §10 catalogue has none for it, and no operation of the contract answers 501.
+// WriteNotImplemented renders the 501 of an operation that has no handler. Of the contract's operations only
+// the password reset answers it, in a deployment with no email type (SDD D-10). The problem has no code: the
+// SDD §10 catalogue has none for it.
 func (pw *Writer) WriteNotImplemented(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", ContentType)
 	w.WriteHeader(http.StatusNotImplemented)

@@ -14,6 +14,7 @@ A security fix may have to refuse what was accepted in any version. Its entry sa
 
 - **The contracts** (`api/openapi.yaml`, `api/asyncapi.yaml`) have versions of their own, which move apart from
   auth1's after 1.0.0 ([SDD](docs/design.md) §10). The paths keep `/v1` until a breaking change.
+- **Event fields.** A new field in an event is no breaking change: a consumer must ignore the ones it does not know.
 - **Error codes.** A new one is no breaking change: a client that does not know a `code` must go by the HTTP status. One that goes, or
   means something else, is.
 - **Configuration.** Every new key has a default. A key goes, or gets another meaning, only when the first

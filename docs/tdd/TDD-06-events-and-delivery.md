@@ -176,6 +176,10 @@ change, a role removal, an operator), not sign-outs. `account.mfa_removed`, `acc
 **No identifier value, display name or secret appears in any event** (SDD T-9). The schemas and
 examples are in `api/asyncapi.yaml`, which is the final word.
 
+The schemas let a `data` have fields that they do not name, because a later version may add some (SDD D-15).
+`internal/testing/eventtest` closes them before it checks what auth1 publishes, so a field that is missing
+from the contract, or a value that must not be there, fails the tests.
+
 ## 5. Delivery requests
 
 ```json

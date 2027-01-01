@@ -246,6 +246,9 @@ after the first factor alone or after the second:
 
 ## 6. Recovery
 
+A deployment with no identifier type of the email channel has no password reset: auth1 warns of it when it starts, and
+the three operations answer `501` without a `code` to a request that binds (SDD D-10, §10).
+
 1. **Request.** `POST /v1/password-resets` (`client_id`, `value` of type `recovery.via`). Always `202`, but, before any lookup, `422` for a client that is unknown or has no `link_base_url` and `RATE_LIMITED` when bot defence refuses (TDD-07 §9).
    - If a verified, current identifier matches an account that is `active`, `suspended` or `banned`, `[tx]`: open a `password_reset` flow with a `reset_link` challenge, sent. The per-account reset limit (3/h) and the per-value send limits apply. A request that would send nothing opens nothing, so the previous link stays valid.
    - Every value that normalises takes the per-address lock and counts its sends (I-21), whether it sends or not, so the lock does not tell a hit from a miss. *(guideline)* A hit still does more work than a miss; the answer, not the timing, is what §8.1 keeps the same.
