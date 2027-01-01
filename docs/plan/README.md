@@ -13,6 +13,7 @@ Conventions:
 - **Step plans:** a work package's step-level plan (files, signatures, tests) is added to its issue under `## Steps` when the work starts.
 - **Test-driven development:** an open work package is an outline, not a design. Its step plan follows the shape of [#30](https://github.com/arafat-hasan/auth1/issues/30): goal, architecture, spec, review focus, then tasks, each naming its tests before its code. Tests are written and seen to fail before the code that makes them pass.
 - **Branches and PRs:** branch `wp-NN-<slug>`; one PR per work package, saying `Closes #<issue>`.
+- **Notes for later work:** what the code and the TDD do not show goes in the area's file in `.claude/rules`, never in `CLAUDE.md`, which stays under 200 lines (`test/guard` checks it).
 - **Changing the plan:**
   - Changing scope or order: edit the issue and comment on what changed and why.
   - A change that contradicts [the SDD](../design.md) or [a TDD](../tdd/) changes the design document first, in a PR.
