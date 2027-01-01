@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.17 |
+| Version | 0.18 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.26: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.29: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -377,7 +377,8 @@ telemetry:
 | `database.dsn_file`, `amqp.url_file`, `redis.password_file`, SMTP and SMS files | Credentials | By the platform |
 
 Key files are 32 random bytes, base64. Mounted secrets are re-read on change where the SDD says so
-(keyrings); the others are read at start-up.
+(keyrings); the others are read at start-up. How long each may be used, and what for, is in the
+[inventory of keys](../security/inventories.md#1-keys).
 
 ## 5. Observability
 
@@ -390,6 +391,7 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 - **Redaction** is applied by the handler. It covers `Authorization`, `Cookie`, `Set-Cookie`, and any key named `password`, `code`, `token`, `secret`, `email`, `phone`, `value`, `handle`, `recovery_code`.
 - Identifier values are never logged, not even masked.
 - Request logs record method, route pattern (not the raw path), status and duration.
+- Where the logs are kept, for how long and who reads them: the [inventory of logs](../security/inventories.md#3-logs).
 
 ### 5.2 Metrics
 

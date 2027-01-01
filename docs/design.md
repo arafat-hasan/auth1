@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.28 (design of auth1 1.0) |
+| Version | 0.29 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -562,6 +562,16 @@ account. A completed sign-in ends the session whose refresh cookie the request c
 same account's on the same client: the browser no longer holds that session, so nothing but a stolen
 token could go on using it.
 
+*Why these lifetimes.* NIST SP 800-63B-4 recommends at most 30 days in all for a sign-in with one factor
+(AAL1), with no idle limit, and 24 hours in all with 1 hour idle for one with two (AAL2). The defaults keep to
+the first, and are stricter with the idle limit. They are longer than the second, for a session with `mfa`
+too: people stay signed in on their own devices, and asking for a code every day would teach them to do
+without MFA, which is optional (D-8). What makes up for it: an access token lives 15 minutes, a stolen
+refresh token is found out when it is used again, every sensitive operation asks for the password and the
+second factor afresh (D-9), and a person, a service or an operator can end a session at once. The
+lifetimes are one setting for the whole deployment. One whose product needs AAL2 sets
+`tokens.refresh_idle_ttl: 1h` and `tokens.refresh_absolute_ttl: 24h`, and `mfa: required` on its clients.
+
 **Refresh tokens** are opaque 256-bit values, stored as SHA-256, chained per session. Each use
 rotates the token.
 - **Reuse detection.** A rotated token presented again after the grace window (10 s *(cfg)*) revokes the session and is audited.
@@ -782,7 +792,7 @@ The full table is in TDD-07. The principles:
 - **Blind index.** HMAC-SHA256 under its own key, over the type and the normalised value. It is long-lived: rotating it means recomputing every index from decrypted values, with every replica stopped (`auth1 crypto rebuild-bidx`): a replica holds one key, and two keys in use at once would break uniqueness.
 - **MACs.** OTPs and recovery codes are MAC'd under their own key. The device cookie has its own key.
 - **Pepper.** The password pepper is a separate keyring (D-7).
-- **Every secret is a mounted file**, never a configuration value. The inventory and rotation procedures are in TDD-08.
+- **Every secret is a mounted file**, never a configuration value. The rotation procedures are in TDD-08. The inventory of keys and how long each may live, the protection levels of the data and the inventory of logs are in [`docs/security/inventories.md`](security/inventories.md).
 
 | Option | Verdict |
 |---|---|
@@ -1283,3 +1293,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.26 | 2026-12-31 | D-12: every answer carries the response headers that keep a browser from sniffing, rendering, framing or storing it; `Strict-Transport-Security` is the proxy's. Before, neither was said, and answers had only `Cache-Control`, where they held a secret or a state. §12: a recovery code is found by its keyed MAC, not compared in constant time |
 | 0.27 | 2027-01-01 | D-12: signing keys are `ES256` by default, and RSA keys, of auth1 and of service clients, have at least 3072 bits. Before, the default was `RS256`, from 2048 bits |
 | 0.28 | 2027-01-01 | D-12: a completed sign-in ends the session whose refresh cookie it replaces; before, that session lived until it expired. D-9: says why ending one's sessions asks for no password; before, it was left out without a reason |
+| 0.29 | 2027-01-01 | D-12: says why sessions last 7 days idle and 30 in all, against NIST SP 800-63B-4, and what a deployment that needs AAL2 sets; before, the lifetimes had no reason. D-18: names the inventories of keys, data and logs |

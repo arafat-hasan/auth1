@@ -114,6 +114,8 @@ the limits and the credential checks (`reached`), and not if the seeding sent it
 `docs/security` is the ASVS 5.0 checklist and the threat review; `test/security` checks that each requirement is
 there once and that every file, test and case named exists, so renaming one of those means correcting the row,
 and a new threat in SDD §12 needs its row. A fixed finding changes its rows, the counts and the index.
+`inventories.md` has the keys with their periods, the protection levels of the data and the logs: a new table, `bytea`
+column or `_file` configuration key goes there, or `TestInventories` fails.
 
 ## Layout and guards
 
