@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.29 (design of auth1 1.0) |
+| Version | 0.30 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -178,7 +178,7 @@ stated here so that this document stands on its own.
 | Security | OWASP ASVS 5.0 Level 2 as the verification baseline. NIST SP 800-63B-4 for passwords and authenticators. OAuth 2.0 Security BCP (RFC 9700) for tokens |
 | Availability | 99.9% a month for sign-in, refresh and the JWKS |
 | Latency (p95) | Sign-in first factor < 500 ms (Argon2id dominates); second factor < 200 ms; refresh < 300 ms; JWKS < 200 ms; introspection < 100 ms |
-| Throughput | Scales horizontally; sign-in is bounded by Argon2id CPU and memory per replica (D-7) |
+| Throughput | At those latencies, all at once and for the whole deployment: 20 password sign-ins, 200 refreshes and 200 JWKS requests a second, on 2 replicas of 2 CPU. Scales horizontally; sign-in is bounded by Argon2id CPU and memory per replica (D-7) |
 | Privacy | No personal data in tokens, events or logs. Identifier values and display names encrypted per field. Audit IPs cleared after 90 days *(cfg)* |
 | Recoverability | RPO ≤ 5 min and RTO ≤ 1 h, from the platform's PostgreSQL recovery (D-19) |
 | Operability | Stateless replicas; every job leader-elected; every alert actionable (§14) |
@@ -1173,7 +1173,7 @@ Every alert has a runbook.
 | API | Every endpoint validated against the OpenAPI document |
 | Contract | AsyncAPI examples validate; `oasdiff` fails a breaking change |
 | End to end | auth1 with PostgreSQL, Redis, a broker and a fake notification service that calls the resolver |
-| Load | Sign-in and refresh at target throughput; sets the Argon2id parameters and replica size (O-3) |
+| Load | Sign-in, refresh and the JWKS at the throughput of §5, together, with every answer checked; also with a replica lost, and past the capacity, where a prompt 503 is right and a replica killed for memory is not. On hardware like production's it sets the Argon2id parameters and replica size (O-3) |
 
 **Acceptance cases.**
 
@@ -1294,3 +1294,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.27 | 2027-01-01 | D-12: signing keys are `ES256` by default, and RSA keys, of auth1 and of service clients, have at least 3072 bits. Before, the default was `RS256`, from 2048 bits |
 | 0.28 | 2027-01-01 | D-12: a completed sign-in ends the session whose refresh cookie it replaces; before, that session lived until it expired. D-9: says why ending one's sessions asks for no password; before, it was left out without a reason |
 | 0.29 | 2027-01-01 | D-12: says why sessions last 7 days idle and 30 in all, against NIST SP 800-63B-4, and what a deployment that needs AAL2 sets; before, the lifetimes had no reason. D-18: names the inventories of keys, data and logs, and the request hash of an idempotency key is a MAC; before, it had no key, and a request can hold an address |
+| 0.30 | 2027-01-01 | §5: the throughput that the latencies are to hold at, and the deployment they are for; before, the load test had no target rate. §15: what the load test covers, overload and a lost replica included. O-3 stays open: no test has run on hardware like production's |

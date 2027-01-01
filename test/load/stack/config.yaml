@@ -1,0 +1,38 @@
+# auth1's configuration under load: development only, for its plain connections and public keys.
+# Everything that costs time is as deployed: what is left out has its default, the rate limits
+# included, and "test/load run" sets passwords.argon2 and database.max_conns, by default to the values
+# of deploy/k8s/configmap.yaml.
+app:
+  environment: development
+http:
+  issuer: http://localhost:8080
+  # Docker's networks, so that X-Forwarded-For sets the client IP: k6 gives each request an address of
+  # its own, and the per-IP limits keep their defaults.
+  trusted_proxies: &docker [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+clients:
+  - id: web
+    audience: example-web
+    allowed_roles: [user]
+    default_roles: [user]
+    first_factors: [password]
+    self_registration: true
+    refresh_transport: cookie
+    origins: [http://localhost:3000]
+    link_base_url: http://localhost:3000/account
+identifiers:
+  email: { required: true, verify: email_link, sign_in: true }
+mfa:
+  totp: { issuer: Example }
+delivery:
+  adapter: notification
+  notification:
+    request_url: http://notification:8025/v1/requests # not running: no flow under load sends a message
+service_auth:
+  mode: mesh
+  mesh:
+    trusted_sidecar_cidrs: *docker
+  callers:
+    - identity: spiffe://cluster.local/ns/example/sa/notification
+      scopes: [delivery:resolve]
+database: { dsn_file: /etc/auth1/dsn }
+amqp:     { url_file: /etc/auth1/amqp-url }

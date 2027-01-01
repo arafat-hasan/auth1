@@ -37,6 +37,8 @@ make build                 # bin/auth1 with version and commit from git
 make test                  # go test -race -timeout 45m ./...
 make e2e                   # the acceptance suite (SDD §15) on its own stack; E2E_RUN='^TestT(9|14)[A-Z]' picks cases
 make zap                   # the ZAP scan of the running stack; ZAP_REPORT_DIR=<dir> keeps the report
+make load                  # the load test at the targets of SDD §5; LOAD_ARGS='-runs 3 -lose 1'. Ask before running it: it takes the machine
+make load-hash             # the time of one Argon2id hash under a pod's limits; make load-smoke: the scripts alone, a minute
 make lint                  # go vet + golangci-lint v2 (.golangci.yml)
 make vuln                  # govulncheck ./..., also run every day (TDD-08 §10.1)
 make generate              # go generate ./...: internal/http/gen from api/openapi.yaml (CI fails if stale)
@@ -129,7 +131,7 @@ an area before opening its files.
 | Service APIs | `directory`, `service-writes` |
 | Messages and events | `delivery`, `outbox-relay` |
 | Operations | `abuse-protection`, `jobs-and-retention`, `metrics`, `operator-commands`, `configuration`, `deployment`, `runbooks` |
-| Verification | `end-to-end`, `security-verification` |
+| Verification | `end-to-end`, `load-tests`, `security-verification` |
 
 **Notes about one area go in its rule file, never here.** This file stays under 200 lines. Write what the code and
 the TDD do not show: traps, orders, and what else must change. A new rule file needs `paths` in its frontmatter,

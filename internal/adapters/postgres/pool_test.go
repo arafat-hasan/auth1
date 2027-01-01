@@ -239,7 +239,7 @@ func TestOpenRecordsWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	// recorded returns how many waits there were since the start, and their sum in seconds.
-	recorded := func() (uint64, float64) {
+	recorded := func() (n uint64, seconds float64) {
 		t.Helper()
 		var rm metricdata.ResourceMetrics
 		if err := reader.Collect(t.Context(), &rm); err != nil {
@@ -251,11 +251,11 @@ func TestOpenRecordsWait(t *testing.T) {
 					if dp.Attributes.Len() != 0 {
 						t.Errorf("a wait has the labels %v; want none", dp.Attributes)
 					}
-					return dp.Count, dp.Sum
+					n, seconds = n+dp.Count, seconds+dp.Sum
 				}
 			}
 		}
-		return 0, 0
+		return n, seconds
 	}
 	cfg := dbConfig(dsnFile(t, pgtest.Empty(t)))
 	cfg.MaxConns, cfg.AcquireTimeout = 1, 10*time.Second

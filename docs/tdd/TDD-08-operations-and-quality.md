@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.18 |
+| Version | 0.19 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.29: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.30: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -565,7 +565,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 | API | A request/response validator against `api/openapi.yaml` (`pb33f/libopenapi-validator`, which handles OpenAPI 3.1) | Every endpoint's success and error shapes |
 | Contract | `oasdiff`, the AsyncAPI CLI | Breaking changes; event examples valid |
 | End to end | The built image in the stack of `deploy/compose` (PostgreSQL, Redis, RabbitMQ, a fake notification service), driven over HTTP from outside; `make e2e` | SDD §15 acceptance cases |
-| Load | k6 | Sign-in and refresh throughput; Argon2id tuning (SDD O-3) |
+| Load | k6, in a stack of its own with the limits of `deploy/k8s`; `make load`, `make load-hash`, `make load-smoke` | Sign-in, refresh and JWKS at the target throughput; Argon2id tuning (SDD O-3) |
 | Security | `govulncheck`; ZAP, active and signed in, over every operation of the contract; `make zap` | Dependency and HTTP hygiene |
 
 Every invariant (SDD §11) has at least one test that would fail if its enforcement were removed.
@@ -585,6 +585,14 @@ that can succeed only once and so is not attacked (sign-out). The scanned stack'
 configuration alone (`test/zap/config.yaml`) raises the limits, per IP, per account and per code, and the
 lifetimes of tokens and flows, so that they do not end the scan's requests first.
 
+**Load.** `test/load` runs k6 at the rates and latency limits of SDD §5 against several replicas. The
+requests start at a fixed rate, however slow the answers are, and a run fails on a latency over its
+limit, on any wrong answer (a fast `429` or `503` is one), on a request that k6 could not start in time,
+and on a replica that stopped or was killed for memory. The limits of TDD-07 keep their defaults: each
+request has a client address of its own. The stack is not the one of the e2e suite, which hashes with
+the 19 MiB floor. A result counts only from a machine like production's; `test/load/README.md` has the
+method and the commands.
+
 `docs/security` has the review against OWASP ASVS 5.0 Level 2 and the threat model of SDD §12, and how to
 repeat it. `test/security` checks its form: every requirement once, with a status and its evidence.
 
@@ -602,6 +610,8 @@ On every pull request:
   Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
 - the whole e2e suite, in a workflow of its own that can also be started by hand; a failure keeps the
   containers' logs
+- the load test's scripts at a few requests a second (`make load-smoke`), beside the e2e suite. It judges the
+  answers and no latency, since a shared runner proves none
 - the ZAP scan (§9), in a workflow of its own, which keeps ZAP's report
 
 On a release tag: the e2e suite and the ZAP scan again, the image build and an SBOM.

@@ -21,7 +21,7 @@ updates:
       base-images: { patterns: ['*'] }
 
   - package-ecosystem: docker-compose
-    directories: [/deploy/compose, /test/zap]
+    directories: [/deploy/compose, /test/load/stack, /test/zap]
     schedule: { interval: weekly }
     groups:
       stack-images: { patterns: ['*'] }
