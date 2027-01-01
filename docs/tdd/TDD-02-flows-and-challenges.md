@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.7 |
-| Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
+| Version | 0.8 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 0.28: D-3, D-4, D-5, D-6, D-10, D-11, §8, §9 |
 | Owner | Arafat Hasan |
 
 How every multi-step interaction is built: the flow and challenge machinery, then each flow. The
@@ -238,6 +238,7 @@ password sign-in is untouched. L-8 and L-12 slow a single source only.
 The second step, when there is one, is specified in TDD-03 §3 and §4. Completing a sign-in `[tx]`, whether
 after the first factor alone or after the second:
 - re-reads the status;
+- ends the session whose refresh cookie the request carries (TDD-04 §2);
 - creates a full or restricted session (TDD-04 §2);
 - completes the flow, when there is one;
 - audits `sign_in`;

@@ -20,6 +20,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/identifier"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // SignInClient is what sign-in needs of a configured client (SDD D-6).
@@ -137,16 +138,19 @@ const (
 )
 
 // SignInPassword is a sign-in with a password (POST /v1/sessions). It formats and logs as its
-// client and identifier type only: never the value, the password or the device cookie.
+// client and identifier type only: never the value, the password or a cookie.
 type SignInPassword struct {
 	ClientID     string
 	Type         string
 	Value        string // raw, as typed
 	Password     flow.Secret
 	DeviceCookie string // the __Host-auth1_dev cookie's value, if any
-	UserAgent    string
-	Origin       string // the request's Origin header, empty when absent (TDD-04 §4.2)
-	IP           netip.Addr
+	// RefreshCookie is the request's refresh cookie, if any: its session ends when this request
+	// completes the sign-in (TDD-04 §2).
+	RefreshCookie session.Secret
+	UserAgent     string
+	Origin        string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP            netip.Addr
 }
 
 // String describes the request without its personal or secret fields.
@@ -304,7 +308,7 @@ func (s *SignIn) Password(ctx context.Context, cmd SignInPassword) (_ SignInResu
 			}
 		}
 		if res, answer, err = s.AfterFirstFactor(ctx, FirstFactorPassed{Account: la, ClientID: c.ID,
-			First: flow.FirstFactorPassword, DeviceID: device, UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
+			First: flow.FirstFactorPassword, DeviceID: device, RefreshCookie: cmd.RefreshCookie, UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
 			return err
 		} else if answer != nil {
 			return errRefused // decided by recheck just before: not reached
@@ -498,13 +502,16 @@ func (s *SignIn) secondStep(ctx context.Context, accountID uuid.UUID, c SignInCl
 // registration's completion counts as a password first factor (TDD-02 §3). Flow is the sign_in flow
 // at first_factor whose code passed (§5.2), locked, and nil for a password.
 type FirstFactorPassed struct {
-	Account   account.Account
-	ClientID  string
-	Flow      *flow.Flow
-	First     flow.FirstFactor
-	DeviceID  *uuid.UUID
-	UserAgent string
-	IP        netip.Addr
+	Account  account.Account
+	ClientID string
+	Flow     *flow.Flow
+	First    flow.FirstFactor
+	DeviceID *uuid.UUID
+	// RefreshCookie is the request's refresh cookie, if any: its session ends when this request
+	// completes the sign-in (TDD-04 §2).
+	RefreshCookie session.Secret
+	UserAgent     string
+	IP            netip.Addr
 }
 
 // matches reports whether p is a password with no flow, or has a flow that is its account's sign_in
@@ -545,7 +552,7 @@ func (s *SignIn) AfterFirstFactor(ctx context.Context, p FirstFactorPassed) (res
 	}
 	if code == "" {
 		signed, err := s.Complete(ctx, Completion{Account: p.Account, ClientID: c.ID, Flow: p.Flow, First: p.First,
-			DeviceID: p.DeviceID, UserAgent: p.UserAgent, IP: p.IP})
+			DeviceID: p.DeviceID, RefreshCookie: p.RefreshCookie, UserAgent: p.UserAgent, IP: p.IP})
 		if err != nil {
 			return SignInResult{}, nil, err
 		}

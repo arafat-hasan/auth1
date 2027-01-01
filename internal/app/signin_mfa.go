@@ -11,6 +11,7 @@ import (
 
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // auditSignInSecondFactor is the audit action of a refused second step.
@@ -21,13 +22,16 @@ const auditSignInSecondFactor = "sign_in.second_factor"
 var errWrongCode = errors.New("sign-in: wrong second-factor code")
 
 // SignInSecondFactor is the second step of a sign-in (POST /v1/sessions/mfa). It formats and logs
-// as its factor's kind only: never the handle or the code.
+// as its factor's kind only: never the handle, the code or the cookie.
 type SignInSecondFactor struct {
-	Handle    flow.Secret
-	Value     SecondFactorValue
-	UserAgent string
-	Origin    string // the request's Origin header, empty when absent (TDD-04 §4.2)
-	IP        netip.Addr
+	Handle flow.Secret
+	Value  SecondFactorValue
+	// RefreshCookie is the request's refresh cookie, if any: its session ends when this request
+	// completes the sign-in (TDD-04 §2).
+	RefreshCookie session.Secret
+	UserAgent     string
+	Origin        string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP            netip.Addr
 }
 
 // String describes the request without its secrets.
@@ -130,7 +134,7 @@ func (s *SignIn) SecondFactor(ctx context.Context, cmd SignInSecondFactor) (_ Si
 			return errWrongCode
 		}
 		out, err = s.Complete(ctx, Completion{Account: la, ClientID: c.ID, Flow: &lf, First: st.FirstFactor,
-			Second: second, DeviceID: st.DeviceID, UserAgent: cmd.UserAgent, IP: cmd.IP})
+			Second: second, DeviceID: st.DeviceID, RefreshCookie: cmd.RefreshCookie, UserAgent: cmd.UserAgent, IP: cmd.IP})
 		return err
 	})
 	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure

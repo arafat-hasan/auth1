@@ -14,6 +14,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // The audit actions of the sign-in by code. A code that completes the sign-in at once is audited as
@@ -243,14 +244,17 @@ const (
 )
 
 // VerifySignInOTP is a sign-in code to verify (POST /v1/sessions/otp/verify). It formats and logs
-// without its handle, code or device cookie.
+// without its handle, code or cookies.
 type VerifySignInOTP struct {
 	Handle       flow.Secret
 	Code         flow.Secret
 	DeviceCookie string // the __Host-auth1_dev cookie's value, if any
-	UserAgent    string
-	Origin       string // the request's Origin header, empty when absent (TDD-04 §4.2)
-	IP           netip.Addr
+	// RefreshCookie is the request's refresh cookie, if any: its session ends when this request
+	// completes the sign-in (TDD-04 §2).
+	RefreshCookie session.Secret
+	UserAgent     string
+	Origin        string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP            netip.Addr
 }
 
 // String names the request alone.
@@ -363,7 +367,8 @@ func (s *SignIn) VerifyOTP(ctx context.Context, cmd VerifySignInOTP) (_ SignInRe
 			return nil // commits the use: the code proves an address the account no longer has
 		}
 		if res, answer, err = s.AfterFirstFactor(ctx, FirstFactorPassed{Account: a, ClientID: f.ClientID, Flow: &lf,
-			First: st.FirstFactor, DeviceID: s.device(c, cmd.DeviceCookie), UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
+			First: st.FirstFactor, DeviceID: s.device(c, cmd.DeviceCookie),
+			RefreshCookie: cmd.RefreshCookie, UserAgent: cmd.UserAgent, IP: cmd.IP}); err != nil {
 			return err
 		} else if answer != nil {
 			if !hasCode(answer, domain.CodeAccountRestricted, domain.CodeRoleNotPermitted) {

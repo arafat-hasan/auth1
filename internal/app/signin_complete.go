@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/message"
@@ -34,14 +35,17 @@ var ErrCompletionMismatch = errors.New("sign-in: the flow is not this account's 
 // transaction; the client; the sign_in flow, locked, or nil when none was opened (a password with no second step); the
 // factors passed; the device of a valid device cookie, presented now or kept in the flow, or nil.
 type Completion struct {
-	Account   account.Account
-	ClientID  string
-	Flow      *flow.Flow
-	First     flow.FirstFactor
-	Second    FactorPassed
-	DeviceID  *uuid.UUID
-	UserAgent string
-	IP        netip.Addr
+	Account  account.Account
+	ClientID string
+	Flow     *flow.Flow
+	First    flow.FirstFactor
+	Second   FactorPassed
+	DeviceID *uuid.UUID
+	// RefreshCookie is the request's refresh cookie, if any: its session ends when this request
+	// completes the sign-in (TDD-04 §2).
+	RefreshCookie session.Secret
+	UserAgent     string
+	IP            netip.Addr
 }
 
 // SignedIn is a completed sign-in: the token response (TDD-04 §1) and what the HTTP layer sets
@@ -78,7 +82,7 @@ func (s SignedIn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.Strin
 // account lock and, when there is a flow, its flow lock. It refuses a flow that is not the
 // account's sign_in on the client (ErrCompletionMismatch), decides SDD §8.1 again on the locked
 // account and re-reads its roles and TOTP factor, refuses a session without mfa where I-16 needs
-// one, completes the flow, creates the session (full or restricted at each token, from the status)
+// one, completes the flow, ends the session it replaces, creates the session (full or restricted at each token, from the status)
 // with its first refresh token, issues the access token, writes the optional new-sign-in notice and that
 // of a recovery code used, and audits sign_in. A refusal is a *domain.Error. WP-53 and WP-54 call it after the second
 // factor.
@@ -131,6 +135,10 @@ func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 	if out.Refresh, err = refreshToken(s.d.Rand); err != nil {
 		return SignedIn{}, err
 	}
+	replaced, err := s.endReplaced(ctx, a.ID, cl, c.RefreshCookie)
+	if err != nil {
+		return SignedIn{}, err
+	}
 	ua := userAgent(c.UserAgent)
 	now := s.d.Clock.Now()
 	h := sha256.Sum256(out.Refresh)
@@ -152,6 +160,9 @@ func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 	if c.Flow != nil {
 		details["flow_id"], details["kind"] = c.Flow.ID.String(), string(c.Flow.Kind)
 	}
+	if replaced != uuid.Nil {
+		details["replaced_session_id"] = replaced.String()
+	}
 	skip, err := s.d.Notices.Send(ctx, a, Notice{Purpose: message.NoticeNewSignIn, Variables: map[string]any{
 		"client_id": cl.ID, "user_agent": ua, "occurred_at": now.Format(time.RFC3339),
 	}})
@@ -172,6 +183,30 @@ func (s *SignIn) Complete(ctx context.Context, c Completion) (SignedIn, error) {
 		return SignedIn{}, err
 	}
 	return out, nil
+}
+
+// endReplaced revokes the live session that the refresh cookie names, by any of its tokens, when it
+// is the account's on client cl, and returns its id; else it returns uuid.Nil and changes nothing. A
+// cookie that names no such session never refuses the sign-in. The caller has locked the account, so
+// the session is locked after it (G-5).
+func (s *SignIn) endReplaced(ctx context.Context, accountID uuid.UUID, cl SignInClient, cookie session.Secret) (uuid.UUID, error) {
+	if cl.BodyTransport || len(cookie) == 0 {
+		return uuid.Nil, nil
+	}
+	h := sha256.Sum256(cookie)
+	_, old, err := s.d.Sessions.FindToken(ctx, h[:], 0) // the grace window decides nothing here
+	if hasCode(err, domain.CodeSessionInvalid) {
+		return uuid.Nil, nil
+	} else if err != nil {
+		return uuid.Nil, err
+	}
+	if !old.Live || old.AccountID != accountID || old.ClientID != cl.ID {
+		return uuid.Nil, nil
+	}
+	if _, err := s.d.Sessions.Revoke(ctx, old.ID, session.RevokeReplaced); err != nil {
+		return uuid.Nil, err
+	}
+	return old.ID, nil
 }
 
 // refreshToken draws a refresh token: 32 random bytes, base64url without padding.

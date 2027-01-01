@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.27 (design of auth1 1.0) |
+| Version | 0.28 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -498,6 +498,7 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - A wrong password, or a wrong or missing second factor, answers the same `403 REAUTHENTICATION_REQUIRED`. A wrong password counts as a failed sign-in, a wrong or missing second factor as a failed factor verification (D-17).
 - Restricted sessions cannot perform sensitive operations (`ACCOUNT_RESTRICTED`).
 - Access tokens carry `auth_time` for relying services that want their own freshness rule, but auth1 does not use it.
+- **Ending one's sessions is not a sensitive operation**: the access token is enough to end one session or all the others. Accepted risk: a thief who has the token can sign the owner out. The thief gains little by it, and the owner signs in again; asking for the password would slow a person who is throwing an intruder out.
 
 | Option | Verdict |
 |---|---|
@@ -557,7 +558,9 @@ restricted session's tokens have `aud` = `tokens.self_audience` (D-5).
 **Sessions.** Created when a sign-in completes, per client. A session has an idle expiry (7 days
 *(cfg)*), an absolute expiry (30 days *(cfg)*), the `amr` and `auth_time` of its sign-in, and a
 revocation time. It holds no copy of the account's status or roles; a refresh reads them from the
-account.
+account. A completed sign-in ends the session whose refresh cookie the request carries, when it is the
+same account's on the same client: the browser no longer holds that session, so nothing but a stolen
+token could go on using it.
 
 **Refresh tokens** are opaque 256-bit values, stored as SHA-256, chained per session. Each use
 rotates the token.
@@ -1279,3 +1282,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.25 | 2026-12-31 | §14: an invalid field or pepper keyring has an alert, as an invalid signing keyring has; before, §13 promised one and §14 named the signing keyring alone |
 | 0.26 | 2026-12-31 | D-12: every answer carries the response headers that keep a browser from sniffing, rendering, framing or storing it; `Strict-Transport-Security` is the proxy's. Before, neither was said, and answers had only `Cache-Control`, where they held a secret or a state. §12: a recovery code is found by its keyed MAC, not compared in constant time |
 | 0.27 | 2027-01-01 | D-12: signing keys are `ES256` by default, and RSA keys, of auth1 and of service clients, have at least 3072 bits. Before, the default was `RS256`, from 2048 bits |
+| 0.28 | 2027-01-01 | D-12: a completed sign-in ends the session whose refresh cookie it replaces; before, that session lived until it expired. D-9: says why ending one's sessions asks for no password; before, it was left out without a reason |
