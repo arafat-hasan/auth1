@@ -134,3 +134,7 @@ an area before opening its files.
 **Notes about one area go in its rule file, never here.** This file stays under 200 lines. Write what the code and
 the TDD do not show: traps, orders, and what else must change. A new rule file needs `paths` in its frontmatter,
 or it loads in every session, and its name in the table above.
+
+`TestClaude…` in `test/guard` checks this file, the rules, the skills and the hooks. The hooks of
+`.claude/settings.json` format Go files, and refuse an edit of generated code or of a migration on `master`; do not
+get round one with a shell command. Skills: `/work-package <n>` (only the user starts it), `add-migration`, `add-job`.
