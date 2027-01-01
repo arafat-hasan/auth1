@@ -144,3 +144,20 @@ func TestCheckSchema(t *testing.T) {
 		})
 	}
 }
+
+// TestUnlistedCodeRefused: the contract lets a later version add an error code (SDD §10), but auth1's own
+// answers have only the codes that it lists.
+func TestUnlistedCodeRefused(t *testing.T) {
+	t.Parallel()
+	rec := &recorder{}
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"code":"ADDED_LATER"}`))
+	})
+	resp := New(t).Serve(rec, h, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	_ = resp.Body.Close()
+	if len(rec.errs) == 0 {
+		t.Error("accepted an error code that the contract does not list")
+	}
+}

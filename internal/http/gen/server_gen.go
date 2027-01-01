@@ -375,93 +375,6 @@ func (e OAuthErrorError) Valid() bool {
 	}
 }
 
-// Defines values for ProblemCode.
-const (
-	ACCOUNTRESTRICTED        ProblemCode = "ACCOUNT_RESTRICTED"
-	CALLERNOTALLOWED         ProblemCode = "CALLER_NOT_ALLOWED"
-	CHALLENGECLOSED          ProblemCode = "CHALLENGE_CLOSED"
-	CODEINVALID              ProblemCode = "CODE_INVALID"
-	IDEMPOTENCYKEYREUSED     ProblemCode = "IDEMPOTENCY_KEY_REUSED"
-	IDENTIFIERNOTALLOWED     ProblemCode = "IDENTIFIER_NOT_ALLOWED"
-	IDENTIFIERTAKEN          ProblemCode = "IDENTIFIER_TAKEN"
-	INVALIDCREDENTIALS       ProblemCode = "INVALID_CREDENTIALS"
-	MFASTATEINVALID          ProblemCode = "MFA_STATE_INVALID"
-	NOTFOUND                 ProblemCode = "NOT_FOUND"
-	ORIGINNOTALLOWED         ProblemCode = "ORIGIN_NOT_ALLOWED"
-	PASSWORDREJECTED         ProblemCode = "PASSWORD_REJECTED"
-	RATELIMITED              ProblemCode = "RATE_LIMITED"
-	REAUTHENTICATIONREQUIRED ProblemCode = "REAUTHENTICATION_REQUIRED"
-	REGISTRATIONINCOMPLETE   ProblemCode = "REGISTRATION_INCOMPLETE"
-	RESENDTOOSOON            ProblemCode = "RESEND_TOO_SOON"
-	ROLENOTPERMITTED         ProblemCode = "ROLE_NOT_PERMITTED"
-	ROLEUNKNOWN              ProblemCode = "ROLE_UNKNOWN"
-	SESSIONINVALID           ProblemCode = "SESSION_INVALID"
-	SIGNINDELAYED            ProblemCode = "SIGN_IN_DELAYED"
-	STATUSTRANSITIONINVALID  ProblemCode = "STATUS_TRANSITION_INVALID"
-	TOKENINVALID             ProblemCode = "TOKEN_INVALID"
-	UNAVAILABLE              ProblemCode = "UNAVAILABLE"
-	VALIDATIONFAILED         ProblemCode = "VALIDATION_FAILED"
-	VERIFICATIONINCOMPLETE   ProblemCode = "VERIFICATION_INCOMPLETE"
-)
-
-// Valid indicates whether the value is a known member of the ProblemCode enum.
-func (e ProblemCode) Valid() bool {
-	switch e {
-	case ACCOUNTRESTRICTED:
-		return true
-	case CALLERNOTALLOWED:
-		return true
-	case CHALLENGECLOSED:
-		return true
-	case CODEINVALID:
-		return true
-	case IDEMPOTENCYKEYREUSED:
-		return true
-	case IDENTIFIERNOTALLOWED:
-		return true
-	case IDENTIFIERTAKEN:
-		return true
-	case INVALIDCREDENTIALS:
-		return true
-	case MFASTATEINVALID:
-		return true
-	case NOTFOUND:
-		return true
-	case ORIGINNOTALLOWED:
-		return true
-	case PASSWORDREJECTED:
-		return true
-	case RATELIMITED:
-		return true
-	case REAUTHENTICATIONREQUIRED:
-		return true
-	case REGISTRATIONINCOMPLETE:
-		return true
-	case RESENDTOOSOON:
-		return true
-	case ROLENOTPERMITTED:
-		return true
-	case ROLEUNKNOWN:
-		return true
-	case SESSIONINVALID:
-		return true
-	case SIGNINDELAYED:
-		return true
-	case STATUSTRANSITIONINVALID:
-		return true
-	case TOKENINVALID:
-		return true
-	case UNAVAILABLE:
-		return true
-	case VALIDATIONFAILED:
-		return true
-	case VERIFICATIONINCOMPLETE:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ProblemReasons.
 const (
 	Common             ProblemReasons = "common"
@@ -1090,10 +1003,12 @@ type PhoneChange struct {
 
 // Problem RFC 9457 problem details, with a stable code
 type Problem struct {
-	AttemptsLeft *int        `json:"attempts_left,omitempty"`
-	Code         ProblemCode `json:"code"`
-	Detail       *string     `json:"detail,omitempty"`
-	Errors       *[]struct {
+	AttemptsLeft *int `json:"attempts_left,omitempty"`
+
+	// Code One of the codes listed, or one that a later version added. Go by the status for a code that you do not know
+	Code   string  `json:"code"`
+	Detail *string `json:"detail,omitempty"`
+	Errors *[]struct {
 		// Code One of required, not_allowed, unknown, not_future (SDD §10)
 		Code  string `json:"code"`
 		Field string `json:"field"`
@@ -1109,9 +1024,6 @@ type Problem struct {
 	// Type Example: about:blank
 	Type string `json:"type"`
 }
-
-// ProblemCode defines model for Problem.Code.
-type ProblemCode string
 
 // ProblemReasons defines model for Problem.Reasons.
 type ProblemReasons string

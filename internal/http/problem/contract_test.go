@@ -22,7 +22,8 @@ type openAPI struct {
 			Problem struct {
 				Required   []string `yaml:"required"`
 				Properties map[string]struct {
-					Enum []string `yaml:"enum"`
+					Enum   []string `yaml:"x-extensible-enum"`
+					Closed []string `yaml:"enum"`
 				} `yaml:"properties"`
 			} `yaml:"Problem"`
 		} `yaml:"schemas"`
@@ -54,17 +55,20 @@ func loadOpenAPI(t *testing.T) openAPI {
 	return doc
 }
 
-// TestContractCodes checks that the Problem schema's code enum is the domain catalogue.
+// TestContractCodes checks that the Problem schema's code enum is the domain catalogue, and that it is open.
 func TestContractCodes(t *testing.T) {
 	t.Parallel()
 
 	schema := loadOpenAPI(t).Components.Schemas.Problem
+	if closed := schema.Properties["code"].Closed; closed != nil {
+		t.Errorf("Problem.code has an enum, which refuses a code that a later version adds (SDD §10): %v", closed)
+	}
 	var codes []string
 	for _, c := range domain.Codes() {
 		codes = append(codes, string(c))
 	}
 	if diff := cmp.Diff(slices.Sorted(slices.Values(schema.Properties["code"].Enum)), slices.Sorted(slices.Values(codes))); diff != "" {
-		t.Errorf("Problem.code enum (-contract +domain):\n%s", diff)
+		t.Errorf("Problem.codes (-contract +domain):\n%s", diff)
 	}
 }
 

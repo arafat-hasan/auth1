@@ -10,7 +10,8 @@ info:
 
     Every path is served under the deployment's base path (`http.base_path`).
 
-    Errors are RFC 9457 problem details with a stable `code` (docs/design.md §10).
+    Errors are RFC 9457 problem details with a stable `code` (docs/design.md §10). **A later version may
+    add codes.** A client that does not know a `code` goes by the HTTP status, and must not fail on it.
 
     **Multi-factor authentication is optional per account, and a client may require it.** After the
     first factor, a sign-in answers `202 MFA_REQUIRED` when the account has TOTP (on every client),
@@ -1694,7 +1695,9 @@ components:
         status: { type: integer }
         code:
           type: string
-          enum: [VALIDATION_FAILED, IDENTIFIER_NOT_ALLOWED, PASSWORD_REJECTED, IDENTIFIER_TAKEN,
+          description: One of the codes listed, or one that a later version added. Go by the status for a code that you do not know
+          x-extensible-enum:
+                [VALIDATION_FAILED, IDENTIFIER_NOT_ALLOWED, PASSWORD_REJECTED, IDENTIFIER_TAKEN,
                  VERIFICATION_INCOMPLETE, CODE_INVALID, CHALLENGE_CLOSED, RESEND_TOO_SOON,
                  INVALID_CREDENTIALS, SIGN_IN_DELAYED, REGISTRATION_INCOMPLETE, ROLE_NOT_PERMITTED,
                  ACCOUNT_RESTRICTED, SESSION_INVALID, TOKEN_INVALID, REAUTHENTICATION_REQUIRED,

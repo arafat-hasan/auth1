@@ -14,6 +14,7 @@ A security fix may have to refuse what was accepted in any version. Its entry sa
 
 - **The contracts** (`api/openapi.yaml`, `api/asyncapi.yaml`) have versions of their own, which move apart from
   auth1's after 1.0.0 ([SDD](docs/design.md) §10). The paths keep `/v1` until a breaking change.
+- **Error codes.** A new one is no breaking change: a client that does not know a `code` must go by the HTTP status.
 - **Configuration.** Every new key has a default. A key goes, or gets another meaning, only when the first
   part is raised. auth1 refuses a key that it does not know, so take out the new keys before you go back
   to an older version. A changed default is in the entry.

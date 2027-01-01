@@ -29,6 +29,8 @@ paths:
   `gen.ErrNotImplemented`, answered `501`). routegen fails, naming the operation, when a service operation
   (`workload` or `serviceToken`) has no `x-auth1-scope`, another operation has one, or the scope is
   undeclared.
+- The codes of `Problem.code` are in `x-extensible-enum`, so that a new one is no breaking change (SDD §10). `apitest.New`
+  reads it as an `enum`, so an answer with a code that the contract does not list fails the tests.
 - Handlers embed `gen.Stub` and are mounted with `server.Options.Routes = gen.Routes(si, problems)`, which
   answers bind failures with `422 VALIDATION_FAILED` (`413` for a body found over the limit while decoding;
   `problem.WriteBindError`).

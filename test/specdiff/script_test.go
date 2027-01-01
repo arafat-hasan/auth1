@@ -240,6 +240,10 @@ func TestOpenAPIChanges(t *testing.T) {
 		}, false, "request-property-removed"},
 		{"new error code", func(t *testing.T, s string) string {
 			return replaceOnce(t, s, "RATE_LIMITED, UNAVAILABLE]", "RATE_LIMITED, UNAVAILABLE, NEW]")
+		}, true, ""},
+		{"new value of an answer", func(t *testing.T, s string) string {
+			return replaceOnce(t, s, "enum: [too_short, too_long, contains_identifier, common]",
+				"enum: [too_short, too_long, contains_identifier, common, new]")
 		}, false, "enum-value-added"},
 	}
 	for _, tt := range tests {
