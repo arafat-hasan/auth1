@@ -61,7 +61,7 @@ ok "pushed as $first, and again"
   rm "other/blobs/sha256/${first#sha256:}" && cp index "other/blobs/sha256/$other" &&
   jq --arg digest "sha256:$other" --argjson size "$(wc -c <index)" \
     '.manifests[0].digest = $digest | .manifests[0].size = $size' other/index.json >index.json &&
-  mv index.json other/index.json && tar -cf other.tar -C other . && echo "sha256:$other" >other.digest)
+  mv index.json other/index.json && tar -cf other.tar -C other blobs index.json oci-layout && echo "sha256:$other" >other.digest)
 other=$(cat "$work/other.digest")
 if push other "$first" 1.0.1 2>"$work/refusal"; then fail "pushed an image that was not checked"; fi
 grep -q "not $first" "$work/refusal" || fail "refused for another reason: $(cat "$work/refusal")"
