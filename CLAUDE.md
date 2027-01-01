@@ -2,12 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project status: redesign for 1.0
+## Project status: 1.0
 
-auth1 is being rebuilt to a new design. **The design documents are the source of truth for new
-work.** The pre-1.0 prototype was removed in WP-00 and is kept only in git history; 1.0 has a
-fresh schema (migrations restart at `000001`) and no compatibility with the prototype's API,
-tokens or data. Nothing runs in production, so no migration path is needed.
+auth1 1.0 is built and its release is prepared (#59). **The design documents are the source of truth for new
+work.** Nothing runs in production yet. From `v1.0.0` on, a schema change is expand and contract, and no
+breaking change of a contract is allowed within `/v1` or a `dataversion`. `CHANGELOG.md` says what a version means.
+The prototype from before 1.0 is in git history only.
 
 | Document | Role |
 |---|---|
@@ -19,9 +19,9 @@ tokens or data. Nothing runs in production, so no migration path is needed.
 Rules for design and implementation work:
 - When a TDD needs to change a decision, change the SDD first. When a contract and a TDD disagree on a wire shape, the contract wins and the TDD is corrected.
 - Keep the code product-agnostic: no product names in code, default config or migrations (D-1).
-- Key 1.0 choices that differ from the prototype:
+- Key choices:
   - UUIDv7 ids;
-  - Argon2id with a pepper (not bcrypt);
+  - Argon2id with a pepper;
   - **optional TOTP MFA** with recovery codes: per account, and a client may require it (`mfa: required`);
   - every account has a password;
   - opaque rotated refresh tokens in PostgreSQL (no Redis blacklists);
@@ -54,7 +54,7 @@ make compose-up            # the whole stack in Docker, ready on :8080; make com
 make check-alerts          # promtool on deploy/prometheus: the rules and their tests
 make image                 # container image auth1:dev (IMAGE=… to name it), stamped like make build
 make check-image check-compose check-k8s   # the CI checks of the image, the stack and deploy/k8s
-make check-reproducible    # two builds of the release's image have one digest (scripts/release-image.sh)
+make check-release         # what release.yml does with the image, without publishing it; a few minutes
 ```
 
 The example's DSNs point at `localhost:5432/auth1` without TLS, so they need
@@ -116,6 +116,7 @@ The rule file named has the details.
 | Metric, label value or alert | The catalogue in TDD-08 §5.2, `startCounters`; for an alert, its runbook and tests | `metrics` |
 | Job | A lock id never used before, and its name in both job alerts | `jobs-and-retention`, `metrics` |
 | Rate limit | `cmd/auth1/limits_test.go` | `abuse-protection` |
+| Anything that whoever deploys or calls auth1 notices | Its line in `CHANGELOG.md`, under the next version | `deployment` |
 | Top-level directory the binary needs | `Dockerfile` and `.dockerignore` | `deployment` |
 | Acceptance case or threat in the SDD | Its `TestT<n>…` in `test/e2e`, or its row in `docs/security` | `end-to-end`, `security-verification` |
 

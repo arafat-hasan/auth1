@@ -1,0 +1,218 @@
+name: Release
+
+# A tag vX.Y.Z or vX.Y.Z-rc.N becomes an image, its bills of materials and provenance, and a GitHub release
+# (TDD-08 §10). Every job before "publish" can only read. What it does to the image is in scripts/, where
+# "make check-release" and test/deploy test it without a tag.
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the result of CI on the tag's commit
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      commit: ${{ steps.check.outputs.commit }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # whether the commit is on master
+          persist-credentials: false
+      - name: The tag may become a release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/release-check.sh "$GITHUB_REF_NAME" >outputs
+          tee -a "$GITHUB_OUTPUT" <outputs
+
+  e2e:
+    needs: [check]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+
+  zap:
+    needs: [check]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/zap.yml
+
+  # Two builds on machines of different architectures, which must give the same image.
+  build:
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        id: build
+        env:
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: |
+          digest=$(./scripts/release-image.sh "$GITHUB_REF_NAME" "$COMMIT" release/image.tar)
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: release/image.tar
+          if-no-files-found: error
+
+  rebuild:
+    needs: [check]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        id: build
+        env:
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: |
+          digest=$(./scripts/release-image.sh "$GITHUB_REF_NAME" "$COMMIT" release/image.tar)
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
+
+  # The image that will be published, on each platform that it is for.
+  image:
+    needs: [check, build, rebuild]
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      DIGEST: ${{ needs.build.outputs.digest }}
+      REBUILT: ${{ needs.rebuild.outputs.digest }}
+      COMMIT: ${{ needs.check.outputs.commit }}
+    steps:
+      - name: Both builds gave the same image
+        run: |
+          echo "$DIGEST and $REBUILT"
+          test -n "$DIGEST" && test "$DIGEST" = "$REBUILT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: release
+      - name: Image runs non-root and read-only
+        run: |
+          test "$(./scripts/release-archive.sh digest release/image.tar)" = "$DIGEST"
+          ./scripts/release-archive.sh load release/image.tar auth1:release
+          ./scripts/check-image.sh auth1:release "$GITHUB_REF_NAME" "$COMMIT"
+
+  sbom:
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: release
+      - name: Bills of materials
+        run: ./scripts/release-archive.sh sbom release/image.tar sbom
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom
+          if-no-files-found: error
+
+  publish:
+    needs: [check, e2e, zap, build, rebuild, image, sbom]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the GitHub release
+      packages: write # the image
+      id-token: write # the signature of the attestations
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom
+      - name: Notes
+        run: ./scripts/release-notes.sh "$GITHUB_REF_NAME" "$IMAGE" "$DIGEST" >notes.md
+
+      # Refuses an archive that is not the image that was checked.
+      - name: Push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          ./scripts/release-archive.sh push release/image.tar "$DIGEST" "$IMAGE:$VERSION"
+      - name: Provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Bill of materials, linux/amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          sbom-path: sbom/sbom-linux-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Bill of materials, linux/arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          sbom-path: sbom/sbom-linux-arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      # Last, so that a release names only what is there. "gh" marks a full release as the latest by its version.
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "auth1 $VERSION" --notes-file notes.md "${flags[@]}" sbom/*.spdx.json

@@ -2,10 +2,10 @@
 
 | Field | Contents |
 |---|---|
-| Status | Draft |
-| Version | 0.6 |
-| Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-15, D-16, I-7, I-8, I-15 |
+| Status | Final |
+| Version | 1.0 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 1.0: D-15, D-16, I-7, I-8, I-15 |
 | Owner | Arafat Hasan |
 
 The outbox, the relay, the CloudEvents mapping, the delivery port and its adapters, the resolver

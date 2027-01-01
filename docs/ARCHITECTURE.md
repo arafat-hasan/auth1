@@ -1,8 +1,6 @@
 # Architecture
 
-auth1 is being redesigned for its 1.0 release. The design is the source of truth; the pre-1.0
-prototype was removed and is kept in git history only (no data or API compatibility is kept, since
-nothing runs in production).
+How auth1 is designed, on one page, and where to read more. The design is the source of truth for the code.
 
 ## Where the design lives
 

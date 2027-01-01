@@ -2,10 +2,10 @@
 
 | Field | Contents |
 |---|---|
-| Status | Draft |
-| Version | 0.8 |
+| Status | Final |
+| Version | 1.0 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.28: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
+| SDD | [design.md](../design.md) 1.0: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
 | Owner | Arafat Hasan |
 
 Access tokens, sessions, refresh rotation, browser transport, the signing keyring, the JWKS,

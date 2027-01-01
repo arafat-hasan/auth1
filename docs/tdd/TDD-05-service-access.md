@@ -2,10 +2,10 @@
 
 | Field | Contents |
 |---|---|
-| Status | Draft |
-| Version | 0.7 |
+| Status | Final |
+| Version | 1.0 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.29: D-13, D-14, I-9 |
+| SDD | [design.md](../design.md) 1.0: D-13, D-14, I-9 |
 | Owner | Arafat Hasan |
 
 How backend services authenticate to auth1, how scopes are enforced, how idempotency works, and the

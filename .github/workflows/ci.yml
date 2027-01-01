@@ -64,13 +64,13 @@ jobs:
       - name: Image runs non-root and read-only
         run: make check-image
 
-  reproducible:
+  release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Two builds of the release's image are the same
-        run: make check-reproducible
+      - name: A release's image is reproducible and can be pushed
+        run: make check-release
 
   compose:
     runs-on: ubuntu-latest

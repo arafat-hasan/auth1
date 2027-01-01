@@ -5,7 +5,7 @@ COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .PHONY: build test e2e zap load load-hash load-smoke lint vuln generate spec-lint spec-diff migrate \
-	image check-image check-reproducible check-compose check-k8s check-alerts compose-up compose-down
+	image check-image check-release check-compose check-k8s check-alerts compose-up compose-down
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/auth1 ./cmd/auth1
@@ -45,7 +45,7 @@ lint:
 	golangci-lint run
 
 vuln:
-	GOTOOLCHAIN=$$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+	GOTOOLCHAIN=$$(go env GOVERSION) go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 generate:
 	go generate ./...
@@ -53,8 +53,8 @@ generate:
 # Lints the contracts: vacuum for OpenAPI, the AsyncAPI CLI for AsyncAPI.
 spec-lint:
 	go -C tools tool vacuum lint -b -d -r ../api/vacuum.yaml ../api/openapi.yaml
-	npx --yes @asyncapi/cli@6.2.2 config analytics --disable >/dev/null
-	SUPPRESS_NO_CONFIG_WARNING=1 npx --yes @asyncapi/cli@6.2.2 validate api/asyncapi.yaml
+	npx --yes @asyncapi/cli@6.3.1 config analytics --disable >/dev/null
+	SUPPRESS_NO_CONFIG_WARNING=1 npx --yes @asyncapi/cli@6.3.1 validate api/asyncapi.yaml
 
 # Breaking changes in both contracts, and their versions, against the newest release tag.
 spec-diff:
@@ -72,9 +72,10 @@ image:
 check-image: image
 	./scripts/check-image.sh $(IMAGE) $(VERSION) $(COMMIT)
 
-# Builds the image as a release does, twice and for each platform, and compares the digests. A few minutes.
-check-reproducible:
-	./scripts/check-reproducible.sh $(VERSION) $(COMMIT)
+# What a release does with the image, without publishing it: two builds compared, the checks above, the bills of
+# materials and a push to a registry of its own. A few minutes.
+check-release:
+	./scripts/check-release.sh $(VERSION) $(COMMIT)
 
 # The local stack (deploy/compose/README.md). check-compose runs one of its own and removes it.
 COMPOSE = VERSION=$(VERSION) COMMIT=$(COMMIT) docker compose --file deploy/compose/compose.yaml

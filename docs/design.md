@@ -3,12 +3,12 @@
 | Field | Contents |
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
-| Status | Draft |
-| Version | 0.31 (design of auth1 1.0) |
+| Status | Final |
+| Version | 1.0 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.21 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 1.0 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -1116,6 +1116,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Database dump (I) | Field encryption with bound associated data; blind indexes; peppered Argon2id; secrets outside the database | A dump together with the mounted secrets exposes values |
 | Signing-key compromise (S) | Keys only in mounted secrets; immediate rotation and `sessions revoke-all --confirm all-accounts` (TDD-04) | Tokens signed with the old key work until relying services refresh the JWKS |
 | Secrets leaking through messaging (I) | References only, resolved at send time; nothing secret in events or logs | — |
+| A forged or altered release (T) | Only a commit on `master` that passed CI is released; the image is reproducible, and its provenance is signed; one job may publish, and only what was checked | Whoever controls the repository's owner account or GitHub itself can publish. A deployment that does not verify the image trusts the registry |
 | Audit tampering (R) | Append-only by grants; operator commands audited | A database superuser can still alter rows |
 
 ## 13. Failure modes
@@ -1257,7 +1258,7 @@ The build order is part of the implementation plan, written after the TDDs are a
 |---|---|---|---|
 | O-1 | The notification service's request API and resolver contract are not published. The shapes in `api/openapi.yaml` are auth1's proposal | The notification service adopts one resolver contract for every resolver, keeping D-16's rules; auth1 then pins and conforms | auth1 and notification owners |
 | O-2 | Erasing a deleted account's personal data on request | Built as `auth1 accounts erase` (TDD-01 §5.1), run when a product's law requires it. Open: whether a product needs it as a service operation too | Product owner |
-| O-3 | Final Argon2id parameters and replica sizing | Set from the load test (§15) on the target hardware | auth1 owner |
+| O-3 | Final Argon2id parameters and replica sizing | Set from the load test (§15) on the target hardware. None has run there, so 1.0.0 is released with the defaults of D-7, and the throughput of §5 is not yet shown | auth1 owner |
 | O-4 | OpenID Connect, third-party and cross-site clients | Authorization code + PKCE on the same sessions and keys; resource-scoped audiences | auth1 owner |
 | O-5 | WebAuthn / passkeys | A second-factor type beside TOTP after 1.0; later a first factor | auth1 owner |
 | O-7 | A cap on concurrent sessions per account | None in 1.0; revisit if a product asks | auth1 owner |
@@ -1298,3 +1299,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.29 | 2027-01-01 | D-12: says why sessions last 7 days idle and 30 in all, against NIST SP 800-63B-4, and what a deployment that needs AAL2 sets; before, the lifetimes had no reason. D-18: names the inventories of keys, data and logs, and the request hash of an idempotency key is a MAC; before, it had no key, and a request can hold an address |
 | 0.30 | 2027-01-01 | §5: the throughput that the latencies are to hold at, and the deployment they are for; before, the load test had no target rate. §15: what the load test covers, overload and a lost replica included. O-3 stays open: no test has run on hardware like production's |
 | 0.31 | 2027-01-01 | D-7: `max_concurrent` × memory bounds what hashes use, not a replica's memory; before, it was called the peak, and replicas were killed for memory in the load test. Each replica gets a limit for Go's memory |
+| 1.0 | 2027-01-01 | The design of auth1 1.0.0. §10: what a breaking change is, and that each contract has a version of its own; before, only `/v1` was named. C-4, D-19: a breaking change of the events fails CI too, and nothing is warn-only any more. §12: a forged or altered release. O-3: 1.0.0 is released with the default Argon2id parameters and O-3 stays open, which is the owner's decision |

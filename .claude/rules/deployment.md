@@ -5,6 +5,9 @@ paths:
   - ".github/dependabot.yml"
   - "deploy/{compose,k8s}/**"
   - "test/deploy/**"
+  - "scripts/release-*.sh"
+  - ".github/workflows/release.yml"
+  - "CHANGELOG.md"
 ---
 
 # Deployment
@@ -29,3 +32,15 @@ paths:
 - `test/deploy` holds `deploy/k8s` to the configuration it mounts (`GOMEMLIMIT` and memory from `passwords.argon2`, grace
   period, every secret file mounted, no `subPath`, service links off): a new secret file in the
   configuration needs its Secret and mount in both pods.
+
+## Releases (TDD-08 §10.2, WP-93)
+
+- **Never create or push a tag, or publish an image or a release, unless the user asks for that very step.** A `v*`
+  tag starts `release.yml`, which publishes.
+- `release-check.sh` wants the heading `## X.Y.Z`, with nothing after it, and a text under it. `release-notes.sh`
+  turns the changelog's relative links into links at the tag, so write them as paths from the root.
+- `release.yml` cannot run without a tag. What it does to the image is in `scripts/`, which `make check-release`
+  runs against a registry of its own; `test/deploy/release_test.go` holds the rights of its jobs.
+- Actions in `release.yml` and in the workflows it calls are pinned by commit, with the version as a comment, which
+  Dependabot updates too.
+- A new BuildKit in `release-image.sh` may change the digest of an old commit's image: say so in the changelog.
