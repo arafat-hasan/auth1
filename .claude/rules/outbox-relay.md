@@ -60,6 +60,8 @@ paths:
   example's is).
 - `auth1 outbox list --parked | retry <id> | skip <id> --actor <name>` is `ops.Outbox` over
   `postgres.ParkedOutbox` (only parked rows, else `app.ErrNotParked`), audited as the operator.
+- The contract lets `data` have unknown fields (SDD D-15), and `eventtest.New` closes it again, so a new field of an
+  event fails the tests until `api/asyncapi.yaml` names it.
 - Tests validate bodies with `internal/testing/eventtest` (`New(t).Check(t, body)`) and use
   `internal/testing/rabbitmqtest` (`URL`, `Exchange` per test, `Consume`, `NewServer` with `Stop`/`Start`);
   a package using both containers has `TestMain` call `os.Exit(pgtest.Run(func() int { return

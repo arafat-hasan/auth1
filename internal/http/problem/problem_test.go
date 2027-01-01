@@ -241,7 +241,7 @@ func TestUnknownDomainCode(t *testing.T) {
 	}
 }
 
-// TestWriteNotImplemented checks the 501 of an operation with no handler yet: a problem with no
+// TestWriteNotImplemented checks the 501 of an operation with no handler: a problem with no
 // code, because the SDD §10 catalogue has none for it.
 func TestWriteNotImplemented(t *testing.T) {
 	t.Parallel()

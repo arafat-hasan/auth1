@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
-| Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-15, D-16, I-7, I-8, I-15 |
+| Version | 0.7 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 0.32: D-15, D-16, I-7, I-8, I-15 |
 | Owner | Arafat Hasan |
 
 The outbox, the relay, the CloudEvents mapping, the delivery port and its adapters, the resolver
@@ -175,6 +175,10 @@ change, a role removal, an operator), not sign-outs. `account.mfa_removed`, `acc
 
 **No identifier value, display name or secret appears in any event** (SDD T-9). The schemas and
 examples are in `api/asyncapi.yaml`, which is the final word.
+
+The schemas let a `data` have fields that they do not name, because a later version may add some (SDD D-15).
+`internal/testing/eventtest` closes them before it checks what auth1 publishes, so a field that is missing
+from the contract, or a value that must not be there, fails the tests.
 
 ## 5. Delivery requests
 

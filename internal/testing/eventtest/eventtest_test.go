@@ -110,3 +110,31 @@ func TestValidatorRefuses(t *testing.T) {
 		})
 	}
 }
+
+// TestContractLetsDataGrow: a consumer that validates with the contract as published accepts a field that a
+// later version adds to data (SDD D-15), though the Validator, for auth1's own events, refuses one.
+func TestContractLetsDataGrow(t *testing.T) {
+	t.Parallel()
+	v, err := loadContract(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict := New(t)
+	for _, body := range v.Examples() {
+		var m map[string]any
+		if err := json.Unmarshal(body, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["data"].(map[string]any)["added_later"] = true
+		grown, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Validate(grown); err != nil {
+			t.Errorf("%s: the contract refuses a new field: %v", m["type"], err)
+		}
+		if err := strict.Validate(grown); err == nil {
+			t.Errorf("%s: the Validator accepts a field that the contract does not name", m["type"])
+		}
+	}
+}

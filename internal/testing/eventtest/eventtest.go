@@ -29,7 +29,7 @@ type Message struct {
 	DataVersion int
 }
 
-// Validator checks event bodies against api/asyncapi.yaml. It is safe for concurrent use.
+// Validator checks event bodies against api/asyncapi.yaml, and refuses a field of data that it does not name. It is safe for concurrent use.
 type Validator struct {
 	compiler *jsonschema.Compiler
 	messages map[string]Message // components.messages key -> message
@@ -45,7 +45,7 @@ const resource = "asyncapi.json"
 // New loads api/asyncapi.yaml, failing t if it does not load.
 func New(t TB) *Validator {
 	t.Helper()
-	v, err := load()
+	v, err := loadContract(true)
 	if err != nil {
 		t.Fatalf("eventtest: %v", err)
 		return nil
@@ -53,7 +53,8 @@ func New(t TB) *Validator {
 	return v
 }
 
-func load() (*Validator, error) {
+// loadContract reads the contract. closed refuses fields of data that it does not name.
+func loadContract(closed bool) (*Validator, error) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		return nil, fmt.Errorf("cannot locate the source file")
@@ -65,6 +66,11 @@ func load() (*Validator, error) {
 	var y any
 	if err := yaml.Unmarshal(raw, &y); err != nil {
 		return nil, fmt.Errorf("parse the contract: %w", err)
+	}
+	if closed {
+		if err := closeData(y); err != nil {
+			return nil, err
+		}
 	}
 	js, err := json.Marshal(y)
 	if err != nil {
@@ -129,6 +135,30 @@ func load() (*Validator, error) {
 		}
 	}
 	return v, nil
+}
+
+// closeData makes the schema of every message's data refuse the fields that it does not name. The contract
+// itself lets data grow (SDD D-15), but what auth1 publishes now must be in it.
+func closeData(contract any) error {
+	at := func(v any, key string) any {
+		m, _ := v.(map[string]any)
+		return m[key]
+	}
+	messages, _ := at(at(contract, "components"), "messages").(map[string]any)
+	for name, message := range messages {
+		parts, _ := at(at(message, "payload"), "allOf").([]any)
+		closed := false
+		for _, part := range parts {
+			if data, ok := at(at(part, "properties"), "data").(map[string]any); ok && data["properties"] != nil {
+				data["additionalProperties"] = false
+				closed = true
+			}
+		}
+		if !closed {
+			return fmt.Errorf("message %s has no schema of its data to close", name)
+		}
+	}
+	return nil
 }
 
 // messageKey is the components.messages key of an event type at a data version.

@@ -16,6 +16,9 @@ info:
     **No identifier value (email, phone), display name or secret (password, code, token) ever
     appears in an event.** A consumer that needs a value reads it from the directory API.
 
+    **Fields may be added.** Within a `dataversion`, a later version of auth1 may add fields to `data`.
+    A consumer ignores the ones it does not know, and must not refuse the event for them.
+
     Design: docs/design.md D-15 and docs/tdd/TDD-06-events-and-delivery.md.
   contact:
     name: auth1 maintainers
@@ -643,7 +646,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - client_id
@@ -703,7 +705,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - identifier_id
@@ -757,7 +758,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - identifier_type
@@ -816,7 +816,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - changed
@@ -871,7 +870,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - actor
@@ -916,7 +914,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - second_factor
@@ -973,7 +970,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - via
@@ -1026,7 +1022,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - actor
@@ -1071,7 +1066,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - actor
@@ -1116,7 +1110,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - status
@@ -1183,7 +1176,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - roles
@@ -1257,7 +1249,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - reason
@@ -1317,7 +1308,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - client_id
@@ -1368,7 +1358,6 @@ components:
               const: 1
             data:
               type: object
-              additionalProperties: false
               required:
               - account_id
               - actor
