@@ -33,7 +33,8 @@ paths:
   answers bind failures with `422 VALIDATION_FAILED` (`413` for a body found over the limit while decoding;
   `problem.WriteBindError`).
 - API tests check exchanges with `internal/testing/apitest` (`apitest.New(t).Serve(t, h, req)`,
-  libopenapi-validator). vacuum and oasdiff are `tool`s in `tools/go.mod` (`go -C tools tool …`).
+  libopenapi-validator). Any change of a contract, if only of a description, raises its `info.version` once a
+  release has it (`make spec-diff`, SDD §10). vacuum and oasdiff are `tool`s in `tools/go.mod` (`go -C tools tool …`).
 
 ## Security headers
 

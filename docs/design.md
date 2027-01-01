@@ -812,7 +812,7 @@ The full table is in TDD-07. The principles:
 | Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows, except that of sessions, where a shorter one only makes a device unknown sooner (TDD-07 §4). Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command, `auth1 accounts erase` (O-2, TDD-01 §5.1) |
 | Backup and restore | The platform's point-in-time recovery (A-7). After any restore to an earlier point, the runbook revokes every session (`auth1 sessions revoke-all --confirm all-accounts`), because the restored rows may bring back revoked sessions or used refresh tokens. It also repeats the key rotations and erasures made since that point (TDD-08 §6.13) |
 | Jobs | Outbox relay; flow expiry; erasing grace successors; purges; clearing audit IPs; creating audit partitions; re-encryption on request |
-| Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code and on contract lint errors (vacuum; the AsyncAPI CLI), and runs `oasdiff` against the last release tag, warn-only until `v1.0.0` |
+| Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code, on contract lint errors (vacuum; the AsyncAPI CLI), and on a breaking change of either contract since the newest release (`oasdiff` for the HTTP contract; a comparison of auth1's own for the events, which `oasdiff` does not read) |
 
 *Detail: TDD-08.*
 
@@ -1010,7 +1010,9 @@ The other flows are in TDD-02 and TDD-03.
 | [`api/asyncapi.yaml`](../api/asyncapi.yaml) | The lifecycle events, as CloudEvents |
 
 - **Base path.** Every path is served under `http.base_path` *(cfg, default empty)*.
-- **Versioning.** Paths carry `/v1`. Within `v1`, changes are additive; `oasdiff` against the last release fails a breaking change in CI.
+- **Versioning.** Paths carry `/v1`. Within `v1`, changes are additive, and a breaking one needs `/v2`. In the events a breaking change needs a new `dataversion` (D-15). CI compares both contracts with the newest release and fails a breaking change.
+- **What is breaking.** An operation, event type, parameter or field that goes, though it was optional; a field that a request must now have; a field that an answer or event may now leave out; another type or form of a value. Also a new value of an enumeration in an answer, an event or the delivery request: whoever reads it may know only the old ones.
+- **A contract's version.** Each contract has a semantic version of its own, `info.version`. Both are `1.0.0` in auth1 1.0.0. From then on they move apart from auth1's version and from each other: a breaking change raises the first number, an additive one the second, and a correction of the text the third. Any change raises it, which CI checks, so one version of a contract is always one text.
 - **Authentication schemes.** Bearer access token (people); service identity or client-credentials token (services); the refresh cookie; a flow handle in the request body.
 - **Bodies.** JSON only; state-changing browser endpoints check `Origin` and answer a refused one with `ORIGIN_NOT_ALLOWED` (TDD-04 §4.2).
 - **Pagination.** Opaque cursors, ordered by id (UUIDv7).
@@ -1171,7 +1173,7 @@ Every alert has a runbook.
 | Unit | Domain state machines and policies, exhaustively (every cell of §8.1); normalisation (with fuzzing); token claims; keyring states; `amr` composition |
 | Repository | Every query against PostgreSQL 18 in a container: partial unique indexes, conditional updates, outbox claim order |
 | API | Every endpoint validated against the OpenAPI document |
-| Contract | AsyncAPI examples validate; `oasdiff` fails a breaking change |
+| Contract | AsyncAPI examples validate; a breaking change of either contract since the newest release fails |
 | End to end | auth1 with PostgreSQL, Redis, a broker and a fake notification service that calls the resolver |
 | Load | Sign-in, refresh and the JWKS at the throughput of §5, together, with every answer checked; also with a replica lost, and past the capacity, where a prompt 503 is right and a replica killed for memory is not. On hardware like production's it sets the Argon2id parameters and replica size (O-3) |
 

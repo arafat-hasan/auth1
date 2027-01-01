@@ -43,7 +43,7 @@ make lint                  # go vet + golangci-lint v2 (.golangci.yml)
 make vuln                  # govulncheck ./..., also run every day (TDD-08 §10.1)
 make generate              # go generate ./...: internal/http/gen from api/openapi.yaml (CI fails if stale)
 make spec-lint             # vacuum (api/vacuum.yaml) on openapi.yaml, AsyncAPI CLI on asyncapi.yaml
-make spec-diff             # oasdiff breaking against the newest v* tag (warn-only in CI until v1.0.0)
+make spec-diff             # fails on a breaking change of api/ since the newest vX.Y.Z tag, and on one that keeps info.version
 ./bin/auth1 version        # version, commit, Go version
 ./bin/auth1 config check --config config.example.yaml   # load and validate a configuration
 AUTH1_APP_ENVIRONMENT=development AUTH1_DELIVERY_ADAPTER=capture ./bin/auth1 serve --config config.example.yaml   # API on :8080, metrics on :9090

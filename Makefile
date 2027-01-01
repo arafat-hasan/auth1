@@ -54,9 +54,9 @@ spec-lint:
 	npx --yes @asyncapi/cli@6.2.2 config analytics --disable >/dev/null
 	SUPPRESS_NO_CONFIG_WARNING=1 npx --yes @asyncapi/cli@6.2.2 validate api/asyncapi.yaml
 
-# Breaking changes in the OpenAPI contract against the last v* tag.
+# Breaking changes in both contracts, and their versions, against the newest release tag.
 spec-diff:
-	./scripts/oasdiff.sh
+	./scripts/spec-diff.sh
 
 # make migrate ARGS="status --config config.yaml --dsn-file <migrator dsn>"
 migrate:

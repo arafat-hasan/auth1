@@ -67,6 +67,7 @@ internal/
 test/e2e/                  the acceptance cases of SDD §15, against the built image and the local stack
 test/deploy/               what deploy/k8s must agree on with the configuration, and docs/runbooks with the code
 test/security/             the form of docs/security: the ASVS checklist and the threat review
+test/specdiff/             the event contract and both versions against a release (§10)
 test/zap/                  the ZAP scan of the running stack: what it is given, and what passes
 deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
                            recording and alert rules (prometheus)
@@ -570,7 +571,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 | Unit | Go `testing`, table-driven; native fuzzing | Domain state machines (every cell of SDD §8.1); policies; normalisers, the XFCC parser, the PHC parser and cookie codecs (fuzzed) |
 | Repository | `testcontainers-go` with PostgreSQL 18 | Every query; partial unique indexes; conditional updates; the relay claim under concurrency |
 | API | A request/response validator against `api/openapi.yaml` (`pb33f/libopenapi-validator`, which handles OpenAPI 3.1) | Every endpoint's success and error shapes |
-| Contract | `oasdiff`, the AsyncAPI CLI | Breaking changes; event examples valid |
+| Contract | `oasdiff`, `test/specdiff`, the AsyncAPI CLI | Breaking changes of both contracts, and their versions; event examples valid |
 | End to end | The built image in the stack of `deploy/compose` (PostgreSQL, Redis, RabbitMQ, a fake notification service), driven over HTTP from outside; `make e2e` | SDD §15 acceptance cases |
 | Load | k6, in a stack of its own with the limits of `deploy/k8s`; `make load`, `make load-hash`, `make load-smoke` | Sign-in, refresh and JWKS at the target throughput; Argon2id tuning (SDD O-3) |
 | Security | `govulncheck`; ZAP, active and signed in, over every operation of the contract; `make zap` | Dependency and HTTP hygiene |
@@ -609,7 +610,7 @@ On every pull request:
 - `go vet`, `golangci-lint` and `govulncheck`
 - unit, repository and API tests
 - migrations up and down on an empty database
-- `oasdiff` against the last release tag; AsyncAPI validation
+- the contracts against the newest release (`make spec-diff`, below); AsyncAPI validation
 - the layering check (§2)
 - `auth1 config check` on the example configuration
 - in jobs of their own: the image, run non-root and read-only; the local stack, brought up from
@@ -620,6 +621,15 @@ On every pull request:
 - the load test's scripts at a few requests a second (`make load-smoke`), beside the e2e suite. It judges the
   answers and no latency, since a shared runner proves none
 - the ZAP scan (§9), in a workflow of its own, which keeps ZAP's report
+
+**The contracts against the newest release.** `scripts/spec-diff.sh` takes the newest `vX.Y.Z` tag of
+`origin`, never a pre-release, and fails on a breaking change as SDD §10 defines it, or on a change that did
+not raise `info.version`. `oasdiff` compares `api/openapi.yaml`, its webhook included, with four of its rules
+made stricter: it lets an optional field go. `test/specdiff` compares `api/asyncapi.yaml` and both versions.
+Of an event it compares each field's keywords and calls any change of one breaking, though it may only be
+tighter. An event's old `dataversion` may go when the newest release published a later one beside it. With no
+release tag the check passes and says so. Anything else that keeps it from comparing, such as an unreachable
+`origin` or a release without the contracts, fails it.
 
 On a release tag: the e2e suite and the ZAP scan again, the image build and an SBOM.
 

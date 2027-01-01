@@ -6,7 +6,7 @@ info:
   description: |
     Accounts, identifiers, credentials, second factors, sessions, tokens, account state and roles.
     One deployment serves one product; everything product-specific is deployment configuration.
-    Design: docs/design.md (SDD 0.3) and docs/tdd/.
+    Design: docs/design.md (the SDD) and docs/tdd/.
 
     Every path is served under the deployment's base path (`http.base_path`).
 
