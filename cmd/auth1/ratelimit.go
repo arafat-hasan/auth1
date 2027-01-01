@@ -23,7 +23,7 @@ func newRateLimits(cfg *config.Config, metrics *telemetry.Metrics) (*app.RateLim
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := redis.Open(cfg.Redis)
+	client, err := redis.Open(cfg.Redis, cfg.App.Environment)
 	if err != nil {
 		return nil, nil, err
 	}

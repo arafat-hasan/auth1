@@ -434,7 +434,11 @@ func serve(cmd *cobra.Command, path string, environ []string, info buildInfo, de
 	if err != nil {
 		return err
 	}
-	idempotent, err := idempotency.New(idempotency.Options{Match: gen.IdempotentRoute(cfg.HTTP.BasePath), Problems: pw})
+	requestMAC, err := crypto.NewMAC(keys.mac)
+	if err != nil {
+		return err
+	}
+	idempotent, err := idempotency.New(idempotency.Options{Match: gen.IdempotentRoute(cfg.HTTP.BasePath), Problems: pw, MAC: requestMAC})
 	if err != nil {
 		return err
 	}

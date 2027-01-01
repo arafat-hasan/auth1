@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 	checklist = "asvs-5.0-level-2.md"
 	threats   = "threat-model-review.md"
 	index     = "README.md"
+	inventory = "inventories.md"
 	sddFile   = repoRoot + "/docs/design.md"
 )
 
@@ -239,9 +242,85 @@ func TestThreats(t *testing.T) {
 func TestReferences(t *testing.T) {
 	t.Parallel()
 	sdd := readFile(t, sddFile)
-	for _, name := range []string{index, checklist, threats} {
+	for _, name := range []string{index, checklist, threats, inventory} {
 		for _, p := range referenceProblems(docs, readFile(t, filepath.Join(docs, name)), sdd) {
 			t.Errorf("%s: %s", name, p)
+		}
+	}
+}
+
+var (
+	createTable = regexp.MustCompile(`(?ms)^CREATE TABLE (\w+) \((.*?)^\)`)
+	byteColumn  = regexp.MustCompile(`(?m)^\s+(\w+)\s+bytea\b`)
+	addedBytes  = regexp.MustCompile(`(?m)^ALTER TABLE (\w+)[^;]*?(?:ADD COLUMN|ALTER COLUMN) (\w+) (?:TYPE )?bytea\b`)
+)
+
+// stored returns each table of the schema, and each binary column as "table.column": what is encrypted or
+// hashed is binary.
+func stored(schema string) []string {
+	var out []string
+	for _, m := range createTable.FindAllStringSubmatch(schema, -1) {
+		out = append(out, m[1])
+		for _, c := range byteColumn.FindAllStringSubmatch(m[2], -1) {
+			out = append(out, m[1]+"."+c[1])
+		}
+	}
+	for _, m := range addedBytes.FindAllStringSubmatch(schema, -1) {
+		out = append(out, m[1]+"."+m[2])
+	}
+	return out
+}
+
+// fileKeys returns the path of each configuration key that names a file, without list positions.
+func fileKeys(prefix string, v any) []string {
+	var out []string
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			p := strings.TrimPrefix(prefix+"."+k, ".")
+			if strings.HasSuffix(k, "_file") {
+				out = append(out, p)
+			}
+			out = append(out, fileKeys(p, child)...)
+		}
+	case []any:
+		for _, child := range v {
+			out = append(out, fileKeys(prefix, child)...)
+		}
+	}
+	return out
+}
+
+// TestInventories: the inventories name every table and binary column of the schema, and every file the
+// configuration names, so that a new one gets its level, its period and its rules.
+func TestInventories(t *testing.T) {
+	t.Parallel()
+	migrations, err := filepath.Glob(repoRoot + "/migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema strings.Builder
+	for _, m := range migrations {
+		schema.WriteString(readFile(t, m))
+	}
+	var example map[string]any
+	if err := yaml.Unmarshal([]byte(readFile(t, repoRoot+"/config.example.yaml")), &example); err != nil {
+		t.Fatal(err)
+	}
+	doc := readFile(t, filepath.Join(docs, inventory))
+	places, files := stored(schema.String()), fileKeys("", example)
+	// What must be found at least, or the patterns above have stopped matching.
+	for _, want := range []string{"auth_audit", "challenge_sends.target_bidx", "idempotency_keys.response"} {
+		if !slices.Contains(places, want) {
+			t.Errorf("%s not found in the migrations", want)
+		}
+	}
+	if want := "encryption.keyring_file"; !slices.Contains(files, want) {
+		t.Errorf("%s not found in the example configuration", want)
+	}
+	for _, name := range append(places, files...) {
+		if !strings.Contains(doc, "`"+name+"`") {
+			t.Errorf("%s does not name %s", inventory, name)
 		}
 	}
 }

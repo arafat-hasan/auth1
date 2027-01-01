@@ -156,13 +156,13 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 7.1.1 | 2 | Session lifetimes are documented and justified | Not met | 7 days idle and 30 days in all are documented (TDD-04 §2), without the reason they differ from NIST SP 800-63B. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 7.1.1 | 2 | Session lifetimes are documented and justified | Met | 7 days idle and 30 days in all. SDD D-12 says why they differ from NIST SP 800-63B-4, and what a deployment that needs AAL2 sets. [design.md](../design.md) |
 | 7.1.2 | 2 | The number of sessions is documented | Met | No cap: SDD O-7 ([SDD](../../docs/design.md) §18). A person sees and ends them all. |
 | 7.1.3 | 2 | Federated sessions are documented | Not applicable | No federation. |
 | 7.2.1 | 1 | Sessions are verified by the server | Met | [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), T-14 |
 | 7.2.2 | 1 | Session tokens are made per session | Met | T-14, [`TestCreateIdleCapped`](../../internal/adapters/postgres/sessions_test.go) |
 | 7.2.3 | 1 | Reference tokens are random, 128 bits at least | Met | 256 bits. [`TestNewLinkTokenAndHandle`](../../internal/domain/flow/secret_test.go), [`signin_complete.go`](../../internal/app/signin_complete.go) |
-| 7.2.4 | 1 | A new sign-in ends the old session | Not met | It makes a new session and token, but the one whose cookie it replaces lives on until it expires. [#154](https://github.com/arafat-hasan/auth1/issues/154) |
+| 7.2.4 | 1 | A new sign-in ends the old session | Met | The one whose refresh cookie the request carries, when it is the same account's on the same client, since [#154](https://github.com/arafat-hasan/auth1/issues/154). A native client signs out first. [`TestSignInReplacesSession`](../../internal/app/signin_replaced_pg_test.go), [`TestSignInReplacesSessionAPI`](../../cmd/auth1/signin_replaced_test.go) |
 | 7.3.1 | 2 | Idle sessions end | Met | [`TestFindTokenLive`](../../internal/adapters/postgres/sessions_test.go), [`TestRotateIdleCapped`](../../internal/adapters/postgres/sessions_rotate_test.go) |
 | 7.3.2 | 2 | Sessions end at a fixed age | Met | [`TestCreateIdleCapped`](../../internal/adapters/postgres/sessions_test.go), [`TestRotateIdleCapped`](../../internal/adapters/postgres/sessions_rotate_test.go) |
 | 7.4.1 | 1 | An ended session is not accepted | Met | At once by auth1 and introspection. A service that checks tokens alone accepts one until it expires, 15 minutes at most (SDD D-12). [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), [`TestSignOutStopsRefresh`](../../cmd/auth1/me_test.go) |
@@ -171,7 +171,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 7.4.4 | 2 | Signing out is easy to find | Duty | The relying product's pages; auth1 has the operation. |
 | 7.4.5 | 2 | Administrators can end sessions | Met | One account's by the service API, all by the operator command. [`TestAccountControlAPI`](../../cmd/auth1/accountcontrol_test.go), [`TestSessionsCmd`](../../cmd/auth1/operator_test.go) |
 | 7.5.1 | 2 | Sensitive changes need the password again | Met | And the second factor, when there is one. T-32, T-6, [`TestReauthSameAnswer`](../../internal/app/reauth_pg_test.go) |
-| 7.5.2 | 2 | People see and, after authenticating again, end sessions | Not met | They see and end them, but without authenticating again. [`TestRevokeOne`](../../internal/app/mysessions_pg_test.go). [#156](https://github.com/arafat-hasan/auth1/issues/156) |
+| 7.5.2 | 2 | People see and, after authenticating again, end sessions | Not met | They see and end them, but without authenticating again (SDD D-9). [`TestRevokeOne`](../../internal/app/mysessions_pg_test.go). [#156](https://github.com/arafat-hasan/auth1/issues/156). Accepted: see [README.md](README.md#accepted-risks) |
 | 7.6.1 | 2 | Session lifetimes agree across a federation | Not applicable | No federation. |
 | 7.6.2 | 2 | No session without the person's action | Not applicable | No federation. Every session follows a password or a code. |
 
@@ -237,11 +237,11 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 11.1.1 | 2 | A policy for keys and their life | Not met | TDD-08 §4 lists the secrets and their rotation, but not their life by a standard such as NIST SP 800-57. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
-| 11.1.2 | 2 | An inventory of cryptography | Not met | Keys and algorithms are spread over TDD-01, 03, 04, 05 and 08. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 11.1.1 | 2 | A policy for keys and their life | Met | [inventories.md](inventories.md) §1: the life of each key by NIST SP 800-57, who holds it, and where auth1 departs from the standard. Keeping to the periods is the deployment's |
+| 11.1.2 | 2 | An inventory of cryptography | Met | [inventories.md](inventories.md) §1.2: every key with its algorithm, what it may protect and what not, and the certificates. [`TestInventories`](../../test/security/checklist_test.go) finds a key file that is missing |
 | 11.2.1 | 2 | Proven implementations | Met | Go's standard library and `golang.org/x/crypto`: [`go.mod`](../../go.mod), [`field.go`](../../internal/adapters/crypto/field.go) |
 | 11.2.2 | 2 | Keys and algorithms can be replaced | Met | Signing, field and pepper keys are in keyrings: tokens, encrypted values and password hashes name their key, and passwords are hashed again when settings change. Two keys have no id beside their values, so replacing them costs more: the blind-index key needs every replica stopped (`auth1 crypto rebuild-bidx`), and the MAC key new recovery codes for everybody (TDD-08 §4). [`TestNeedsRehash`](../../internal/adapters/crypto/argon2id/hasher_test.go), [`TestRebuildIndexes`](../../internal/ops/rebuild_test.go), T-15 |
-| 11.2.3 | 2 | 128 bits of security | Not met | RSA keys of 2048 bits (112) are accepted for tokens and for clients. HMAC-SHA-1 in TOTP is under 6.5 and 11.4.1. [`TestLoadRefuses`](../../internal/adapters/keyring/file_test.go). [#150](https://github.com/arafat-hasan/auth1/issues/150) |
+| 11.2.3 | 2 | 128 bits of security | Met | P-256, or RSA of at least 3072 bits, for tokens and for clients, since [#150](https://github.com/arafat-hasan/auth1/issues/150). HMAC-SHA-1 in TOTP is under 6.5 and 11.4.1. [`TestLoadRefuses`](../../internal/adapters/keyring/file_test.go), [`TestParse`](../../internal/adapters/clientkeys/parse_test.go) |
 | 11.3.1 | 1 | No weak modes or padding | Met | Encryption is AES-256-GCM alone. For signatures see 11.6.1. [`field.go`](../../internal/adapters/crypto/field.go), [`TestOpenTamperedEveryByte`](../../internal/adapters/crypto/field_test.go) |
 | 11.3.2 | 1 | Approved ciphers only | Met | AES-256-GCM. [`field.go`](../../internal/adapters/crypto/field.go), [`TestSealNonceFresh`](../../internal/adapters/crypto/field_test.go) |
 | 11.3.3 | 2 | Changed ciphertext is refused | Met | [`TestOpenTamperedEveryByte`](../../internal/adapters/crypto/field_test.go), [`TestOpenOtherPlace`](../../internal/adapters/crypto/field_test.go), T-35 |
@@ -250,7 +250,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 11.4.3 | 2 | Signatures use a collision-resistant hash | Met | SHA-256. [`TestValidateRefusals`](../../internal/app/tokens/validate_test.go) |
 | 11.4.4 | 2 | Keys from passwords are stretched | Not applicable | No key comes from a password. |
 | 11.5.1 | 2 | Secrets are random, 128 bits at least | Met | Handles, links and tokens have 256 bits. Codes people type are shorter: see 6.5.4. [`TestNewLinkTokenAndHandle`](../../internal/domain/flow/secret_test.go) |
-| 11.6.1 | 2 | Approved signature algorithms only | Not met | RS256, the default, is RSASSA-PKCS1-v1_5, which appendix C disallows. ES256 is supported. [#150](https://github.com/arafat-hasan/auth1/issues/150) |
+| 11.6.1 | 2 | Approved signature algorithms only | Duty | The deployment, and each of its service clients, signs with ES256, the default since [#150](https://github.com/arafat-hasan/auth1/issues/150) (SDD D-12). RS256, which is RSASSA-PKCS1-v1_5 and which appendix C disallows, stays for a relying service that can verify nothing else. |
 
 ## V12 Secure communication
 
@@ -261,8 +261,8 @@ a few words of our own: read the standard for what each one asks. The standard i
 | 12.1.3 | 2 | A client certificate is trusted before its name is used | Met | Today by the sidecar's word alone, from a configured peer: auth1 ends no TLS, so `peer_cert`, which reads only a verified chain, finds no identity. [`TestWorkloadIdentity`](../../internal/http/middleware/caller/identity_test.go) |
 | 12.2.1 | 1 | TLS to every outside client | Duty | The proxy: [TDD-08](../../docs/tdd/TDD-08-operations-and-quality.md) §8. |
 | 12.2.2 | 1 | Publicly trusted certificates outside | Duty | The proxy. |
-| 12.3.1 | 2 | Every connection is encrypted | Not met | PostgreSQL, the broker, mail, SMS and JWKS need TLS in production. Redis cannot use it, so its password and the client addresses travel in the clear, and an `http` address for traces is accepted. So is one for the notification service, whose encryption is the mesh's (TDD-06 §8.1). [`client.go`](../../internal/adapters/redis/client.go). [#147](https://github.com/arafat-hasan/auth1/issues/147) |
-| 12.3.2 | 2 | Certificates are verified | Met | Mail, SMS, the broker and JWKS verify them, and outside development so must a PostgreSQL DSN, since [#148](https://github.com/arafat-hasan/auth1/issues/148). With `verify-ca` the host's name is not checked: TDD-08 §3.1 keeps it for a CA of the database's own. [`TestOpenRefuses`](../../internal/adapters/postgres/pool_test.go), [`TestMailBadCertificate`](../../internal/adapters/delivery/direct/mail_test.go) |
+| 12.3.1 | 2 | Every connection is encrypted | Met | PostgreSQL, the broker, mail, SMS and JWKS need TLS in production, and so do Redis and the trace collector since [#147](https://github.com/arafat-hasan/auth1/issues/147), unless the deployment states that a mesh encrypts them (`redis.tls`, `telemetry.otlp_tls`). The notification service may have an `http` address: it is called over the mesh, which also authenticates auth1 (TDD-06 §8.1). [`TestTLS`](../../internal/adapters/redis/tls_test.go), [`TestValidateRules`](../../internal/config/validate_test.go) |
+| 12.3.2 | 2 | Certificates are verified | Met | Mail, SMS, the broker, JWKS, Redis and the trace collector verify them, and outside development so must a PostgreSQL DSN, since [#148](https://github.com/arafat-hasan/auth1/issues/148). With `verify-ca` the host's name is not checked: TDD-08 §3.1 keeps it for a CA of the database's own. [`TestOpenRefuses`](../../internal/adapters/postgres/pool_test.go), [`TestMailBadCertificate`](../../internal/adapters/delivery/direct/mail_test.go) |
 | 12.3.3 | 2 | TLS between services | Duty | The mesh (SDD §6.1, A-5). A service without one uses client credentials over TLS. |
 | 12.3.4 | 2 | Internal certificates come from trusted authorities | Duty | The deployment mounts its authority, in the DSN's `sslrootcert` or the system's store. |
 
@@ -288,12 +288,12 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 14.1.1 | 2 | Sensitive data is classified | Not met | SDD D-18 names what is encrypted, but there are no protection levels. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
-| 14.1.2 | 2 | Each level has its rules | Not met | Encryption, retention and logging are documented by table and topic, not by level. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 14.1.1 | 2 | Sensitive data is classified | Met | [inventories.md](inventories.md) §2: five levels, and the level of what each table and each other place holds. [`TestInventories`](../../test/security/checklist_test.go) finds a table that is missing |
+| 14.1.2 | 2 | Each level has its rules | Met | [inventories.md](inventories.md) §2.1: for each level, encryption, protection against change, retention, logging and who may read it |
 | 14.2.1 | 1 | Nothing sensitive in a URL | Met | Secrets are in bodies and headers, and a query on a form operation is refused. [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), [`TestResolverLinks`](../../internal/app/resolver_test.go), T-9 |
 | 14.2.2 | 2 | Nothing sensitive in server caches | Met | `no-store` by default; Redis holds client addresses, service client ids and counts alone. [`TestSecurityHeaders`](../../internal/http/server/securityheaders_test.go), T-9 |
 | 14.2.3 | 2 | Nothing sensitive to third parties | Met | Messages leave as references. T-9, T-12 |
-| 14.2.4 | 2 | The rules of each level are carried out | Not met | The documented controls are (T-9, T-35), but with no levels this cannot be shown for each. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 14.2.4 | 2 | The rules of each level are carried out | Met | [inventories.md](inventories.md) §2.3 has the tests that hold each rule. T-9, T-35, [`TestInvitationsAPI`](../../cmd/auth1/invitations_test.go), [`TestPurgeByAge`](../../internal/adapters/postgres/retention_test.go) |
 | 14.3.1 | 1 | The browser forgets on sign-out | Duty | auth1 clears its cookie; the relying product clears its page and memory. |
 | 14.3.2 | 2 | Browsers do not cache answers | Met | Every answer but the public keys and metadata is `no-store`, since [#144](https://github.com/arafat-hasan/auth1/issues/144). [`TestSecurityHeaders`](../../internal/http/server/securityheaders_test.go) |
 | 14.3.3 | 2 | Nothing sensitive in browser storage | Duty | The relying product keeps the access token in memory (SDD D-12). |
@@ -320,7 +320,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 16.1.1 | 2 | An inventory of logs | Not met | What is logged and audited is documented (TDD-08 §5.1, SDD §14), but not where the logs are kept, for how long, or who reads them. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 16.1.1 | 2 | An inventory of logs | Met | [inventories.md](inventories.md) §3: what each layer logs, in what form, where it is kept, for how long, and who reads it |
 | 16.2.1 | 2 | Entries say when, where, who and what | Met | [`TestAccessLog`](../../internal/http/middleware/accesslog_test.go), [`TestAuditWrite`](../../internal/adapters/postgres/audit_test.go), [`TestSignInStepAudit`](../../internal/app/signin_test.go) |
 | 16.2.2 | 2 | Clocks agree, in UTC | Duty | Times are UTC ([`TestClockNow`](../../internal/adapters/system/clock_test.go)). The deployment keeps the clocks in step (A-4). |
 | 16.2.3 | 2 | Logs go only where documented | Met | Standard output and `auth_audit`: [`telemetry.go`](../../internal/telemetry/telemetry.go), [TDD-08](../../docs/tdd/TDD-08-operations-and-quality.md) §5.1 |

@@ -4,8 +4,8 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.26 (design of auth1 1.0) |
-| Date | 2026-12-31 |
+| Version | 0.29 (design of auth1 1.0) |
+| Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
 | Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.21 |
@@ -498,6 +498,7 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - A wrong password, or a wrong or missing second factor, answers the same `403 REAUTHENTICATION_REQUIRED`. A wrong password counts as a failed sign-in, a wrong or missing second factor as a failed factor verification (D-17).
 - Restricted sessions cannot perform sensitive operations (`ACCOUNT_RESTRICTED`).
 - Access tokens carry `auth_time` for relying services that want their own freshness rule, but auth1 does not use it.
+- **Ending one's sessions is not a sensitive operation**: the access token is enough to end one session or all the others. Accepted risk: a thief who has the token can sign the owner out. The thief gains little by it, and the owner signs in again; asking for the password would slow a person who is throwing an intruder out.
 
 | Option | Verdict |
 |---|---|
@@ -557,7 +558,19 @@ restricted session's tokens have `aud` = `tokens.self_audience` (D-5).
 **Sessions.** Created when a sign-in completes, per client. A session has an idle expiry (7 days
 *(cfg)*), an absolute expiry (30 days *(cfg)*), the `amr` and `auth_time` of its sign-in, and a
 revocation time. It holds no copy of the account's status or roles; a refresh reads them from the
-account.
+account. A completed sign-in ends the session whose refresh cookie the request carries, when it is the
+same account's on the same client: the browser no longer holds that session, so nothing but a stolen
+token could go on using it.
+
+*Why these lifetimes.* NIST SP 800-63B-4 recommends at most 30 days in all for a sign-in with one factor
+(AAL1), with no idle limit, and 24 hours in all with 1 hour idle for one with two (AAL2). The defaults keep to
+the first, and are stricter with the idle limit. They are longer than the second, for a session with `mfa`
+too: people stay signed in on their own devices, and asking for a code every day would teach them to do
+without MFA, which is optional (D-8). What makes up for it: an access token lives 15 minutes, a stolen
+refresh token is found out when it is used again, every sensitive operation asks for the password and the
+second factor afresh (D-9), and a person, a service or an operator can end a session at once. The
+lifetimes are one setting for the whole deployment. One whose product needs AAL2 sets
+`tokens.refresh_idle_ttl: 1h` and `tokens.refresh_absolute_ttl: 24h`, and `mfa: required` on its clients.
 
 **Refresh tokens** are opaque 256-bit values, stored as SHA-256, chained per session. Each use
 rotates the token.
@@ -579,7 +592,9 @@ rotates the token.
 - **Accepted residual risk:** an access token stays valid at relying services for up to 15 minutes after its session is revoked. A relying service that needs immediacy introspects.
 
 **Signing keys.** A keyring loaded from a mounted secret. Each key has a `kid` (its RFC 7638
-thumbprint), an algorithm (`RS256` by default, 2048 or 3072 bits; `ES256` allowed), and a state:
+thumbprint), an algorithm and a state. The algorithm is `ES256`, or `RS256` with at least 3072 bits for
+a deployment with a relying service that cannot verify `ES256`. The same two are taken from service
+clients (D-13).
 
 | State | In the JWKS | Signs |
 |---|---|---|
@@ -607,6 +622,7 @@ caller: the caller decides which audiences its routes accept.
 | Opaque refresh tokens, hashed, rotated and chained per session | JWT refresh tokens with blacklists in Redis (today's code) | An opaque token carries nothing to leak; revocation is a row, not a blacklist Redis can lose; reuse detection needs the chain |
 | Returning the stored successor inside the grace window | Issuing a second successor | Two live successors would fork the chain |
 | A keyring with `next`, `active`, `retired` | One key from a file (today's code) | Rotation without a gap in which relying services meet an unknown `kid` |
+| `ES256` as the default | `RS256`, from 2048 bits (the default until 0.27) | Common libraries and gateways verify both. `RS256` is RSASSA-PKCS1-v1_5, which OWASP ASVS 5.0 no longer approves, and 2048 bits give 112 bits of security; `ES256` gives 128, with shorter tokens. No attack on either is known, so `RS256` stays for those that need it |
 | Access tokens without personal data | The email in every token (today's code) | Tokens are cached by browsers and logged by proxies |
 
 *Detail: TDD-04.*
@@ -774,9 +790,9 @@ The full table is in TDD-07. The principles:
 - **Encrypted fields:** identifier values, display names, TOTP secrets, open challenge secrets, a refresh successor in its grace window.
 - **Keyring.** One `active` key encrypts; older keys only decrypt. Rotation adds a key, makes it active on every replica, and runs `auth1 crypto reencrypt` to rewrite old ciphertext. The old key is removed after a run that succeeds and finds nothing to rewrite.
 - **Blind index.** HMAC-SHA256 under its own key, over the type and the normalised value. It is long-lived: rotating it means recomputing every index from decrypted values, with every replica stopped (`auth1 crypto rebuild-bidx`): a replica holds one key, and two keys in use at once would break uniqueness.
-- **MACs.** OTPs and recovery codes are MAC'd under their own key. The device cookie has its own key.
+- **MACs.** OTPs, recovery codes and the request hashes of idempotency keys are MAC'd under their own key. The device cookie has its own key.
 - **Pepper.** The password pepper is a separate keyring (D-7).
-- **Every secret is a mounted file**, never a configuration value. The inventory and rotation procedures are in TDD-08.
+- **Every secret is a mounted file**, never a configuration value. The rotation procedures are in TDD-08. The inventory of keys and how long each may live, the protection levels of the data and the inventory of logs are in [`docs/security/inventories.md`](security/inventories.md).
 
 | Option | Verdict |
 |---|---|
@@ -1275,3 +1291,6 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.24 | 2026-12-31 | Operator commands. D-18: the blind-index key is rotated with every replica stopped; before, nothing said that two keys cannot be in use at once. O-2, D-19: `auth1 accounts erase` erases every personal value of a deleted account, not only its identifiers. D-18: the old field key goes only after a re-encryption that succeeds and finds nothing. §13: a restore repeats the key rotations and erasures made since |
 | 0.25 | 2026-12-31 | §14: an invalid field or pepper keyring has an alert, as an invalid signing keyring has; before, §13 promised one and §14 named the signing keyring alone |
 | 0.26 | 2026-12-31 | D-12: every answer carries the response headers that keep a browser from sniffing, rendering, framing or storing it; `Strict-Transport-Security` is the proxy's. Before, neither was said, and answers had only `Cache-Control`, where they held a secret or a state. §12: a recovery code is found by its keyed MAC, not compared in constant time |
+| 0.27 | 2027-01-01 | D-12: signing keys are `ES256` by default, and RSA keys, of auth1 and of service clients, have at least 3072 bits. Before, the default was `RS256`, from 2048 bits |
+| 0.28 | 2027-01-01 | D-12: a completed sign-in ends the session whose refresh cookie it replaces; before, that session lived until it expired. D-9: says why ending one's sessions asks for no password; before, it was left out without a reason |
+| 0.29 | 2027-01-01 | D-12: says why sessions last 7 days idle and 30 in all, against NIST SP 800-63B-4, and what a deployment that needs AAL2 sets; before, the lifetimes had no reason. D-18: names the inventories of keys, data and logs, and the request hash of an idempotency key is a MAC; before, it had no key, and a request can hold an address |

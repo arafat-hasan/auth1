@@ -3,6 +3,7 @@ package redis
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"os"
 	"time"
@@ -18,8 +19,9 @@ const callTimeout = 100 * time.Millisecond
 
 // Open returns a client for cfg, with the password read from redis.password_file when it is set.
 // It connects on first use, so serve starts while Redis is down, and never retries: a failed call
-// fails open at once.
-func Open(cfg config.Redis) (*goredis.Client, error) {
+// fails open at once. Unless cfg.TLS says otherwise in env, it connects over TLS and verifies the
+// server's certificate for the address's host (TDD-08 §3.1).
+func Open(cfg config.Redis, env config.Environment) (*goredis.Client, error) {
 	o := &goredis.Options{
 		Addr:                  cfg.Address,
 		DialTimeout:           callTimeout,
@@ -28,6 +30,9 @@ func Open(cfg config.Redis) (*goredis.Client, error) {
 		PoolTimeout:           callTimeout,
 		ContextTimeoutEnabled: true,
 		MaxRetries:            -1,
+	}
+	if cfg.TLS.Required(env) {
+		o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 	if cfg.PasswordFile.IsSet() {
 		raw, err := os.ReadFile(cfg.PasswordFile.Path())

@@ -26,7 +26,7 @@ keys:
 encryption:
   keyring_file: testdata/example/secrets/fields/keyring.yaml    # default /secrets/fields/keyring.yaml; field-encryption keys
   blind_index_key_file: testdata/example/secrets/fields/bidx.key # default /secrets/fields/bidx.key; blind-index key
-  mac_key_file: testdata/example/secrets/mac/mac.key            # default /secrets/mac/mac.key; OTP and recovery-code MAC key
+  mac_key_file: testdata/example/secrets/mac/mac.key            # default /secrets/mac/mac.key; MAC key of OTPs, recovery codes and request hashes
   device_cookie_key_file: testdata/example/secrets/mac/device.key # default /secrets/mac/device.key; device-cookie MAC key
 
 tokens:
@@ -174,7 +174,8 @@ outbox:
   publish_timeout: 5s                     # wait for a broker confirm
 
 database: { dsn_file: testdata/example/secrets/db/dsn, max_conns: 20, acquire_timeout: 2s }   # dsn_file default /secrets/db/dsn
-redis:    { address: redis:6379, prefix: "auth1:", password_file: "" }   # rate-limit windows only
+# Rate-limit windows only. tls: verify | mesh (plain: a mesh encrypts it); empty: verify, but plain in development
+redis:    { address: redis:6379, prefix: "auth1:", password_file: "", tls: "" }
 amqp:     { url_file: testdata/example/secrets/amqp/url }   # url_file default /secrets/amqp/url
 
 retention:
@@ -187,5 +188,6 @@ retention:
 
 telemetry:
   otlp_endpoint: ""                       # OTLP/HTTP collector base URL (spans go to /v1/traces); empty: no trace export
+  otlp_tls: ""                            # verify | mesh (http allowed: a mesh encrypts it); empty: verify, but http allowed in development
   service_name: auth1                     # service name in telemetry
   metrics_listen: ":9090"                 # internal listener for /metrics; keep it off the public edge

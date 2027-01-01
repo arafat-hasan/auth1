@@ -114,6 +114,8 @@ the limits and the credential checks (`reached`), and not if the seeding sent it
 `docs/security` is the ASVS 5.0 checklist and the threat review; `test/security` checks that each requirement is
 there once and that every file, test and case named exists, so renaming one of those means correcting the row,
 and a new threat in SDD §12 needs its row. A fixed finding changes its rows, the counts and the index.
+`inventories.md` has the keys with their periods, the protection levels of the data and the logs: a new table, `bytea`
+column or `_file` configuration key goes there, or `TestInventories` fails.
 
 ## Layout and guards
 
@@ -385,7 +387,8 @@ whole, IPv6 by /64) or `Check(ctx, rule, key)` for L-15's client id; it returns 
 `*domain.Error` with `RetryAfter`, and nil when allowed or when the limiter errs (fail open). The
 rules are `app.Rule` constants named after their `rate_limits` keys; `newRateLimits` in
 `cmd/auth1/ratelimit.go` builds them. `internal/adapters/redis` is the adapter: one Lua script per
-hit at `<redis.prefix>rl:<rule>:<key>`, scored by `app.Clock`, refused hits not counted, every call
+hit at `<redis.prefix>rl:<rule>:<key>`, over TLS unless `redis.tls` is `mesh` or, when empty, the
+environment is `development` (`config.LinkTLS`, also `telemetry.otlp_tls`), scored by `app.Clock`, refused hits not counted, every call
 bounded at 100 ms with no retries; it records `auth1_rate_limited_total{rule}` and
 `auth1_rate_limiter_errors_total`. `serve` registers `redis` as a non-critical readiness check.
 The client IP comes from `internal/http/clientip` (`Resolver` over `http.trusted_proxies`, its
@@ -478,7 +481,8 @@ status, the roles and the TOTP read under the lock; it resets the bucket, writes
 `app.StepCode`, not a `domain.Code`) or calls `Complete` with no flow. `Complete` (for WP-53 and
 WP-54, inside their transaction under the account and flow locks) refuses a flow that is not the
 account's `sign_in` on the client (`app.ErrCompletionMismatch`) and a session without `mfa` where
-I-16 needs one (`app.ErrMFANotPassed`), completes the flow, creates the session and its
+I-16 needs one (`app.ErrMFANotPassed`), completes the flow, ends the session of the request's
+refresh cookie (`Completion.RefreshCookie`, `replaced`; the same account's and client's only, by the final request alone), creates the session and its
 refresh token, issues the token through `app.AccessIssuer` (`tokens.Issuer.Issue`; `app` cannot
 import `tokens`), audits `sign_in` and sends the new-sign-in notice. `app.SignInThrottles`
 (`postgres.SignInThrottles`, `sign_in_throttles`): `Delay` and `KnownDevice` lock nothing, `Fail`
@@ -616,8 +620,8 @@ deletes expired `client_assertions`. Tests mint assertions with `internal/testin
 Idempotency (TDD-05 §4, I-9): `gen.Operation.Idempotent` marks the operations taking
 `Idempotency-Key` (routegen refuses it on one that is not a service operation), and
 `gen.IdempotentRoute` matches them. `internal/http/middleware/idempotency.New` (refusing a
-missing `Match` or `Problems`) is in `server.Options.APIMiddleware` after `caller.Resolver`: it
-checks the key (one value, 1–255 of `\x21-\x7E`, else `422`), hashes `method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖ JCS(body)` (`RequestHash`,
+missing `Match`, `Problems` or `MAC`) is in `server.Options.APIMiddleware` after `caller.Resolver`: it
+checks the key (one value, 1–255 of `\x21-\x7E`, else `422`), MACs `method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖ JCS(body)` (`RequestHash` over `app.RequestMAC`,
 `github.com/gowebpki/jcs`; a body that is not I-JSON is `422`) and keeps an
 `app.IdempotencyRequest` (caller `<kind>:<id>`; it prints, logs and marshals without the key) for
 `idempotency.From`; it opens no transaction. A use case opts in by calling

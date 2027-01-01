@@ -84,7 +84,7 @@ ok "a registration code went through the notification service and verified the e
 # service reads the file again every 30 s.
 published() { [ "$(curl --silent --show-error "$api/.well-known/jwks.json" 2>"$work/curl" | jq '.keys | length')" = "$1" ]; }
 published 2 || fail "the example keyring does not publish two keys"
-sed '/alg: ES256/,$d' "$work/secrets/signing/keyring.yaml" >"$work/secrets/signing/keyring.new"
+sed '/alg: RS256/,$d' "$work/secrets/signing/keyring.yaml" >"$work/secrets/signing/keyring.new"
 mv "$work/secrets/signing/keyring.new" "$work/secrets/signing/keyring.yaml"
 within 45 published 1 || fail "the running service did not see the replaced keyring $(cat "$work/curl")"
 ok "the running service picked up a replaced keyring"

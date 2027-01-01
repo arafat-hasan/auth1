@@ -20,7 +20,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 )
 
-// Client is a service client: its id and one signing key, RS256 (2048 bits) or ES256.
+// Client is a service client: its id and one signing key, RS256 (3072 bits) or ES256.
 type Client struct {
 	id   string
 	alg  jwa.SignatureAlgorithm
@@ -37,7 +37,7 @@ func NewClient(t testing.TB, id, alg string) *Client {
 	var err error
 	switch alg {
 	case "RS256":
-		key, err = rsa.GenerateKey(rand.Reader, 2048)
+		key, err = rsa.GenerateKey(rand.Reader, 3072)
 	case "ES256":
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	default:

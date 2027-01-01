@@ -41,7 +41,7 @@ func (a *API) ConfirmEnrolment(ctx context.Context, req gen.ConfirmEnrolmentRequ
 	}
 	b := req.Body
 	e, err := a.enrolment.Confirm(ctx, app.ConfirmEnrolment{Handle: flow.Secret(b.Handle), Code: flow.Secret(b.Code),
-		Origin: browser.Origin(ctx), IP: clientip.From(ctx)})
+		RefreshCookie: replacedCookie(ctx), Origin: browser.Origin(ctx), IP: clientip.From(ctx)})
 	if err != nil {
 		return nil, err
 	}

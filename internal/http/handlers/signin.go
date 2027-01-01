@@ -11,6 +11,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 	"github.com/arafat-hasan/auth1/internal/http/clientip"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/browser"
@@ -24,6 +25,14 @@ type SignIn interface {
 	VerifyOTP(ctx context.Context, cmd app.VerifySignInOTP) (app.SignInResult, error)
 }
 
+// replacedCookie is the refresh cookie of a request that may complete a sign-in, nil without one.
+func replacedCookie(ctx context.Context) session.Secret {
+	if v, ok := browser.RefreshCookie(ctx); ok {
+		return session.Secret(v)
+	}
+	return nil
+}
+
 // SignIn serves POST /v1/sessions.
 func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.SignInResponseObject, error) {
 	if a.signIn == nil {
@@ -31,7 +40,7 @@ func (a *API) SignIn(ctx context.Context, req gen.SignInRequestObject) (gen.Sign
 	}
 	b := req.Body
 	cmd := app.SignInPassword{ClientID: b.ClientId, Type: string(b.Identifier.Type), Value: b.Identifier.Value,
-		Password: flow.Secret(b.Password), Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
+		Password: flow.Secret(b.Password), RefreshCookie: replacedCookie(ctx), Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
 	if p := req.Params.UnderscoreUnderscoreHostAuth1Dev; p != nil {
 		cmd.DeviceCookie = *p
 	}
@@ -69,7 +78,7 @@ func (a *API) VerifySignInOtp(ctx context.Context, req gen.VerifySignInOtpReques
 		return nil, gen.ErrNotImplemented
 	}
 	cmd := app.VerifySignInOTP{Handle: flow.Secret(req.Body.Handle), Code: flow.Secret(req.Body.Code),
-		Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
+		RefreshCookie: replacedCookie(ctx), Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
 	if p := req.Params.UnderscoreUnderscoreHostAuth1Dev; p != nil {
 		cmd.DeviceCookie = *p
 	}
@@ -96,8 +105,8 @@ func (a *API) CompleteSignIn(ctx context.Context, req gen.CompleteSignInRequestO
 	if err != nil {
 		return nil, err
 	}
-	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, Origin: browser.Origin(ctx),
-		IP: clientip.From(ctx)}
+	cmd := app.SignInSecondFactor{Handle: flow.Secret(req.Body.Handle), Value: v, RefreshCookie: replacedCookie(ctx),
+		Origin: browser.Origin(ctx), IP: clientip.From(ctx)}
 	if p := req.Params.UserAgent; p != nil {
 		cmd.UserAgent = *p
 	}

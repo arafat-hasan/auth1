@@ -2,25 +2,19 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jws"
 
 	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 	"github.com/arafat-hasan/auth1/internal/testing/assertiontest"
@@ -133,49 +127,10 @@ func (s ccServer) serviceToken(t *testing.T) string {
 	return a.body["access_token"].(string)
 }
 
-// forgeClaims re-signs token with the example's active key (rs256.pem) with the claims in set
-// replaced.
+// forgeClaims re-signs token as resignWith does, with the claims in set replaced.
 func forgeClaims(t *testing.T, token string, set map[string]any) string {
 	t.Helper()
-	parts := strings.Split(token, ".")
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var c map[string]any
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	maps.Copy(c, set)
-	body, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// serve may have changed the directory; the repository is two up from this file.
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("no caller")
-	}
-	pemBytes, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "testdata/example/secrets/signing/rs256.pem")) //nolint:gosec // the repository's test key
-	if err != nil {
-		t.Fatal(err)
-	}
-	block, _ := pem.Decode(pemBytes)
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := jws.NewHeaders()
-	for k, v := range map[string]any{"kid": header(t, token)["kid"], "typ": "at+jwt"} {
-		if err := h.Set(k, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	out, err := jws.Sign(body, jws.WithKey(jwa.RS256(), key, jws.WithProtectedHeaders(h)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
+	return resignWith(t, token, func(c map[string]any) { maps.Copy(c, set) })
 }
 
 // TestIntrospectT24: a caller that is not the token's audience gets active true (the audience is

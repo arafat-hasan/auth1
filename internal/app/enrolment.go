@@ -15,6 +15,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/account"
 	"github.com/arafat-hasan/auth1/internal/domain/flow"
 	"github.com/arafat-hasan/auth1/internal/domain/mfa"
+	"github.com/arafat-hasan/auth1/internal/domain/session"
 )
 
 // The audit actions of forced enrolment.
@@ -231,12 +232,15 @@ func (e *Enrolment) settle(ctx context.Context, entry AuditEntry, op string, err
 }
 
 // ConfirmEnrolment confirms forced enrolment with a first code
-// (POST /v1/sessions/mfa/enrolment/confirm). It formats and logs without its handle or code.
+// (POST /v1/sessions/mfa/enrolment/confirm). It formats and logs without its handle, code or cookie.
 type ConfirmEnrolment struct {
 	Handle flow.Secret
 	Code   flow.Secret
-	Origin string // the request's Origin header, empty when absent (TDD-04 §4.2)
-	IP     netip.Addr
+	// RefreshCookie is the request's refresh cookie, if any: its session ends when this request
+	// completes the sign-in (TDD-04 §2).
+	RefreshCookie session.Secret
+	Origin        string // the request's Origin header, empty when absent (TDD-04 §4.2)
+	IP            netip.Addr
 }
 
 // String describes the request without its secrets.
@@ -365,7 +369,8 @@ func (e *Enrolment) Confirm(ctx context.Context, cmd ConfirmEnrolment) (_ Enroll
 			return err
 		}
 		out.SignedIn, err = e.d.SignIn.Complete(ctx, Completion{Account: la, ClientID: c.ID, Flow: &lf,
-			First: st.FirstFactor, Second: FactorPassed{Kind: flow.SecondTOTP}, DeviceID: st.DeviceID, IP: cmd.IP})
+			First: st.FirstFactor, Second: FactorPassed{Kind: flow.SecondTOTP}, DeviceID: st.DeviceID,
+			RefreshCookie: cmd.RefreshCookie, IP: cmd.IP})
 		return err
 	})
 	if err == errWrongCode { //nolint:errorlint // exactly the sentinel: a rollback failure joined to it is a failure

@@ -19,8 +19,8 @@ type IdempotencyRequest struct {
 	// Caller is "<kind>:<id>" for a service caller, or "system" for auth1's own requests.
 	Caller string
 	Key    string
-	// Hash is the request hash, 32 bytes: for HTTP, sha256(method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖
-	// JCS(body)), which the Idempotency-Key middleware computes (TDD-05 §4).
+	// Hash is the request hash, 32 bytes: for HTTP, a MAC of method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖
+	// JCS(body), which the Idempotency-Key middleware computes (TDD-05 §4).
 	Hash []byte
 }
 

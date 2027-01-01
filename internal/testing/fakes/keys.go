@@ -32,9 +32,9 @@ type testKey struct {
 }
 
 // testKeys are generated once per test binary, RSA generation being slow: an RS256 key (RSA
-// 2048) and an ES256 key (P-256).
+// 3072) and an ES256 key (P-256).
 var testKeys = sync.OnceValue(func() []testKey {
-	r, err := rsa.GenerateKey(rand.Reader, 2048)
+	r, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		panic(err)
 	}

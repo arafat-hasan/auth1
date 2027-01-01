@@ -32,11 +32,13 @@ type Options struct {
 	Match func(*http.Request) bool
 	// Problems renders refusals.
 	Problems *problem.Writer
+	// MAC computes the request hash.
+	MAC app.RequestMAC
 	// Caller returns the request's service caller; nil means caller.From.
 	Caller func(context.Context) (caller.Caller, bool)
 }
 
-// New returns the Idempotency-Key middleware; it refuses Options without Match or Problems.
+// New returns the Idempotency-Key middleware; it refuses Options without Match, Problems or MAC.
 // Install it after caller.Resolver and below middleware.BodyLimit. A request Match refuses passes
 // untouched. For one it matches, in this order:
 //   - anything but exactly one key of 1 to 255 characters in \x21-\x7E answers 422 VALIDATION_FAILED;
@@ -46,8 +48,8 @@ type Options struct {
 //   - otherwise the handler runs with the body intact and the app.IdempotencyRequest in its
 //     context (From).
 func New(o Options) (func(http.Handler) http.Handler, error) {
-	if o.Match == nil || o.Problems == nil {
-		return nil, errors.New("idempotency: the middleware needs Match and Problems")
+	if o.Match == nil || o.Problems == nil || o.MAC == nil {
+		return nil, errors.New("idempotency: the middleware needs Match, Problems and MAC")
 	}
 	callerOf := o.Caller
 	if callerOf == nil {
@@ -78,7 +80,7 @@ func New(o Options) (func(http.Handler) http.Handler, error) {
 				o.Problems.Write(w, r, &domain.Error{Code: domain.CodeValidationFailed, Detail: unreadDetail})
 				return
 			}
-			hash, err := RequestHash(r.Method, r.URL.EscapedPath(), body)
+			hash, err := RequestHash(o.MAC, r.Method, r.URL.EscapedPath(), body)
 			if err != nil {
 				o.Problems.Write(w, r, &domain.Error{Code: domain.CodeValidationFailed, Detail: bodyDetail})
 				return

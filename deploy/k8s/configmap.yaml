@@ -49,6 +49,7 @@ data:
       callers:
         - identity: spiffe://cluster.local/ns/example/sa/notification
           scopes: [delivery:resolve]
-    # Rate-limit windows only. auth1 is ready without Redis, and then applies no per-IP limit.
+    # Rate-limit windows only. auth1 is ready without Redis, and then applies no per-IP limit. It must
+    # speak TLS with a certificate for this host, unless `tls: mesh` says that the mesh encrypts the connection.
     redis: { address: "redis.example.com:6379" }
     database: { max_conns: 20 } # each replica opens at most max_conns + 3 connections (README.md)

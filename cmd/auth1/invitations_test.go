@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gowebpki/jcs"
 
 	"github.com/arafat-hasan/auth1/internal/testing/apitest"
 	"github.com/arafat-hasan/auth1/internal/testing/pgtest"
@@ -220,9 +222,34 @@ func (s inviteServer) testScopeAndReplay(t *testing.T) {
 	if again := s.invite(t, inviter, "r-1", body); again.status != first.status || string(again.raw) != string(first.raw) {
 		t.Errorf("replay %d %s; want the first answer", again.status, again.raw)
 	}
+	testRequestHashKeyed(t, s.db, "POST", "/v1/invitations", []byte(body))
 	s.invite(t, inviter, "r-1", inviteBody("secure", email)).want(t, http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_REUSED")
 	if n := s.count(t, "SELECT count(*) FROM outbox WHERE type = $1 AND subject = $2", invitationType, first.body["account_id"]); n != 1 {
 		t.Errorf("%d messages; want 1", n)
+	}
+}
+
+// testRequestHashKeyed: the stored hashes of the requests, which hold an address, cannot be made again
+// without the MAC key, for a service's invitation as for a bootstrap's.
+func testRequestHashKeyed(t *testing.T, db *sql.DB, method, path string, body []byte) {
+	t.Helper()
+	canonical, err := jcs.Transform(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := []byte(method + "\x00" + path + "\x00" + string(canonical))
+	stored := func(hash []byte) (n int) {
+		t.Helper()
+		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM idempotency_keys WHERE request_hash = $1", hash).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if plain := sha256.Sum256(request); stored(plain[:]) != 0 {
+		t.Error("the request hash has no key")
+	}
+	if stored(exampleMAC(t).Request(request)) != 1 {
+		t.Error("no request hash under the MAC key; the check would prove nothing")
 	}
 }
 
@@ -342,6 +369,8 @@ func TestBootstrapThroughServe(t *testing.T) {
 		if n := invitations(); n != 2 {
 			t.Fatalf("%d invitations; want one per address", n)
 		}
+		testRequestHashKeyed(t, db, "POST", "/v1/invitations",
+			[]byte(`{"email":"ada@example.org","display_name":"ada","client_id":"web","roles":["admin"],"locale":"en"}`))
 		// The logger redacts personal keys, so the line needs one that it does not.
 		for _, want := range []string{`"line":2`, `"line":3`} {
 			if !strings.Contains(logs(), want) {

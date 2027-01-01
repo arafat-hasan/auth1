@@ -324,6 +324,7 @@ type Redis struct {
 	Address      string     `koanf:"address"`
 	Prefix       string     `koanf:"prefix"`
 	PasswordFile SecretFile `koanf:"password_file"`
+	TLS          LinkTLS    `koanf:"tls"`
 }
 
 // AMQP is the amqp section.
@@ -343,7 +344,8 @@ type Retention struct {
 
 // Telemetry is the telemetry section.
 type Telemetry struct {
-	OTLPEndpoint  string `koanf:"otlp_endpoint"` // collector base URL, spans to /v1/traces; empty: no trace export
-	ServiceName   string `koanf:"service_name"`
-	MetricsListen string `koanf:"metrics_listen"` // internal listener for /metrics
+	OTLPEndpoint  string  `koanf:"otlp_endpoint"` // collector base URL, spans to /v1/traces; empty: no trace export
+	OTLPTLS       LinkTLS `koanf:"otlp_tls"`
+	ServiceName   string  `koanf:"service_name"`
+	MetricsListen string  `koanf:"metrics_listen"` // internal listener for /metrics
 }

@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
-| Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.26: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
+| Version | 0.8 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 0.28: D-5, D-6, D-12, I-3, I-6, I-13, I-14 |
 | Owner | Arafat Hasan |
 
 Access tokens, sessions, refresh rotation, browser transport, the signing keyring, the JWKS,
@@ -48,12 +48,13 @@ It carries `Cache-Control: no-store`.
 ## 2. Sessions
 
 - **Created** when a sign-in completes (TDD-02 §5.3), from the flow. The session records `client_id`, `amr` and `auth_time`, and the `device_id` from the device cookie (TDD-07 §4). Its `idle_expires_at` is now + `refresh_idle_ttl` and its `absolute_expires_at` is now + `refresh_absolute_ttl`.
+- **Replaced:** the request that completes a sign-in may carry a refresh cookie, which its answer overwrites. In the same transaction, under the account lock, the session of that cookie is locked (G-5) and revoked (`replaced`) when it is live and of the same account and client; the `sign_in` audit has its id as `replaced_session_id`. Any token of the session names it, a rotated one too. An unknown token, a session already ended, and one of another account or client are left as they are, and the sign-in goes on. The cookie counts on the request that creates the session, not on an earlier step, so a sign-in that is refused or never finished ends nothing. A native client's sign-in replaces nothing.
 - **Full or restricted** is decided each time tokens are issued, from the account's status at that moment.
 - **Listing:** `GET /v1/me/sessions` returns `session_id`, `client_id`, `created_at`, `last_used_at`, `user_agent` and `current` (true for the caller's own session).
 - **Revoking one:** `DELETE /v1/me/sessions/{id}` revokes one of the caller's own sessions (`user_revoked`).
 - **Revoking the others:** `DELETE /v1/me/sessions` revokes every session but the caller's (`user_revoked`). Not available to a restricted session.
 - **Sign-out:** `DELETE /v1/sessions/current` takes the bearer token or the refresh cookie, revokes that session (`signed_out`) and clears the cookie. A refused token (expired, say) gives way to the cookie when the request carries it, so a browser can sign out after its access token has expired. A `429` or `503` keeps the cookie, so the client can retry.
-- **Revoke reasons:** `signed_out`, `user_revoked`, `refresh_reuse`, `password_changed`, `password_reset`, `mfa_removed`, `mfa_reset`, `status_change`, `roles_removed`, `service_revoked`, `account_deleted`, `operator`.
+- **Revoke reasons:** `signed_out`, `user_revoked`, `refresh_reuse`, `password_changed`, `password_reset`, `mfa_removed`, `mfa_reset`, `status_change`, `roles_removed`, `service_revoked`, `account_deleted`, `operator`, `replaced`.
 - **Revoking everybody's** (`auth1 sessions revoke-all --confirm all-accounts`; `--account <id>` for one account), after a signing-key compromise or a restore (TDD-08 §6):
   - It revokes every live session created before the run started (`operator`), so a person who signs in again meanwhile stays signed in. A sign-in whose transaction began before the run counts: the run waits up to 10 s for such transactions, then fails and says that one is still open.
   - It takes 100 accounts at a time, in one transaction each, locking the accounts in id order. Each account gets `account.sessions_revoked` and an audit row in that transaction, and its version moves.
@@ -142,10 +143,10 @@ auth1 never sends `Strict-Transport-Security`: the proxy does (TDD-08 §8).
 
 ```yaml
 keys:
-  - alg: RS256
+  - alg: ES256
     state: retired
     private_key_file: /secrets/signing/k1.pem
-  - alg: RS256
+  - alg: ES256
     state: active
     private_key_file: /secrets/signing/k2.pem
   - alg: ES256
@@ -157,7 +158,7 @@ keys:
 and the entry). The file is one YAML document with no unknown field, and:
 - exactly one `active` key;
 - `alg` is `RS256` or `ES256`, and `state` is `next`, `active` or `retired`;
-- RSA keys of at least 2048 bits for `RS256`; P-256 for `ES256`;
+- P-256 for `ES256`; RSA keys of at least 3072 bits for `RS256`. A `retired` key is held to it too;
 - no duplicate keys (the same thumbprint twice).
 
 `private_key_file` is resolved against the keyring file's directory when it is not absolute. The
@@ -194,7 +195,9 @@ order. Response headers:
 
 ### 5.3 Rotation
 
-The operator procedure is in TDD-08 §6. `auth1 keys force-activate <kid>` sets
+The operator procedure is in TDD-08 §6. A rotation may change the algorithm. Relying services often accept a
+fixed list of algorithms, and publishing the key does not change that list: each must accept the new one
+before the key is `active`. `auth1 keys force-activate <kid>` sets
 `first_published_at = now() - min_publish_before_use` for that key, so it can sign at once. It is
 audited, and it is the only way to skip the wait (I-14). The key must be `active` or `next` in the
 keyring file the command reads; it need not have been published by a replica yet. The command never

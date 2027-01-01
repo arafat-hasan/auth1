@@ -322,6 +322,9 @@ paths:
         continues through the same steps and then receives a restricted session, unless the
         deployment refuses it with `ACCOUNT_RESTRICTED`. A wrong password, an unknown identifier
         and a deleted account all get `INVALID_CREDENTIALS`.
+
+        The request that completes a sign-in, here or at a later step, ends the session whose refresh
+        cookie it carries, when that session is the same account's on the same client.
       security: []
       parameters:
         - $ref: '#/components/parameters/DeviceCookie'

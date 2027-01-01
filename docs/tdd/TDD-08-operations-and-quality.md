@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.16 |
+| Version | 0.18 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.26: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.29: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -228,7 +228,7 @@ outbox:
   max_attempts: 20
   publish_timeout: 5s
 database: { dsn_file: /secrets/db/dsn, max_conns: 20, acquire_timeout: 2s }
-redis:    { address: redis:6379, prefix: "auth1:", password_file: "" }
+redis:    { address: redis:6379, prefix: "auth1:", password_file: "", tls: "" }   # tls: verify | mesh; empty: verify, outside development (§3.1)
 amqp:     { url_file: /secrets/amqp/url }
 retention:
   expired_registrations: 168h
@@ -239,6 +239,7 @@ retention:
   audit_client_details: 2160h
 telemetry:
   otlp_endpoint: ""                    # OTLP/HTTP collector base URL; empty: no trace export
+  otlp_tls: ""                         # verify | mesh; empty: verify, outside development (§3.1)
   service_name: auth1
   metrics_listen: ":9090"              # internal listener for /metrics; never behind the public edge
 ```
@@ -350,6 +351,18 @@ telemetry:
 - a `telemetry.metrics_listen` that is not `host:port` with a port from 1 to 65535, or that equals
   `http.listen`; a `telemetry.otlp_endpoint` that is not an absolute `http` or `https` URL, or that
   has a query or fragment; an empty `telemetry.service_name`. These apply in every environment.
+- a `redis.tls` or `telemetry.otlp_tls` that is not `verify`, `mesh` or empty, in every environment; and an
+  `http` `telemetry.otlp_endpoint` where `telemetry.otlp_tls` asks for TLS:
+
+| Value | The connection |
+|---|---|
+| `verify` | TLS 1.2 or later, with the certificate verified against the system roots and the host's name |
+| `mesh` | As the address says: plain to Redis, `http` or `https` to the collector. The deployment states that something else encrypts it, a mesh or a sidecar on the same host |
+| empty | `verify`; in `development`, as `mesh` |
+
+  A private authority is added to the system roots by `SSL_CERT_DIR`, the directory that holds its PEM file: the
+  image's own roots are a file, which is still read. A Redis whose certificate fails, or that speaks no TLS, does not stop auth1: the `redis` readiness check fails, and the
+  limits fail open (TDD-07 §8).
 
 ## 4. Secrets
 
@@ -358,13 +371,14 @@ telemetry:
 | `keys.keyring_file` + PEMs | Signing keys | §6.1 |
 | `encryption.keyring_file` | Field-encryption keys | §6.3 |
 | `encryption.blind_index_key_file` | Blind-index key | Rare, with every replica stopped; `auth1 crypto rebuild-bidx` (TDD-01 §3.2) |
-| `encryption.mac_key_file` | OTP and recovery-code MAC key | Rotate between batches: open OTPs fail and are resent; recovery codes must be regenerated, so effectively never |
+| `encryption.mac_key_file` | MAC key of OTPs, recovery codes and the request hashes of idempotency keys | Rotate between batches: open OTPs fail and are resent; a service that repeats a write of the last 24 h gets `IDEMPOTENCY_KEY_REUSED`; recovery codes must be regenerated, so effectively never |
 | `encryption.device_cookie_key_file` | Device-cookie MAC | Rotating it makes every device untrusted once |
 | `passwords.pepper_keyring_file` | Pepper keys | Add, activate; old hashes rehash at sign-in; remove the old key when no hash uses it |
 | `database.dsn_file`, `amqp.url_file`, `redis.password_file`, SMTP and SMS files | Credentials | By the platform |
 
 Key files are 32 random bytes, base64. Mounted secrets are re-read on change where the SDD says so
-(keyrings); the others are read at start-up.
+(keyrings); the others are read at start-up. How long each may be used, and what for, is in the
+[inventory of keys](../security/inventories.md#1-keys).
 
 ## 5. Observability
 
@@ -377,6 +391,7 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 - **Redaction** is applied by the handler. It covers `Authorization`, `Cookie`, `Set-Cookie`, and any key named `password`, `code`, `token`, `secret`, `email`, `phone`, `value`, `handle`, `recovery_code`.
 - Identifier values are never logged, not even masked.
 - Request logs record method, route pattern (not the raw path), status and duration.
+- Where the logs are kept, for how long and who reads them: the [inventory of logs](../security/inventories.md#3-logs).
 
 ### 5.2 Metrics
 

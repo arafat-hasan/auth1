@@ -126,7 +126,12 @@ func newEnv(t *testing.T) *env {
 	h := &things{uow: uow, accounts: accounts, idem: idem, db: db, pw: pw, release: release}
 	r := chi.NewRouter()
 	r.Use(middleware.BodyLimit(64<<10, pw))
+	mac, err := crypto.NewMAC(key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mw, err := idempotency.New(idempotency.Options{
+		MAC:      mac,
 		Match:    func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/things/") },
 		Problems: pw,
 		Caller: func(ctx context.Context) (caller.Caller, bool) {

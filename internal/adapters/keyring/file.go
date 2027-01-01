@@ -28,7 +28,7 @@ const (
 )
 
 // minRSABits is the smallest RSA key RS256 accepts (TDD-04 §5.1).
-const minRSABits = 2048
+const minRSABits = 3072
 
 // State is a key's state in the keyring file.
 type State string

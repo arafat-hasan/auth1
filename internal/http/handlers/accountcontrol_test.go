@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,7 +125,7 @@ func serviceRig(t *testing.T, with func(*handlers.API, *problem.Writer)) http.Ha
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := idempotency.New(idempotency.Options{Match: gen.IdempotentRoute(""), Problems: pw})
+	keys, err := idempotency.New(idempotency.Options{Match: gen.IdempotentRoute(""), Problems: pw, MAC: plainMAC{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,4 +310,12 @@ func TestAccountControlStub(t *testing.T) {
 			t.Errorf("%s: status %d, want 501", r.URL.Path, w.Code)
 		}
 	}
+}
+
+// plainMAC is an app.RequestMAC without a key, for tests that do not look at the hash.
+type plainMAC struct{}
+
+func (plainMAC) Request(request []byte) []byte {
+	h := sha256.Sum256(request)
+	return h[:]
 }

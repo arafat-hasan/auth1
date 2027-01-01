@@ -4,4 +4,6 @@
 // judgement is right is for its reader.
 //
 // asvs-5.0.0.txt has the ids and levels of OWASP ASVS 5.0.0, tag v5.0.0_release, without its text.
+//
+// The inventories name every table, binary column and key file (TestInventories).
 package security

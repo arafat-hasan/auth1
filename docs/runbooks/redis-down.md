@@ -32,7 +32,9 @@ kubectl logs -l app.kubernetes.io/component=server -c auth1 --prefix --since=30m
 ```
 
 `"msg":"readiness check failing"` with `"check":"redis"` has the cause in `error`: a name that does not
-resolve, a refused connection, a wrong password.
+resolve, a refused connection, a wrong password, or a certificate that expired or names another host
+(`certificate`). A timeout is a Redis that is slow or cannot be reached, or one that speaks no TLS when auth1
+asks for it (`redis.tls`).
 
 ## Act
 
@@ -40,7 +42,9 @@ resolve, a refused connection, a wrong password.
 2. If Redis is down, tell its owner. Do not restart auth1: it reconnects by itself, and a replica is
    ready without Redis.
 3. If the address or password changed, correct `redis.address` or the file in `redis.password_file`,
-   and restart: `kubectl rollout restart deployment/auth1`.
+   and restart: `kubectl rollout restart deployment/auth1`. If it is the certificate, tell Redis's owner.
+   **Do not set `redis.tls` to `mesh`** to get past it, unless a mesh does encrypt the connection: the
+   password would travel in the clear.
 4. While it lasts, watch for abuse, every 10 minutes:
 
    ```promql

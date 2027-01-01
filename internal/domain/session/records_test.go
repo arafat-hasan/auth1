@@ -12,8 +12,8 @@ import (
 func TestParseRevokeReason(t *testing.T) {
 	t.Parallel()
 
-	if n := len(Reasons()); n != 12 {
-		t.Errorf("%d reasons, want the 12 of TDD-04 §2", n)
+	if n := len(Reasons()); n != 13 {
+		t.Errorf("%d reasons, want the 13 of TDD-04 §2", n)
 	}
 	for _, r := range Reasons() {
 		if got, err := ParseRevokeReason(string(r)); err != nil || got != r {

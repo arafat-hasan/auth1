@@ -81,11 +81,12 @@ const (
 	RevokeServiceRevoked  RevokeReason = "service_revoked"
 	RevokeAccountDeleted  RevokeReason = "account_deleted"
 	RevokeOperator        RevokeReason = "operator"
+	RevokeReplaced        RevokeReason = "replaced" // by a sign-in in the browser that held it
 )
 
 var reasons = []RevokeReason{RevokeSignedOut, RevokeUserRevoked, RevokeRefreshReuse, RevokePasswordChanged,
 	RevokePasswordReset, RevokeMFARemoved, RevokeMFAReset, RevokeStatusChange, RevokeRolesRemoved, RevokeServiceRevoked,
-	RevokeAccountDeleted, RevokeOperator}
+	RevokeAccountDeleted, RevokeOperator, RevokeReplaced}
 
 // Reasons returns every revoke reason, in TDD-04 §2 order.
 func Reasons() []RevokeReason { return slices.Clone(reasons) }
