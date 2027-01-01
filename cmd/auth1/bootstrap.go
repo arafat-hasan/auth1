@@ -59,8 +59,15 @@ func newBootstrap(p registrationParts, invitations *app.Invitations, o app.Boots
 	if err != nil {
 		return nil, err
 	}
+	mac, err := crypto.NewMAC(p.keys.mac)
+	if err != nil {
+		return nil, err
+	}
 	return app.NewBootstrap(app.BootstrapDeps{
 		Invitations: invitations, Store: postgres.NewBootstrap(p.db, bidx), Index: bidx,
-		RequestHash: idempotency.RequestHash, Logger: p.logger,
+		Logger: p.logger,
+		RequestHash: func(method, escapedPath string, body []byte) ([]byte, error) {
+			return idempotency.RequestHash(mac, method, escapedPath, body)
+		},
 	}, o)
 }

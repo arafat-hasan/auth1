@@ -26,7 +26,7 @@ keys:
 encryption:
   keyring_file: testdata/example/secrets/fields/keyring.yaml    # default /secrets/fields/keyring.yaml; field-encryption keys
   blind_index_key_file: testdata/example/secrets/fields/bidx.key # default /secrets/fields/bidx.key; blind-index key
-  mac_key_file: testdata/example/secrets/mac/mac.key            # default /secrets/mac/mac.key; OTP and recovery-code MAC key
+  mac_key_file: testdata/example/secrets/mac/mac.key            # default /secrets/mac/mac.key; MAC key of OTPs, recovery codes and request hashes
   device_cookie_key_file: testdata/example/secrets/mac/device.key # default /secrets/mac/device.key; device-cookie MAC key
 
 tokens:

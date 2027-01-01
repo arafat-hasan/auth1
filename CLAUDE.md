@@ -114,6 +114,8 @@ the limits and the credential checks (`reached`), and not if the seeding sent it
 `docs/security` is the ASVS 5.0 checklist and the threat review; `test/security` checks that each requirement is
 there once and that every file, test and case named exists, so renaming one of those means correcting the row,
 and a new threat in SDD §12 needs its row. A fixed finding changes its rows, the counts and the index.
+`inventories.md` has the keys with their periods, the protection levels of the data and the logs: a new table, `bytea`
+column or `_file` configuration key goes there, or `TestInventories` fails.
 
 ## Layout and guards
 
@@ -618,8 +620,8 @@ deletes expired `client_assertions`. Tests mint assertions with `internal/testin
 Idempotency (TDD-05 §4, I-9): `gen.Operation.Idempotent` marks the operations taking
 `Idempotency-Key` (routegen refuses it on one that is not a service operation), and
 `gen.IdempotentRoute` matches them. `internal/http/middleware/idempotency.New` (refusing a
-missing `Match` or `Problems`) is in `server.Options.APIMiddleware` after `caller.Resolver`: it
-checks the key (one value, 1–255 of `\x21-\x7E`, else `422`), hashes `method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖ JCS(body)` (`RequestHash`,
+missing `Match`, `Problems` or `MAC`) is in `server.Options.APIMiddleware` after `caller.Resolver`: it
+checks the key (one value, 1–255 of `\x21-\x7E`, else `422`), MACs `method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖ JCS(body)` (`RequestHash` over `app.RequestMAC`,
 `github.com/gowebpki/jcs`; a body that is not I-JSON is `422`) and keeps an
 `app.IdempotencyRequest` (caller `<kind>:<id>`; it prints, logs and marshals without the key) for
 `idempotency.From`; it opens no transaction. A use case opts in by calling

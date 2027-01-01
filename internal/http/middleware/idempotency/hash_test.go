@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"math"
 	"strconv"
@@ -89,13 +90,22 @@ func TestJCSVectors(t *testing.T) {
 	}
 }
 
+// testMAC is an app.RequestMAC keyed by its own text.
+type testMAC string
+
+func (k testMAC) Request(request []byte) []byte {
+	h := hmac.New(sha256.New, []byte(k))
+	h.Write(request)
+	return h.Sum(nil)
+}
+
 func TestRequestHash(t *testing.T) {
 	t.Parallel()
 
 	const path = "/v1/accounts/0190a0a0-0000-7000-8000-000000000001/status"
 	hash := func(t *testing.T, method, path, body string) []byte {
 		t.Helper()
-		h, err := RequestHash(method, path, []byte(body))
+		h, err := RequestHash(testMAC("k"), method, path, []byte(body))
 		if err != nil {
 			t.Fatalf("RequestHash(%s, %s, %q): %v", method, path, body, err)
 		}
@@ -103,9 +113,9 @@ func TestRequestHash(t *testing.T) {
 	}
 	base := hash(t, "PUT", path, `{"status":"suspended","reason_code":"fraud","revoke_sessions":true}`)
 
-	want := sha256.Sum256([]byte("PUT\x00" + path + "\x00" + `{"reason_code":"fraud","revoke_sessions":true,"status":"suspended"}`))
-	if !bytes.Equal(base, want[:]) {
-		t.Errorf("hash = %x, want sha256(method 0x00 path 0x00 JCS(body)) = %x", base, want)
+	want := testMAC("k").Request([]byte("PUT\x00" + path + "\x00" + `{"reason_code":"fraud","revoke_sessions":true,"status":"suspended"}`))
+	if !bytes.Equal(base, want) {
+		t.Errorf("hash = %x, want the MAC of method 0x00 path 0x00 JCS(body) = %x", base, want)
 	}
 
 	for _, tc := range []struct {
@@ -137,7 +147,7 @@ func TestRequestHash(t *testing.T) {
 	}
 
 	for _, body := range []string{`{"a":1,"a":2}`, "{\"a\":\"\xff\"}", `{"a":1} x`, `{"a":`, `{'a':1}`} {
-		if _, err := RequestHash("POST", "/a", []byte(body)); err == nil {
+		if _, err := RequestHash(testMAC("k"), "POST", "/a", []byte(body)); err == nil {
 			t.Errorf("RequestHash(%q): no error", body)
 		}
 	}
@@ -148,8 +158,8 @@ func FuzzRequestHash(f *testing.F) {
 		f.Add("POST", "/v1/invitations", s)
 	}
 	f.Fuzz(func(t *testing.T, method, path, body string) {
-		got, err := RequestHash(method, path, []byte(body))
-		again, againErr := RequestHash(method, path, []byte(body))
+		got, err := RequestHash(testMAC("k"), method, path, []byte(body))
+		again, againErr := RequestHash(testMAC("k"), method, path, []byte(body))
 		if (err == nil) != (againErr == nil) || !bytes.Equal(got, again) {
 			t.Fatalf("not deterministic: %x, %v then %x, %v", got, err, again, againErr)
 		}

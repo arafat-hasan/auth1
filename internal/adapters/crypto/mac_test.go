@@ -13,6 +13,7 @@ import (
 var (
 	_ app.BlindIndex = (*crypto.BlindIndex)(nil)
 	_ app.MAC        = (*crypto.MAC)(nil)
+	_ app.RequestMAC = (*crypto.MAC)(nil)
 )
 
 func mustBlindIndex(t *testing.T) *crypto.BlindIndex {
@@ -124,12 +125,23 @@ func TestRecoveryCodeKnownAnswer(t *testing.T) {
 	}
 }
 
+func TestRequestKnownAnswer(t *testing.T) {
+	t.Parallel()
+	got := mustMAC(t).Request([]byte("POST\x00/v1/invitations\x00{}"))
+	if want := "efd03b58573d17807f945610edab9f3d6c9a7db4f2c28943c97429f5dc79f0b4"; hex.EncodeToString(got) != want {
+		t.Errorf("Request = %x, want %s", got, want)
+	}
+}
+
 func TestMACsDomainSeparated(t *testing.T) {
 	t.Parallel()
 	m := mustMAC(t)
 	for _, code := range []string{"123456", "ABCDE12345", ""} {
 		if bytes.Equal(m.OTP(rowID, []byte(code)), m.RecoveryCode(rowID, []byte(code))) {
 			t.Errorf("OTP and RecoveryCode are equal for %q", code)
+		}
+		if r := m.Request([]byte(rowID.String() + "|" + code)); bytes.Equal(r, m.OTP(rowID, []byte(code))) || bytes.Equal(r, m.RecoveryCode(rowID, []byte(code))) {
+			t.Errorf("Request equals another MAC for %q", code)
 		}
 	}
 }

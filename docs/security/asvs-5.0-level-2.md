@@ -156,7 +156,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 7.1.1 | 2 | Session lifetimes are documented and justified | Not met | 7 days idle and 30 days in all are documented (TDD-04 §2), without the reason they differ from NIST SP 800-63B. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 7.1.1 | 2 | Session lifetimes are documented and justified | Met | 7 days idle and 30 days in all. SDD D-12 says why they differ from NIST SP 800-63B-4, and what a deployment that needs AAL2 sets. [design.md](../design.md) |
 | 7.1.2 | 2 | The number of sessions is documented | Met | No cap: SDD O-7 ([SDD](../../docs/design.md) §18). A person sees and ends them all. |
 | 7.1.3 | 2 | Federated sessions are documented | Not applicable | No federation. |
 | 7.2.1 | 1 | Sessions are verified by the server | Met | [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), T-14 |
@@ -237,8 +237,8 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 11.1.1 | 2 | A policy for keys and their life | Not met | TDD-08 §4 lists the secrets and their rotation, but not their life by a standard such as NIST SP 800-57. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
-| 11.1.2 | 2 | An inventory of cryptography | Not met | Keys and algorithms are spread over TDD-01, 03, 04, 05 and 08. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 11.1.1 | 2 | A policy for keys and their life | Met | [inventories.md](inventories.md) §1: the life of each key by NIST SP 800-57, who holds it, and where auth1 departs from the standard. Keeping to the periods is the deployment's |
+| 11.1.2 | 2 | An inventory of cryptography | Met | [inventories.md](inventories.md) §1.2: every key with its algorithm, what it may protect and what not, and the certificates. [`TestInventories`](../../test/security/checklist_test.go) finds a key file that is missing |
 | 11.2.1 | 2 | Proven implementations | Met | Go's standard library and `golang.org/x/crypto`: [`go.mod`](../../go.mod), [`field.go`](../../internal/adapters/crypto/field.go) |
 | 11.2.2 | 2 | Keys and algorithms can be replaced | Met | Signing, field and pepper keys are in keyrings: tokens, encrypted values and password hashes name their key, and passwords are hashed again when settings change. Two keys have no id beside their values, so replacing them costs more: the blind-index key needs every replica stopped (`auth1 crypto rebuild-bidx`), and the MAC key new recovery codes for everybody (TDD-08 §4). [`TestNeedsRehash`](../../internal/adapters/crypto/argon2id/hasher_test.go), [`TestRebuildIndexes`](../../internal/ops/rebuild_test.go), T-15 |
 | 11.2.3 | 2 | 128 bits of security | Met | P-256, or RSA of at least 3072 bits, for tokens and for clients, since [#150](https://github.com/arafat-hasan/auth1/issues/150). HMAC-SHA-1 in TOTP is under 6.5 and 11.4.1. [`TestLoadRefuses`](../../internal/adapters/keyring/file_test.go), [`TestParse`](../../internal/adapters/clientkeys/parse_test.go) |
@@ -288,12 +288,12 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 14.1.1 | 2 | Sensitive data is classified | Not met | SDD D-18 names what is encrypted, but there are no protection levels. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
-| 14.1.2 | 2 | Each level has its rules | Not met | Encryption, retention and logging are documented by table and topic, not by level. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 14.1.1 | 2 | Sensitive data is classified | Met | [inventories.md](inventories.md) §2: five levels, and the level of what each table and each other place holds. [`TestInventories`](../../test/security/checklist_test.go) finds a table that is missing |
+| 14.1.2 | 2 | Each level has its rules | Met | [inventories.md](inventories.md) §2.1: for each level, encryption, protection against change, retention, logging and who may read it |
 | 14.2.1 | 1 | Nothing sensitive in a URL | Met | Secrets are in bodies and headers, and a query on a form operation is refused. [`TestIntrospectRevoked`](../../cmd/auth1/introspection_test.go), [`TestResolverLinks`](../../internal/app/resolver_test.go), T-9 |
 | 14.2.2 | 2 | Nothing sensitive in server caches | Met | `no-store` by default; Redis holds client addresses, service client ids and counts alone. [`TestSecurityHeaders`](../../internal/http/server/securityheaders_test.go), T-9 |
 | 14.2.3 | 2 | Nothing sensitive to third parties | Met | Messages leave as references. T-9, T-12 |
-| 14.2.4 | 2 | The rules of each level are carried out | Not met | The documented controls are (T-9, T-35), but with no levels this cannot be shown for each. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 14.2.4 | 2 | The rules of each level are carried out | Met | [inventories.md](inventories.md) §2.3 has the tests that hold each rule. T-9, T-35, [`TestInvitationsAPI`](../../cmd/auth1/invitations_test.go), [`TestPurgeByAge`](../../internal/adapters/postgres/retention_test.go) |
 | 14.3.1 | 1 | The browser forgets on sign-out | Duty | auth1 clears its cookie; the relying product clears its page and memory. |
 | 14.3.2 | 2 | Browsers do not cache answers | Met | Every answer but the public keys and metadata is `no-store`, since [#144](https://github.com/arafat-hasan/auth1/issues/144). [`TestSecurityHeaders`](../../internal/http/server/securityheaders_test.go) |
 | 14.3.3 | 2 | Nothing sensitive in browser storage | Duty | The relying product keeps the access token in memory (SDD D-12). |
@@ -320,7 +320,7 @@ a few words of our own: read the standard for what each one asks. The standard i
 
 | Id | Level | Requirement | Status | Evidence or reason |
 |---|---|---|---|---|
-| 16.1.1 | 2 | An inventory of logs | Not met | What is logged and audited is documented (TDD-08 §5.1, SDD §14), but not where the logs are kept, for how long, or who reads them. [#159](https://github.com/arafat-hasan/auth1/issues/159) |
+| 16.1.1 | 2 | An inventory of logs | Met | [inventories.md](inventories.md) §3: what each layer logs, in what form, where it is kept, for how long, and who reads it |
 | 16.2.1 | 2 | Entries say when, where, who and what | Met | [`TestAccessLog`](../../internal/http/middleware/accesslog_test.go), [`TestAuditWrite`](../../internal/adapters/postgres/audit_test.go), [`TestSignInStepAudit`](../../internal/app/signin_test.go) |
 | 16.2.2 | 2 | Clocks agree, in UTC | Duty | Times are UTC ([`TestClockNow`](../../internal/adapters/system/clock_test.go)). The deployment keeps the clocks in step (A-4). |
 | 16.2.3 | 2 | Logs go only where documented | Met | Standard output and `auth_audit`: [`telemetry.go`](../../internal/telemetry/telemetry.go), [TDD-08](../../docs/tdd/TDD-08-operations-and-quality.md) §5.1 |

@@ -6,6 +6,7 @@ What was checked before 1.0, what was found, and how to do it again (TDD-08 §9)
 |---|---|
 | [asvs-5.0-level-2.md](asvs-5.0-level-2.md) | Every requirement of Levels 1 and 2 of OWASP ASVS 5.0.0, judged against auth1 |
 | [threat-model-review.md](threat-model-review.md) | Every threat of SDD §12: its mitigation in the code and the tests that hold it |
+| [inventories.md](inventories.md) | The keys and how long each may live, the protection levels of the data, and the logs |
 | [test/zap](../../test/zap/doc.go) | The ZAP scan of the running stack, run by `make zap` and in CI |
 | [test/security](../../test/security/doc.go) | The test of the form of these documents |
 
@@ -16,8 +17,8 @@ it is no independent audit and no penetration test.
 
 | Status | Level 1 | Level 2 | Both |
 |---|---|---|---|
-| Met | 47 | 97 | 144 |
-| Not met | 2 | 11 | 13 |
+| Met | 47 | 104 | 151 |
+| Not met | 2 | 4 | 6 |
 | Not applicable | 13 | 53 | 66 |
 | Duty | 8 | 22 | 30 |
 
@@ -52,7 +53,7 @@ and its impact:
 | [#150](https://github.com/arafat-hasan/auth1/issues/150) | The default signing algorithm is RS256, with 2048-bit keys allowed | Low | Fixed: RS256 is still allowed |
 | [#154](https://github.com/arafat-hasan/auth1/issues/154) | Signing in does not end the session whose cookie it replaces | Low | Fixed |
 | [#156](https://github.com/arafat-hasan/auth1/issues/156) | Ending other sessions does not ask for a factor again | Low | Accepted |
-| [#159](https://github.com/arafat-hasan/auth1/issues/159) | Security documents are missing or scattered | Low | Open |
+| [#159](https://github.com/arafat-hasan/auth1/issues/159) | Security documents are missing or scattered | Low | Fixed |
 | [#151](https://github.com/arafat-hasan/auth1/issues/151) | TOTP codes and links live longer than the standard's limits | Low | Accepted; `otp.ttl` has a ceiling |
 | [#152](https://github.com/arafat-hasan/auth1/issues/152) | Recovery codes are kept as a keyed HMAC | Low | Accepted |
 | [#153](https://github.com/arafat-hasan/auth1/issues/153) | The refresh cookie has the `__Secure-` prefix | Low | Accepted |
@@ -104,4 +105,6 @@ Before each release that changes a trust boundary, a credential or a contract, a
    alerts of the report too, which do not fail it.
 5. File each finding with its rating. The repository is public: a high finding that can be exploited goes to
    the owner first, not into an issue.
-6. Correct the counts, the findings and the date here. `go test ./test/security` checks the form.
+6. Read [inventories.md](inventories.md) against the configuration, the schema and what the deployment does:
+   ask whether each key is within its period, and who can read the logs.
+7. Correct the counts, the findings and the date here. `go test ./test/security` checks the form.

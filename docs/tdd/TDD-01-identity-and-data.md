@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
+| Version | 0.7 |
 | Date | 2026-12-31 |
-| SDD | [design.md](../design.md) 0.26: D-2, D-3, D-5, D-18, D-19, §11 |
+| SDD | [design.md](../design.md) 0.29: D-2, D-3, D-5, D-18, D-19, §11 |
 | Owner | Arafat Hasan |
 
 How auth1 identifies records, models accounts and identifiers, protects personal data at rest, and
@@ -114,6 +114,7 @@ step 3's wait and step 4's second run are the operator's.
 |---|---|---|
 | OTP | HMAC-SHA256 | `encryption.mac_key_file` (domain-separated: `"otp|" ‖ challenge_id ‖ "|" ‖ code`) |
 | Recovery code | HMAC-SHA256 | `encryption.mac_key_file` (domain-separated: `"rcode|" ‖ account_id ‖ "|" ‖ code`, TDD-03 §3.2) |
+| Idempotent request | HMAC-SHA256 | `encryption.mac_key_file` (domain-separated: `"request|" ‖ request`, TDD-05 §4) |
 | Link token, flow handle, refresh token | SHA-256 | None: 256 random bits need no key |
 | Password | Argon2id over a peppered HMAC (TDD-03) | `passwords.pepper_keyring_file` |
 

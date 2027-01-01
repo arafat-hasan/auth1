@@ -5,7 +5,7 @@ passes from the repository root. Never put real secrets here.
 
 `secrets/fields/` and `secrets/mac/mac.key` hold **public development keys**, generated for this
 repository: the field keyring (`fields/keyring.yaml`: key 2 `active`, key 1 `decrypt`), the
-blind-index key (`fields/bidx.key`) and the OTP and recovery-code MAC key (`mac/mac.key`). Anyone
+blind-index key (`fields/bidx.key`) and the MAC key of OTPs, recovery codes and request hashes (`mac/mac.key`). Anyone
 can read them, so they protect nothing: never use them anywhere else, and never copy them into a
 deployment. `config check` and `serve` parse them as they would real keys.
 
