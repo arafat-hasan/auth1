@@ -251,9 +251,17 @@ func TestOpenAPIChanges(t *testing.T) {
 			return cut(t, s, "          x-extensible-enum:\n", "        detail: { type: string }\n")
 		}, false, "VALIDATION_FAILED"},
 		{"new value of an answer", func(t *testing.T, s string) string {
-			return replaceOnce(t, s, "enum: [too_short, too_long, contains_identifier, common]",
-				"enum: [too_short, too_long, contains_identifier, common, new]")
+			return replaceOnce(t, s, "enum: [active, suspended, banned]", "enum: [active, suspended, banned, new]")
 		}, false, "enum-value-added"},
+		{"new password reason", func(t *testing.T, s string) string {
+			return replaceOnce(t, s, "contains_identifier, common]", "contains_identifier, common, new]")
+		}, true, ""},
+		{"removed password reason", func(t *testing.T, s string) string {
+			return replaceOnce(t, s, "contains_identifier, common]", "contains_identifier]")
+		}, false, `no longer has "common"`},
+		{"renamed password reason", func(t *testing.T, s string) string {
+			return replaceOnce(t, s, "contains_identifier, common]", "contains_identifier, widespread]")
+		}, false, `no longer has "common"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

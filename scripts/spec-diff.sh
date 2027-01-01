@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails on a breaking change of a contract in api/ since the newest release, and on a change that did not
 # raise the contract's version (SDD §10, TDD-08 §10): oasdiff for the HTTP contract, test/specdiff for the
-# events, both versions, and an error code that goes.
+# events, both versions, and an error code or reason that goes.
 #
 # The release is the newest vX.Y.Z tag of origin. Without one there is nothing to compare and the check
 # passes; whatever else keeps it from comparing fails it. A pre-release (v1.0.0-rc.1) is no release.

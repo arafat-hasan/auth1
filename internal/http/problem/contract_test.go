@@ -55,7 +55,8 @@ func loadOpenAPI(t *testing.T) openAPI {
 	return doc
 }
 
-// TestContractCodes checks that the Problem schema's code enum is the domain catalogue, and that it is open.
+// TestContractCodes checks that the Problem schema's code enum is the domain catalogue, and that it
+// and the reasons of a refused password are the only open lists.
 func TestContractCodes(t *testing.T) {
 	t.Parallel()
 
@@ -67,8 +68,14 @@ func TestContractCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := bytes.Count(raw, []byte("x-extensible-enum:")); n != 1 {
-		t.Errorf("%d lists are open, want the codes of Problem alone: a new value of any other is a breaking change (SDD §10)", n)
+	var doc any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	// A new value of any other list is a breaking change (SDD §10).
+	open := []string{"/components/schemas/Problem/properties/code", "/components/schemas/Problem/properties/reasons/items"}
+	if diff := cmp.Diff(open, slices.Sorted(slices.Values(openLists("", doc)))); diff != "" {
+		t.Errorf("lists that may grow (-want +got):\n%s", diff)
 	}
 	var codes []string
 	for _, c := range domain.Codes() {
@@ -77,6 +84,25 @@ func TestContractCodes(t *testing.T) {
 	if diff := cmp.Diff(slices.Sorted(slices.Values(schema.Properties["code"].Enum)), slices.Sorted(slices.Values(codes))); diff != "" {
 		t.Errorf("Problem.codes (-contract +domain):\n%s", diff)
 	}
+}
+
+// openLists returns the path of every schema below v that has an x-extensible-enum.
+func openLists(path string, v any) (found []string) {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if key == "x-extensible-enum" {
+				found = append(found, path)
+				continue
+			}
+			found = append(found, openLists(path+"/"+key, value)...)
+		}
+	case []any:
+		for _, value := range v {
+			found = append(found, openLists(path+"/[]", value)...)
+		}
+	}
+	return found
 }
 
 // TestContractMembers renders a body with every optional member and checks its keys against the

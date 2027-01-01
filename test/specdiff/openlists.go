@@ -9,7 +9,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// openList is the keyword of a list of values that may grow: the codes of an error (SDD §10).
+// openList is the keyword of a list of values that may grow: the codes of an error, and the reasons of a refused password (SDD §10).
 const openList = "x-extensible-enum"
 
 // goneValues lists the values that an open list of the released contract has and the same list of the current

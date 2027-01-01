@@ -633,9 +633,9 @@ On every pull request:
 **The contracts against the newest release.** `scripts/spec-diff.sh` takes the newest `vX.Y.Z` tag of
 `origin`, never a pre-release, and fails on a breaking change as SDD §10 defines it, or on a change that did
 not raise `info.version`. `oasdiff` compares `api/openapi.yaml`, its webhook included, with four of its rules
-made stricter: it lets an optional field go. A new error code passes, since the contract lists the codes in
-`x-extensible-enum`. `test/specdiff` fails one that goes, which `oasdiff` does not report, and compares
-`api/asyncapi.yaml` and both versions.
+made stricter: it lets an optional field go. A new error code or reason for refusing a password passes, since
+the contract lists them in `x-extensible-enum`. `test/specdiff` fails one that goes, which `oasdiff` does not
+report, and compares `api/asyncapi.yaml` and both versions.
 Of an event it compares each field's keywords and calls any change of one breaking, though it may only be
 tighter. An event's old `dataversion` may go when the newest release published a later one beside it. With no
 release tag the check passes and says so. Anything else that keeps it from comparing, such as an unreachable

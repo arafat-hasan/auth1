@@ -375,30 +375,6 @@ func (e OAuthErrorError) Valid() bool {
 	}
 }
 
-// Defines values for ProblemReasons.
-const (
-	Common             ProblemReasons = "common"
-	ContainsIdentifier ProblemReasons = "contains_identifier"
-	TooLong            ProblemReasons = "too_long"
-	TooShort           ProblemReasons = "too_short"
-)
-
-// Valid indicates whether the value is a known member of the ProblemReasons enum.
-func (e ProblemReasons) Valid() bool {
-	switch e {
-	case Common:
-		return true
-	case ContainsIdentifier:
-		return true
-	case TooLong:
-		return true
-	case TooShort:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ResetStartedProof.
 const (
 	ResetStartedProofNone ResetStartedProof = "none"
@@ -1015,18 +991,15 @@ type Problem struct {
 	} `json:"errors,omitempty"`
 	Instance *string `json:"instance,omitempty"`
 
-	// Reasons For `PASSWORD_REJECTED`
-	Reasons    *[]ProblemReasons `json:"reasons,omitempty"`
-	RetryAfter *int              `json:"retry_after,omitempty"`
-	Status     int               `json:"status"`
-	Title      string            `json:"title"`
+	// Reasons For `PASSWORD_REJECTED`, why the password was refused. A later version may add reasons. For one that you do not know, say in general words that the password was refused
+	Reasons    *[]string `json:"reasons,omitempty"`
+	RetryAfter *int      `json:"retry_after,omitempty"`
+	Status     int       `json:"status"`
+	Title      string    `json:"title"`
 
 	// Type Example: about:blank
 	Type string `json:"type"`
 }
-
-// ProblemReasons defines model for Problem.Reasons.
-type ProblemReasons string
 
 // ProblemWithoutCode RFC 9457 problem details of an operation that the deployment does not offer
 type ProblemWithoutCode struct {
