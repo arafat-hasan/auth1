@@ -19,7 +19,7 @@ All at once, for the whole deployment: 2 replicas with the limits of [deploy/k8s
 |---|---|
 | `make load` | Starts a stack, seeds it, runs k6, writes the results and removes the stack. About 20 minutes |
 | `make load-hash` | Times single hashes by memory, iterations and hashes at once. About 15 minutes |
-| `make load-smoke` | The same scripts for a few seconds at a few requests a second: the answers are judged, no latency. In CI |
+| `make load-smoke` | The same scripts for a few seconds at a few requests a second: the answers are judged, no latency. Then a few hashes. In CI |
 
 `LOAD_ARGS` passes flags: `make load LOAD_ARGS='-runs 3 -lose 1'`. `go run ./test/load run -h` and
 `go run ./test/load hash -h` list them. The results are `report.md` and `results.json` in `logs/load/<time>`, beside

@@ -263,6 +263,9 @@ func runLoad(ctx context.Context, args []string) (err error) {
 	if l.report.Environment, err = s.environment(ctx, host); err != nil {
 		return err
 	}
+	if l.report.Environment.Binary, err = s.version(ctx); err != nil {
+		return err
+	}
 	l.report.Plan = p
 	if err := l.seed(ctx); err != nil {
 		return err
