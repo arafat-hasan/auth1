@@ -30,6 +30,7 @@ func Open(cfg config.Redis, env config.Environment) (*goredis.Client, error) {
 		PoolTimeout:           callTimeout,
 		ContextTimeoutEnabled: true,
 		MaxRetries:            -1,
+		DialerRetries:         1, // the attempts in all; 0 is the client's default, 5
 	}
 	if cfg.TLS.Required(env) {
 		o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
