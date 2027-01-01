@@ -81,16 +81,16 @@ func (r hashReport) markdown() string {
 			break
 		}
 	}
-	fmt.Fprintf(&b, "| Container | %g CPU, %s; CPU set: %s |\n| Runs | %d of %d hashes each |\n\n", r.Deployment.CPUs, r.Deployment.Memory, cpuSet(r.CPUSet), r.Runs, r.Hashes)
+	fmt.Fprintf(&b, "| Container | %g CPU; CPU set: %s |\n| Runs | %d of %d hashes each |\n\n", r.Deployment.CPUs, cpuSet(r.CPUSet), r.Runs, r.Hashes)
 	b.WriteString("Each figure is the median of the runs, with the lowest and the highest in brackets.\n\n")
-	b.WriteString("| Memory | Iterations | At once | Median ms | p95 ms | Hashes a second | Memory, peak MiB | Periods throttled % |\n|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Memory | Iterations | At once | Container, `GOMEMLIMIT` | Median ms | p95 ms | Hashes a second | Memory, peak MiB | Periods throttled % |\n|---|---|---|---|---|---|---|---|---|\n")
 	show := func(values []float64) string { return spreadOf(values).show("%.1f") }
 	for _, p := range r.Points {
 		if p.Killed {
-			fmt.Fprintf(&b, "| %s | %d | %d | killed for memory | | | | |\n", p.Memory, p.Iterations, p.AtOnce)
+			fmt.Fprintf(&b, "| %s | %d | %d | %s, %s | killed for memory | | | | |\n", p.Memory, p.Iterations, p.AtOnce, p.PodMemory, p.GoMemory)
 			continue
 		}
-		fmt.Fprintf(&b, "| %s | %d | %d | %s | %s | %s | %d | %.0f |\n", p.Memory, p.Iterations, p.AtOnce,
+		fmt.Fprintf(&b, "| %s | %d | %d | %s, %s | %s | %s | %s | %d | %.0f |\n", p.Memory, p.Iterations, p.AtOnce, p.PodMemory, p.GoMemory,
 			show(p.Median), show(p.P95), show(p.Throughput), p.PeakMemory>>20, p.ThrottledShare*100)
 	}
 	return b.String()

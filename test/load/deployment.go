@@ -17,6 +17,7 @@ type deployment struct {
 	Replicas int
 	CPUs     float64
 	Memory   config.ByteSize
+	GoMemory config.ByteSize // GOMEMLIMIT, which keeps Go's garbage within Memory; 0 for none
 	Argon2   config.Argon2
 	MaxConns int
 }
@@ -32,6 +33,7 @@ func readDeployment(root string) (deployment, error) {
 			Template struct {
 				Spec struct {
 					Containers []struct {
+						Env       []struct{ Name, Value string }
 						Resources struct{ Limits map[string]string }
 					}
 				}
@@ -52,6 +54,13 @@ func readDeployment(root string) (deployment, error) {
 	}
 	if d.Memory, err = memoryQuantity(containers[0].Resources.Limits["memory"]); err != nil {
 		return d, err
+	}
+	for _, e := range containers[0].Env {
+		if e.Name == "GOMEMLIMIT" {
+			if d.GoMemory, err = config.ParseByteSize(e.Value); err != nil {
+				return d, fmt.Errorf("GOMEMLIMIT in deployment.yaml: %w", err)
+			}
+		}
 	}
 
 	var settings struct{ Data map[string]string }
@@ -76,6 +85,26 @@ func readDeployment(root string) (deployment, error) {
 	}
 	d.Argon2, d.MaxConns = cfg.Passwords.Argon2, cfg.Database.MaxConns
 	return d, nil
+}
+
+// goShare is the part of a pod's memory limit that TDD-08 §8 gives Go, for hashes of the memory hash: one
+// of them and 64 MiB less. It is 0, no limit, when the pod is smaller than that.
+func goShare(pod, hash config.ByteSize) config.ByteSize {
+	return max(0, pod-hash-64*config.MiB)
+}
+
+// size sets the memory limits that TDD-08 §8 gives a pod for its hashing.
+func (d *deployment) size() {
+	d.Memory = 256*config.MiB + config.ByteSize(d.Argon2.MaxConcurrent+1)*d.Argon2.Memory + 64*config.MiB
+	d.GoMemory = goShare(d.Memory, d.Argon2.Memory)
+}
+
+// goMemory is GOMEMLIMIT's value, whose units are those of ByteSize.
+func (d deployment) goMemory() string {
+	if d.GoMemory == 0 {
+		return "off"
+	}
+	return d.GoMemory.String()
 }
 
 func readYAML(path string, into any) error {

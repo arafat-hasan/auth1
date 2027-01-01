@@ -13,7 +13,7 @@ machine like production's.
 | JWKS | 200 | 200 ms |
 
 All at once, for the whole deployment: 2 replicas with the limits of [deploy/k8s](../../deploy/k8s/deployment.yaml)
-(2 CPU, 640 MiB).
+(2 CPU, 640 MiB, `GOMEMLIMIT` 512 MiB).
 
 | Command | What it does |
 |---|---|
@@ -69,18 +69,19 @@ From a clean checkout of the commit to measure. Each command waits for the one b
    make load
    ```
 
-4. Other slots, with the memory that TDD-08 §8 gives the pod for them: 256 MiB + slots × memory, + 25%.
+4. Other slots. The pod gets the memory limits that TDD-08 §8 has for them, unless `-pod-memory` or `-go-memory` says
+   otherwise.
 
    ```bash
-   make load LOAD_ARGS='-max-concurrent 2 -pod-memory 480MiB'
+   make load LOAD_ARGS='-max-concurrent 2'
    ```
 
    ```bash
-   make load LOAD_ARGS='-max-concurrent 1 -pod-memory 400MiB'
+   make load LOAD_ARGS='-max-concurrent 1'
    ```
 
    ```bash
-   make load LOAD_ARGS='-max-concurrent 3 -pod-memory 560MiB'
+   make load LOAD_ARGS='-max-concurrent 3'
    ```
 
    Other hash parameters go the same way: `-memory 96MiB -iterations 2`.
@@ -114,9 +115,9 @@ both the time of a hash and the latency, add CPU or replicas; a weaker hash is n
 ## The method
 
 **The stack** is `deploy/compose` with [stack/compose.yaml](stack/compose.yaml), under a project name of its own; it can
-run beside another. The replicas have a pod's CPU and memory limits, without swap. auth1, its databases and k6 have
-CPUs of their own. The [configuration](stack/config.yaml) is auth1's defaults with `passwords.argon2` and `max_conns` of
-`deploy/k8s`, rate limits included.
+run beside another. The replicas have a pod's CPU and memory limits and its `GOMEMLIMIT`, without swap. auth1, its
+databases and k6 have CPUs of their own. The [configuration](stack/config.yaml) is auth1's defaults with
+`passwords.argon2` and `max_conns` of `deploy/k8s`, rate limits included.
 
 **The load** starts requests at a fixed rate, however slow the answers are (`constant-arrival-rate`), so a slow server
 cannot lower its own load. A run fails when

@@ -60,7 +60,11 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3 # each check inside gets 2 s
             failureThreshold: 2
-          # Memory: 256 MiB + passwords.argon2 max_concurrent × memory (4 × 64 MiB), + 25%.
+          # Follows from passwords.argon2, like the memory limit: 256 MiB + max_concurrent × memory
+          # (4 × 64 MiB). Without it Go lets garbage grow until the pod is killed. TDD-08 §8.
+          env:
+            - { name: GOMEMLIMIT, value: 512MiB }
+          # Memory: GOMEMLIMIT + one more hash (64 MiB) + 64 MiB. Change both together.
           resources:
             requests: { cpu: "1", memory: 640Mi }
             limits: { cpu: "2", memory: 640Mi }

@@ -10,6 +10,7 @@ services:
       AUTH1_PASSWORDS_ARGON2_ITERATIONS: ${LOAD_ARGON2_ITERATIONS:?}
       AUTH1_PASSWORDS_ARGON2_MAX_CONCURRENT: ${LOAD_ARGON2_MAX_CONCURRENT:?}
       AUTH1_DATABASE_MAX_CONNS: ${LOAD_MAX_CONNS:?}
+      GOMEMLIMIT: ${LOAD_AUTH1_GOMEMLIMIT:?}
     volumes:
       - ../../test/load/stack/config.yaml:/etc/load/config.yaml:ro
     ports: !reset []
@@ -50,6 +51,8 @@ services:
     image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
     profiles: [load]
     entrypoint: [/load]
+    environment:
+      GOMEMLIMIT: ${LOAD_AUTH1_GOMEMLIMIT:?}
     cpus: ${LOAD_AUTH1_CPUS:?}
     cpuset: ${LOAD_AUTH1_CPUSET-}
     mem_limit: ${LOAD_AUTH1_MEMORY:?}

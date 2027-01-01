@@ -27,3 +27,5 @@ paths:
   `503`s are not the hashing slots'.
 - A run fails on what the scripts cannot see too (`judge`): a replica that died, `grace` or `reuse`, a rate limit met or
   skipped. A new check goes there, with its case in `TestJudge`.
+- `deployment.size` repeats the memory rule of TDD-08 §8 for other slots and hashes; `TestReadDeployment` holds it to the
+  manifest, and `test/deploy` the manifest to the configuration. Change all three together.

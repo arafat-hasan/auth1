@@ -68,7 +68,8 @@ LIMIT 20;
    `kubectl top pods -l app.kubernetes.io/component=server` shows it against the limit. Raise the CPU limit,
    or move the pods from a busy node.
 4. More slots for each replica, if replicas cannot be added: raise `passwords.argon2.max_concurrent` **and
-   the memory limit together**, in one release: 256 MiB + slots × `passwords.argon2.memory`, + 25%. Slots
+   the memory limits together**, in one release: `GOMEMLIMIT` is 256 MiB + slots × `passwords.argon2.memory`,
+   and the container's request and limit are `GOMEMLIMIT` + `passwords.argon2.memory` + 64 MiB. Slots
    without memory get the pod killed; slots above the CPU's number of cores only make each hash slower.
 
 **Do not lower `passwords.argon2.memory` or `passwords.argon2.iterations`** to get through an incident: every

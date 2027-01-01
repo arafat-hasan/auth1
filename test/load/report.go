@@ -79,7 +79,7 @@ func (r report) markdown() string {
 	var b strings.Builder
 	p, d := r.Plan, r.Plan.Deployment
 	heading(&b, "Load test", r.Environment, p.CPUs.Apart)
-	fmt.Fprintf(&b, "| Deployment | %d replicas of %g CPU and %s, %d lost; `max_conns` %d |\n", d.Replicas, d.CPUs, d.Memory, p.Lose, d.MaxConns)
+	fmt.Fprintf(&b, "| Deployment | %d replicas of %g CPU and %s, `GOMEMLIMIT` %s, %d lost; `max_conns` %d |\n", d.Replicas, d.CPUs, d.Memory, d.goMemory(), p.Lose, d.MaxConns)
 	fmt.Fprintf(&b, "| Argon2id | %s, %d iterations, parallelism %d, `max_concurrent` %d, `queue_timeout` %s |\n",
 		d.Argon2.Memory, d.Argon2.Iterations, d.Argon2.Parallelism, d.Argon2.MaxConcurrent, d.Argon2.QueueTimeout)
 	fmt.Fprintf(&b, "| CPU sets | auth1 %s, databases %s, k6 %s |\n", cpuSet(p.CPUs.Auth1), cpuSet(p.CPUs.Infra), cpuSet(p.CPUs.K6))

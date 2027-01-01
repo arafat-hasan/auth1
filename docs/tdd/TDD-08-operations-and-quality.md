@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.19 |
+| Version | 0.20 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.30: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 0.31: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -536,7 +536,14 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 ## 8. Deployment
 
 - **Replicas and scheduling:** at least 2 replicas, anti-affinity across nodes, a `PodDisruptionBudget` of `maxUnavailable: 1`.
-- **Resources:** CPU request 1, limit 2. Memory: 256 MiB + `max_concurrent × argon2.memory` + 25%.
+- **Resources:** CPU request 1, limit 2. Memory, request and limit alike, follows from `passwords.argon2`:
+  - `GOMEMLIMIT` = 256 MiB + `max_concurrent × argon2.memory`: what auth1 and the hashes under way use.
+  - The container's limit = `GOMEMLIMIT` + `argon2.memory` + 64 MiB. Go collects garbage harder near its
+    limit, but may go past it by about one hash, whose memory is allocated in one piece. The 64 MiB are for
+    what Go does not count.
+
+  With the defaults these are 512 and 640 MiB. Without `GOMEMLIMIT`, Go lets the memory of finished hashes
+  pile up to as much again as is in use before it collects, and a replica under load is killed.
 - **Probes:** `/livez` (liveness), `/readyz` (readiness). `/readyz` pings PostgreSQL over one
   connection of its own, outside the `database.max_conns` pool, so a pool whose connections are
   all busy does not fail it. The relay's `LISTEN` (TDD-06 §3.3) holds one more, and the jobs'
