@@ -1,9 +1,11 @@
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+# Ids of a length of their own: Git's short ones depend on the size of the clone, and would make two builds
+# of one commit differ (TDD-08 §8).
+VERSION ?= $(shell git describe --tags --always --abbrev=12 --dirty 2>/dev/null || echo dev)
+COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .PHONY: build test e2e zap load load-hash load-smoke lint vuln generate spec-lint spec-diff migrate \
-	image check-image check-compose check-k8s check-alerts compose-up compose-down
+	image check-image check-reproducible check-compose check-k8s check-alerts compose-up compose-down
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/auth1 ./cmd/auth1
@@ -69,6 +71,10 @@ image:
 
 check-image: image
 	./scripts/check-image.sh $(IMAGE) $(VERSION) $(COMMIT)
+
+# Builds the image as a release does, twice and for each platform, and compares the digests. A few minutes.
+check-reproducible:
+	./scripts/check-reproducible.sh $(VERSION) $(COMMIT)
 
 # The local stack (deploy/compose/README.md). check-compose runs one of its own and removes it.
 COMPOSE = VERSION=$(VERSION) COMMIT=$(COMMIT) docker compose --file deploy/compose/compose.yaml

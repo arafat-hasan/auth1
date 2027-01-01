@@ -54,6 +54,7 @@ make compose-up            # the whole stack in Docker, ready on :8080; make com
 make check-alerts          # promtool on deploy/prometheus: the rules and their tests
 make image                 # container image auth1:dev (IMAGE=… to name it), stamped like make build
 make check-image check-compose check-k8s   # the CI checks of the image, the stack and deploy/k8s
+make check-reproducible    # two builds of the release's image have one digest (scripts/release-image.sh)
 ```
 
 The example's DSNs point at `localhost:5432/auth1` without TLS, so they need

@@ -563,6 +563,13 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 - **Migrations:** a pre-deploy job runs `auth1 migrate up`, and `auth1 config check` runs before it.
 - **Image:** distroless, non-root, read-only root filesystem. Secrets are mounted read-only, as
   directories: a file mounted alone (`subPath`) never changes, so a rotated keyring would not arrive.
+- **Reproducible:** the same commit, version, base images and BuildKit give the same image, byte for byte, on
+  any machine. So anyone can build a release again and compare its digest with the published one.
+  `scripts/release-image.sh` is that build: an index of `linux/amd64` and `linux/arm64`, every time in it the
+  commit's (`SOURCE_DATE_EPOCH`, `rewrite-timestamp`), the commit stamped by its full id, and BuildKit pinned by
+  digest. `make check-reproducible` builds twice, each time without a cache, and compares. The bill of
+  materials and the provenance (§10) are attached beside the image and are no part of it. An image of
+  `make image` has the same content, and a digest of its own.
 
 ## 9. Testing
 
@@ -613,7 +620,8 @@ On every pull request:
 - the contracts against the newest release (`make spec-diff`, below); AsyncAPI validation
 - the layering check (§2)
 - `auth1 config check` on the example configuration
-- in jobs of their own: the image, run non-root and read-only; the local stack, brought up from
+- in jobs of their own: the image, run non-root and read-only; the release's build of it, done twice and
+  compared (§8); the local stack, brought up from
   nothing to ready, with a registration code read through the fake notification service; and the
   Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
 - the whole e2e suite, in a workflow of its own that can also be started by hand; a failure keeps the
