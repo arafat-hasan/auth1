@@ -371,7 +371,7 @@ telemetry:
 | `keys.keyring_file` + PEMs | Signing keys | §6.1 |
 | `encryption.keyring_file` | Field-encryption keys | §6.3 |
 | `encryption.blind_index_key_file` | Blind-index key | Rare, with every replica stopped; `auth1 crypto rebuild-bidx` (TDD-01 §3.2) |
-| `encryption.mac_key_file` | OTP and recovery-code MAC key | Rotate between batches: open OTPs fail and are resent; recovery codes must be regenerated, so effectively never |
+| `encryption.mac_key_file` | MAC key of OTPs, recovery codes and the request hashes of idempotency keys | Rotate between batches: open OTPs fail and are resent; a service that repeats a write of the last 24 h gets `IDEMPOTENCY_KEY_REUSED`; recovery codes must be regenerated, so effectively never |
 | `encryption.device_cookie_key_file` | Device-cookie MAC | Rotating it makes every device untrusted once |
 | `passwords.pepper_keyring_file` | Pepper keys | Add, activate; old hashes rehash at sign-in; remove the old key when no hash uses it |
 | `database.dsn_file`, `amqp.url_file`, `redis.password_file`, SMTP and SMS files | Credentials | By the platform |

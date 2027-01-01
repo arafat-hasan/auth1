@@ -41,9 +41,8 @@ func wrongTOTP() string {
 	}
 }
 
-// recoveryCodes stores codes as the account's recovery codes, MACed with the example's MAC key
-// as the second factor checks them.
-func (s signInServer) recoveryCodes(t *testing.T, id uuid.UUID, codes ...string) {
+// exampleMAC returns the MACs under the example's MAC key, as serve computes them.
+func exampleMAC(t *testing.T) *crypto.MAC {
 	t.Helper()
 	// serve may have changed the directory; the repository is two up from this file.
 	_, file, _, ok := runtime.Caller(0)
@@ -58,6 +57,14 @@ func (s signInServer) recoveryCodes(t *testing.T, id uuid.UUID, codes ...string)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return mac
+}
+
+// recoveryCodes stores codes as the account's recovery codes, MACed with the example's MAC key
+// as the second factor checks them.
+func (s signInServer) recoveryCodes(t *testing.T, id uuid.UUID, codes ...string) {
+	t.Helper()
+	mac := exampleMAC(t)
 	batch := uuid.Must(uuid.NewV7())
 	for _, c := range codes {
 		n, ok := mfa.NormaliseRecoveryCode([]byte(c))

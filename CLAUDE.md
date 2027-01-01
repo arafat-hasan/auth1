@@ -620,8 +620,8 @@ deletes expired `client_assertions`. Tests mint assertions with `internal/testin
 Idempotency (TDD-05 §4, I-9): `gen.Operation.Idempotent` marks the operations taking
 `Idempotency-Key` (routegen refuses it on one that is not a service operation), and
 `gen.IdempotentRoute` matches them. `internal/http/middleware/idempotency.New` (refusing a
-missing `Match` or `Problems`) is in `server.Options.APIMiddleware` after `caller.Resolver`: it
-checks the key (one value, 1–255 of `\x21-\x7E`, else `422`), hashes `method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖ JCS(body)` (`RequestHash`,
+missing `Match`, `Problems` or `MAC`) is in `server.Options.APIMiddleware` after `caller.Resolver`: it
+checks the key (one value, 1–255 of `\x21-\x7E`, else `422`), MACs `method ‖ 0x00 ‖ escaped path ‖ 0x00 ‖ JCS(body)` (`RequestHash` over `app.RequestMAC`,
 `github.com/gowebpki/jcs`; a body that is not I-JSON is `422`) and keeps an
 `app.IdempotencyRequest` (caller `<kind>:<id>`; it prints, logs and marshals without the key) for
 `idempotency.From`; it opens no transaction. A use case opts in by calling

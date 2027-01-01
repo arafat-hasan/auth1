@@ -3,9 +3,9 @@
 | Field | Contents |
 |---|---|
 | Status | Draft |
-| Version | 0.6 |
+| Version | 0.7 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.27: D-13, D-14, I-9 |
+| SDD | [design.md](../design.md) 0.29: D-13, D-14, I-9 |
 | Owner | Arafat Hasan |
 
 How backend services authenticate to auth1, how scopes are enforced, how idempotency works, and the
@@ -111,12 +111,13 @@ Every account-control write requires `Idempotency-Key`: 1–255 visible ASCII ch
 `(caller, key)`, where `caller` is `<kind>:<id>` (`workload:<identity>` or `client:<client id>`),
 so two callers never share a key.
 
-1. Before any transaction, the middleware computes `request_hash = sha256(method ‖ 0x00 ‖ path ‖
-   0x00 ‖ JCS(body))`: the method in upper case; the escaped request path, `http.base_path`
+1. Before any transaction, the middleware computes `request_hash = HMAC-SHA256(mac_key, "request|" ‖
+   method ‖ 0x00 ‖ path ‖ 0x00 ‖ JCS(body))` (TDD-01 §3.3): the method in upper case; the escaped request path, `http.base_path`
    included and the query left out (so `%00` stays three characters; no account-control operation
    takes a query); and the RFC 8785 canonical JSON of the body, empty when no body is sent. A body
    that is not I-JSON (a duplicate member, say) is `422 VALIDATION_FAILED`. Headers, `Auth1-Actor`
-   included, are not part of the hash. The rest runs in the operation's transaction.
+   included, are not part of the hash. It has a key because a body can hold an address, which anybody with
+   a copy of the database could otherwise guess. The rest runs in the operation's transaction.
 2. `INSERT INTO idempotency_keys (caller, key, request_hash, created_at) VALUES (…, now())
    ON CONFLICT (caller, key) DO UPDATE … WHERE idempotency_keys.created_at < now() - retention`:
    a row older than `retention.idempotency_keys` counts as absent, though the purge (TDD-01 §5) has

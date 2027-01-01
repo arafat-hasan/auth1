@@ -10,3 +10,10 @@ type MAC interface {
 	OTP(challengeID uuid.UUID, code []byte) []byte
 	RecoveryCode(accountID uuid.UUID, code []byte) []byte
 }
+
+// RequestMAC computes the request hash of an idempotency key (TDD-05 §4) under the MAC key, apart from
+// the MACs of MAC. A request can hold an address, which a hash without a key would let anyone with a copy
+// of the database guess.
+type RequestMAC interface {
+	Request(request []byte) []byte
+}

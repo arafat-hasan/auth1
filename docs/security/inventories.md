@@ -36,7 +36,7 @@ The periods are the deployment's to keep: auth1 does not measure a key's age.
 | Signing keys, `keys.keyring_file` and its PEM files | ECDSA P-256 with SHA-256 (`ES256`), or RSA of at least 3072 bits with SHA-256 (`RS256`) | Access tokens, and service tokens where client credentials are on | Anything that is no token of this deployment. A token is signed, not encrypted: it must hold no personal data | 1 year (NIST: 1 to 3) | [signing-key-rotation.md](../runbooks/signing-key-rotation.md), [signing-key-compromise.md](../runbooks/signing-key-compromise.md) |
 | Field keys, `encryption.keyring_file` | AES-256-GCM, a random 96-bit nonce | The encrypted columns of §2.2 | Passwords, and values that are searched or compared | 2 years (NIST: 2), or 2³² values if that comes first (§1.3) | [field-key-rotation.md](../runbooks/field-key-rotation.md) |
 | Blind-index key, `encryption.blind_index_key_file` | HMAC-SHA-256 | The indexes of identifier values | Codes, tokens, or anything that must be read back | None (§1.3) | With every replica stopped: `auth1 crypto rebuild-bidx` (TDD-01 §3.2) |
-| MAC key, `encryption.mac_key_file` | HMAC-SHA-256 | One-time codes and recovery codes | Passwords, whose hash must be slow | None (§1.3) | Open codes fail and are sent again; everybody needs new recovery codes (TDD-08 §4) |
+| MAC key, `encryption.mac_key_file` | HMAC-SHA-256 | One-time codes, recovery codes, and the request hashes of idempotency keys | Passwords, whose hash must be slow | None (§1.3) | Open codes fail and are sent again; everybody needs new recovery codes; a write repeated from the day before is refused (TDD-08 §4) |
 | Device-cookie key, `encryption.device_cookie_key_file` | HMAC-SHA-256 | The device cookie | Signing in: the cookie only chooses a throttle | 2 years (NIST: 2) | Replace the file and restart: every device is unknown once |
 | Pepper keys, `passwords.pepper_keyring_file` | HMAC-SHA-256, before Argon2id | Passwords | Anything else | 2 years (NIST: 2), and then to verify old hashes alone (§1.3) | [pepper-rotation.md](../runbooks/pepper-rotation.md) |
 | TOTP secrets, one an account, in the database | HMAC-SHA-1, as RFC 6238 and the authenticator apps have it ([accepted](README.md#accepted-risks)) | One account's codes | Anything else | While the account uses it | By its owner, or by support's reset |
@@ -116,7 +116,7 @@ The periods are defaults; the keys are in `retention` (TDD-01 §5).
 | `sign_in_throttles` | — | — | — | 90 days after the last failure |
 | `sms_budget` | — | — | — | 30 days |
 | `client_assertions` | — | — | — | Until the assertion expires |
-| `idempotency_keys` | — | `idempotency_keys.response`, encrypted; `idempotency_keys.request_hash`, **a hash without a key** (§2.3) | — | 24 hours |
+| `idempotency_keys` | — | `idempotency_keys.response`, encrypted; `idempotency_keys.request_hash`, a keyed hash | — | 24 hours |
 | `signing_keys` | No key: its id, algorithm and times alone | — | — | Always |
 | `auth_audit` | — | — | `ip` and `user_agent`, for 90 days | Always, until the deployment drops a month past its legal horizon |
 | `outbox` | — | References alone | — | 7 days after it is sent; a parked row until an operator acts |
@@ -139,6 +139,7 @@ Outside the database:
 | Rule | Evidence |
 |---|---|
 | Secrets and personal values are not stored plain | [`TestCreateStoresNoPlaintext`](../../internal/adapters/postgres/accounts_test.go), [`TestTOTPSecretNotPlaintext`](../../internal/adapters/postgres/accounts_totp_test.go), [`TestFlowsStoreNoPlaintext`](../../internal/adapters/postgres/flows_challenges_test.go), [`TestSessionsStoreNoPlaintext`](../../internal/adapters/postgres/sessions_rotate_test.go), [`TestIdempotencyResponseSealed`](../../internal/adapters/postgres/idempotency_test.go) |
+| A hash of a personal value has a key | [`TestBlindIndexKnownAnswer`](../../internal/adapters/crypto/mac_test.go), [`TestInvitationsAPI`](../../cmd/auth1/invitations_test.go), [`TestBootstrapThroughServe`](../../cmd/auth1/invitations_test.go) |
 | A ciphertext works in its place alone | [`TestOpenOtherPlace`](../../internal/adapters/crypto/field_test.go), T-35 |
 | A secret goes when it is used or closed | [`TestClosedHoldsNoSecret`](../../internal/adapters/postgres/flows_attempts_test.go), [`TestI13EraseSuccessors`](../../internal/adapters/postgres/sessions_erase_test.go), [`TestApplyStatusDeleteErases`](../../internal/adapters/postgres/accounts_status_test.go) |
 | Rows go on time | [`TestPurgeByAge`](../../internal/adapters/postgres/retention_test.go), [`TestPurgeFlows`](../../internal/adapters/postgres/retention_flows_test.go), [`TestPurgeSessions`](../../internal/adapters/postgres/retention_flows_test.go), [`TestPurgeExpiredAccounts`](../../internal/adapters/postgres/retention_accounts_test.go) |
@@ -146,11 +147,6 @@ Outside the database:
 | The audit is append-only | [`TestAuditImmutable`](../../migrations/grants_test.go) |
 | Nothing secret or personal in logs, events, messages or the audit | [`TestRedaction`](../../internal/telemetry/redact_test.go), T-9 |
 | Personal values only to who may have them | [`TestDirectoryValuesNeedScope`](../../internal/app/directory_test.go), T-12 |
-
-**One rule is not kept.** `idempotency_keys.request_hash` is a SHA-256, without a key, of a service's request.
-The body of an invitation or of an email change by support holds an address. Somebody with a copy of the
-database could therefore test guesses of it, for the 24 hours that the row lives; for an invitation they must
-guess the rest of the body too. So requirement 14.2.4 stays **Not met**. A keyed hash would close it.
 
 ## 3. Logs
 

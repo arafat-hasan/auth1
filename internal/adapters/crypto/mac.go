@@ -8,13 +8,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// MAC computes the stored MACs of OTPs and recovery codes under the MAC key (TDD-01 §3.3):
+// MAC computes the stored MACs of OTPs, recovery codes and idempotent requests under the MAC key
+// (TDD-01 §3.3):
 //
 //	OTP:           HMAC-SHA256(mac_key, "otp|" ‖ challenge_id ‖ "|" ‖ code)
 //	recovery code: HMAC-SHA256(mac_key, "rcode|" ‖ account_id ‖ "|" ‖ code)
+//	request:       HMAC-SHA256(mac_key, "request|" ‖ request)
 //
-// with ids in canonical lower-case hyphenated form. It implements app.MAC and is safe for
-// concurrent use.
+// with ids in canonical lower-case hyphenated form. It implements app.MAC and
+// app.RequestMAC and is safe for concurrent use.
 type MAC struct {
 	key Key
 }
@@ -36,6 +38,14 @@ func (m *MAC) OTP(challengeID uuid.UUID, code []byte) []byte {
 // (TDD-03 §3.2).
 func (m *MAC) RecoveryCode(accountID uuid.UUID, code []byte) []byte {
 	return m.sum("rcode|", accountID, code)
+}
+
+// Request returns the MAC of an idempotent request, as the middleware lays it out (TDD-05 §4).
+func (m *MAC) Request(request []byte) []byte {
+	h := hmac.New(sha256.New, m.key.b()[:])
+	h.Write([]byte("request|"))
+	h.Write(request)
+	return h.Sum(nil)
 }
 
 // sum is HMAC-SHA256(key, prefix ‖ id ‖ "|" ‖ code).

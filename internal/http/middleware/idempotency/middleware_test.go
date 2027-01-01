@@ -46,6 +46,7 @@ func serve(t *testing.T, matched bool, c *caller.Caller, req *http.Request) (*ht
 	mw, err := New(Options{
 		Match:    func(*http.Request) bool { return matched },
 		Problems: pw,
+		MAC:      testMAC("k"),
 		Caller: func(context.Context) (caller.Caller, bool) {
 			if c == nil {
 				return caller.Caller{}, false
@@ -150,7 +151,7 @@ func TestMiddlewarePasses(t *testing.T) {
 			if !s.ok {
 				t.Fatal("From: no request")
 			}
-			hash, err := RequestHash(http.MethodPut, path, []byte(body))
+			hash, err := RequestHash(testMAC("k"), http.MethodPut, path, []byte(body))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -187,8 +188,9 @@ func TestNewRefuses(t *testing.T) {
 	pw := problem.New(slog.New(slog.DiscardHandler))
 	match := func(*http.Request) bool { return true }
 	for name, o := range map[string]Options{
-		"no match":    {Problems: pw},
-		"no problems": {Match: match},
+		"no match":    {Problems: pw, MAC: testMAC("k")},
+		"no problems": {Match: match, MAC: testMAC("k")},
+		"no MAC":      {Match: match, Problems: pw},
 	} {
 		if _, err := New(o); err == nil {
 			t.Errorf("%s: no error", name)
@@ -208,7 +210,7 @@ func TestMiddlewareUnreadableBody(t *testing.T) {
 	var logs bytes.Buffer
 	pw := problem.New(slog.New(slog.NewTextHandler(&logs, nil)))
 	mw, err := New(Options{
-		Match: func(*http.Request) bool { return true }, Problems: pw,
+		Match: func(*http.Request) bool { return true }, Problems: pw, MAC: testMAC("k"),
 		Caller: func(context.Context) (caller.Caller, bool) {
 			return caller.Caller{Kind: caller.KindClient, ID: "s"}, true
 		},
