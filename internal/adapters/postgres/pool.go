@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/arafat-hasan/auth1/internal/app"
 	"github.com/arafat-hasan/auth1/internal/config"
@@ -38,6 +40,16 @@ const dialTimeout = 5 * time.Second
 // closeWait bounds how long closing the pool waits for connections still in use.
 const closeWait = 5 * time.Second
 
+// Option changes what Open builds.
+type Option func(*boundedConnector)
+
+// WithWait records in h how long each statement outside a transaction, and each transaction, waited for
+// its connection (auth1_db_pool_wait_seconds, TDD-08 §5.2): the time to open one is part of it, and so
+// is a wait that ended at the acquire timeout. One that the caller's context ended is left out.
+func WithWait(h metric.Float64Histogram) Option {
+	return func(c *boundedConnector) { c.wait = h }
+}
+
 // Open builds the connection pool from the DSN in cfg.DSNFile. It does not connect, so it
 // succeeds while PostgreSQL is down. Outside development it refuses a DSN that allows a
 // connection without TLS or to a server it does not verify. Errors name the file, never its contents.
@@ -46,7 +58,7 @@ const closeWait = 5 * time.Second
 // a transaction does, at most cfg.AcquireTimeout (0: without a bound), then fails with UNAVAILABLE
 // (R-5, TDD-07 §7). database/sql alone would wait as long as the caller's context lasts. An attempt
 // to connect ends after the DSN's connect_timeout, by default dialTimeout.
-func Open(cfg config.Database, env config.Environment) (*bun.DB, error) {
+func Open(cfg config.Database, env config.Environment, opts ...Option) (*bun.DB, error) {
 	pc, err := poolConfig(cfg, env)
 	if err != nil {
 		return nil, err
@@ -61,7 +73,11 @@ func Open(cfg config.Database, env config.Environment) (*bun.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("database.dsn_file %s: cannot build the pool", cfg.DSNFile.Path())
 	}
-	sqldb := sql.OpenDB(boundedConnector{Connector: stdlib.GetPoolConnector(pool), pool: pool, timeout: cfg.AcquireTimeout})
+	connector := boundedConnector{Connector: stdlib.GetPoolConnector(pool), pool: pool, timeout: cfg.AcquireTimeout}
+	for _, o := range opts {
+		o(&connector)
+	}
+	sqldb := sql.OpenDB(connector)
 	sqldb.SetMaxIdleConns(0) // the idle connections are the pool's
 	return bun.NewDB(sqldb, pgdialect.New()), nil
 }
@@ -72,11 +88,21 @@ type boundedConnector struct {
 	driver.Connector
 	pool    *pgxpool.Pool
 	timeout time.Duration
+	wait    metric.Float64Histogram // nil for none
 }
 
 // Connect implements driver.Connector. When the timeout ends the wait, and not ctx, the error is
 // app.ErrStoreUnavailable (UNAVAILABLE).
 func (c boundedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	start := time.Now()
+	conn, err := c.acquire(ctx)
+	if c.wait != nil && (err == nil || errors.Is(err, app.ErrStoreUnavailable)) {
+		c.wait.Record(ctx, time.Since(start).Seconds())
+	}
+	return conn, err
+}
+
+func (c boundedConnector) acquire(ctx context.Context) (driver.Conn, error) {
 	if c.timeout <= 0 {
 		return c.Connector.Connect(ctx)
 	}

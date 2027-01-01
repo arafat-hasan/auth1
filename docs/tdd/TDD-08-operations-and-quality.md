@@ -410,6 +410,7 @@ JSON, one object per line, via `log/slog` (replacing Logrus). Fields: `ts`, `lev
 | `auth1_hash_duration_seconds` | histogram | — |
 | `auth1_hash_queue_seconds` | histogram | — |
 | `auth1_hash_rejected_total` | counter | — |
+| `auth1_db_pool_wait_seconds` | histogram | —. The wait of each statement or transaction for a connection of the pool (`database.max_conns`), with the time to open one. One that ends at `database.acquire_timeout`, and answers `503`, is included; one that the caller gave up is not. The pool of the readiness check, and the connections that the relay and the jobs keep, are not in it |
 | `auth1_rate_limited_total` | counter | `rule` |
 | `auth1_rate_limiter_errors_total` | counter | — |
 | `auth1_sms_sent_total` | counter | —. SMS messages the delivery adapter accepted |

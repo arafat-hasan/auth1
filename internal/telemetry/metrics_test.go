@@ -162,6 +162,25 @@ func TestHashBuckets(t *testing.T) {
 	}
 }
 
+// TestPoolWaitBuckets: a wait for a database connection is usually far below a millisecond, and one
+// past the SDK default's first boundary, 5 s, has already failed.
+func TestPoolWaitBuckets(t *testing.T) {
+	t.Parallel()
+
+	tel := newTest(t, &bytes.Buffer{}, nil)
+	h, err := NewMetrics(tel.MeterProvider()).Histogram("auth1_db_pool_wait_seconds")
+	if err != nil {
+		t.Fatalf("Histogram: %v", err)
+	}
+	h.Record(context.Background(), 0.03)
+	lines := sampleLines(scrape(t, tel), "auth1_db_pool_wait_seconds_bucket")
+	for le, value := range map[string]string{`le="0.001"`: " 0", `le="0.025"`: " 0", `le="0.05"`: " 1", `le="2"`: " 1"} {
+		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, le) && strings.HasSuffix(l, value) }) {
+			t.Errorf("no bucket %s with value%s in %q", le, value, lines)
+		}
+	}
+}
+
 func TestMetricsRefuses(t *testing.T) {
 	t.Parallel()
 
