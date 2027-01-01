@@ -4,7 +4,7 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Draft |
-| Version | 0.31 (design of auth1 1.0) |
+| Version | 0.32 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
@@ -518,7 +518,7 @@ has TOTP, a second-factor code (TOTP or recovery code). The sensitive operations
 - **Possession of the mailbox alone never resets an account with TOTP.** That would let whoever holds the email bypass MFA.
 - **An account without TOTP** resets with the link alone, unless the SMS step-up applies. For such an account the mailbox is the recovery factor: the residual risk is in §12, and a person who wants more protection enables TOTP.
 - A person who lost **both the password and the second factor** goes through the product's support and `POST /v1/accounts/{id}/mfa/reset` (D-8), then resets.
-- **The reset link goes only by email**, like every link. `recovery.via` must be an identifier type of the email channel, and a request names a client with a `link_base_url`. A deployment with no email type has no password reset: its operations answer 501, and its people reset through the product's support.
+- **The reset link goes only by email**, like every link. `recovery.via` must be an identifier type of the email channel, and a request names a client with a `link_base_url`. A deployment with no email type has no password reset: its operations answer 501 without a `code` (§10), and its people reset through the product's support.
 
 | Option | Verdict |
 |---|---|
@@ -704,6 +704,9 @@ Delivery rows are not ordered and never wait behind events.
 
 **Delivery guarantee.** At least once; consumers deduplicate on `id`. Within a `dataversion`,
 changes are additive only; a breaking change publishes both versions until consumers have moved.
+**A consumer ignores a field of `data` that it does not know**, since any version of auth1 may add one.
+So the schemas of the contract do not forbid unknown fields. auth1's own tests do, so that an event
+never carries a field that the contract does not name.
 
 | Option | Verdict |
 |---|---|
@@ -1056,7 +1059,9 @@ with a flow handle and its expiry.
 whatever the method; the contract lists 413 only on the operations that take a body. A parameter
 or body that does not bind to its schema (a malformed path id, a missing required header, JSON that
 does not decode) answers 422 `VALIDATION_FAILED` with a fixed detail and no `errors`, before any
-use case runs; the contract lists 422 on every operation that takes parameters or a body. An unknown path or unsupported method answers 404 with `NOT_FOUND`. `Retry-After` and `retry_after`
+use case runs; the contract lists 422 on every operation that takes parameters or a body. An unknown path or unsupported method answers 404 with `NOT_FOUND`. The password-reset operations of a deployment with no
+email type answer 501 (D-10): it has no `code`, since no request can change it and a client has nothing to tell
+apart. A request that does not bind still answers 422. `Retry-After` and `retry_after`
 are sent only when the error carries a wait; an unexpected failure answers `UNAVAILABLE` without
 them.
 
@@ -1296,3 +1301,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.29 | 2027-01-01 | D-12: says why sessions last 7 days idle and 30 in all, against NIST SP 800-63B-4, and what a deployment that needs AAL2 sets; before, the lifetimes had no reason. D-18: names the inventories of keys, data and logs, and the request hash of an idempotency key is a MAC; before, it had no key, and a request can hold an address |
 | 0.30 | 2027-01-01 | §5: the throughput that the latencies are to hold at, and the deployment they are for; before, the load test had no target rate. §15: what the load test covers, overload and a lost replica included. O-3 stays open: no test has run on hardware like production's |
 | 0.31 | 2027-01-01 | D-7: `max_concurrent` × memory bounds what hashes use, not a replica's memory; before, it was called the peak, and replicas were killed for memory in the load test. Each replica gets a limit for Go's memory |
+| 0.32 | 2027-01-01 | D-15: a consumer ignores fields that it does not know, and the event schemas no longer forbid them; before, a consumer that validated with the contract would have refused an event with an added field. No event changes. D-10, §10: the 501 of password reset without an email type has no `code`, and the contract lists it |

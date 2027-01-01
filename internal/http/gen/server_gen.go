@@ -1116,6 +1116,15 @@ type ProblemCode string
 // ProblemReasons defines model for Problem.Reasons.
 type ProblemReasons string
 
+// ProblemWithoutCode RFC 9457 problem details of an operation that the deployment does not offer
+type ProblemWithoutCode struct {
+	Status int    `json:"status"`
+	Title  string `json:"title"`
+
+	// Type Example: about:blank
+	Type string `json:"type"`
+}
+
 // Reauthentication The proof every sensitive operation needs (docs/design.md D-9): the current password, and `second_factor` when the account has TOTP. A `second_factor` sent for an account without TOTP is ignored
 type Reauthentication struct {
 	// CurrentPassword Checked against the policy on the server
@@ -1477,6 +1486,9 @@ type Forbidden = Problem
 
 // Gone RFC 9457 problem details, with a stable code
 type Gone = Problem
+
+// NoPasswordReset RFC 9457 problem details of an operation that the deployment does not offer
+type NoPasswordReset = ProblemWithoutCode
 
 // NotFound RFC 9457 problem details, with a stable code
 type NotFound = Problem
@@ -4167,6 +4179,8 @@ type ConflictApplicationProblemPlusJSONResponse Problem
 type ForbiddenApplicationProblemPlusJSONResponse Problem
 
 type GoneApplicationProblemPlusJSONResponse Problem
+
+type NoPasswordResetApplicationProblemPlusJSONResponse ProblemWithoutCode
 
 type NotFoundApplicationProblemPlusJSONResponse Problem
 
@@ -8932,6 +8946,22 @@ func (response RequestPasswordReset429ApplicationProblemPlusJSONResponse) VisitR
 	return err
 }
 
+type RequestPasswordReset501ApplicationProblemPlusJSONResponse struct {
+	NoPasswordResetApplicationProblemPlusJSONResponse
+}
+
+func (response RequestPasswordReset501ApplicationProblemPlusJSONResponse) VisitRequestPasswordResetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NoPasswordResetApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(501)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RequestPasswordReset503ApplicationProblemPlusJSONResponse struct {
 	UnavailableApplicationProblemPlusJSONResponse
 }
@@ -9064,6 +9094,22 @@ func (response StartPasswordReset429ApplicationProblemPlusJSONResponse) VisitSta
 		}
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPasswordReset501ApplicationProblemPlusJSONResponse struct {
+	NoPasswordResetApplicationProblemPlusJSONResponse
+}
+
+func (response StartPasswordReset501ApplicationProblemPlusJSONResponse) VisitStartPasswordResetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NoPasswordResetApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(501)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9211,6 +9257,22 @@ func (response CompletePasswordReset429ApplicationProblemPlusJSONResponse) Visit
 		}
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePasswordReset501ApplicationProblemPlusJSONResponse struct {
+	NoPasswordResetApplicationProblemPlusJSONResponse
+}
+
+func (response CompletePasswordReset501ApplicationProblemPlusJSONResponse) VisitCompletePasswordResetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NoPasswordResetApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(501)
 	_, err := buf.WriteTo(w)
 	return err
 }
