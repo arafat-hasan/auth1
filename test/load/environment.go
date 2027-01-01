@@ -40,7 +40,7 @@ func dockerHost(ctx context.Context) (dockerInfo, error) {
 type environment struct {
 	Time     time.Time  `json:"time"`
 	Commit   string     `json:"commit"`
-	Binary   string     `json:"binary"` // auth1 version
+	Binary   string     `json:"binary"` // auth1 version; empty for hashes, which need no image
 	Host     dockerInfo `json:"host"`
 	CPU      string     `json:"cpu"`
 	Siblings string     `json:"cpu0_siblings"` // the CPUs that share CPU 0's core
@@ -66,12 +66,7 @@ func (s *stack) environment(ctx context.Context, host dockerInfo) (environment, 
 	if err := read(&e.LoadAvg, "cut -d' ' -f1-3 /proc/loadavg"); err != nil {
 		return e, err
 	}
-	out, err := s.docker(ctx, "run", "--rm", s.image, "version")
-	if err != nil {
-		return e, err
-	}
-	e.Binary = strings.Join(strings.Fields(out), " ")
-	out, err = s.compose(ctx, "config", "--images")
+	out, err := s.compose(ctx, "config", "--images")
 	for image := range strings.FieldsSeq(out) {
 		if strings.Contains(image, "@") && !slices.Contains(e.Images, image) {
 			e.Images = append(e.Images, image)
@@ -79,6 +74,12 @@ func (s *stack) environment(ctx context.Context, host dockerInfo) (environment, 
 	}
 	slices.Sort(e.Images)
 	return e, err
+}
+
+// version is what auth1's image says it is.
+func (s *stack) version(ctx context.Context) (string, error) {
+	out, err := s.docker(ctx, "run", "--rm", s.image, "version")
+	return strings.Join(strings.Fields(out), " "), err
 }
 
 // commit names the commit, and says when the files differ from it.

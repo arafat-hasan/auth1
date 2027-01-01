@@ -96,7 +96,7 @@ func runHash(ctx context.Context, args []string) (err error) {
 	if r.Environment, err = s.environment(ctx, host); err != nil {
 		return err
 	}
-	r.Environment.Images, r.Environment.Binary = nil, "" // none of them runs
+	r.Environment.Images = nil // none of them runs
 	plain := s.env
 	for i, p := range points {
 		d.Argon2 = p.argon2()

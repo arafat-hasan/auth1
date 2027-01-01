@@ -32,9 +32,10 @@ load:
 load-hash:
 	go run ./test/load hash $(LOAD_ARGS)
 
-# The same scripts at a few requests a second: the answers are judged, no latency is.
+# The same scripts at a few requests a second: the answers are judged, no latency is. Then a few hashes.
 load-smoke:
 	go run ./test/load run -smoke $(LOAD_ARGS)
+	go run ./test/load hash -memory 19MiB -iterations 2 -at-once 1,2 -runs 1 -hashes 4
 
 lint:
 	go vet ./...
