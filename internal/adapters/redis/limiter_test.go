@@ -2,6 +2,7 @@ package redis_test
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -208,6 +209,29 @@ func TestHitRedisDown(t *testing.T) {
 	}
 	if got := r.sums(t)["auth1_rate_limiter_errors_total{}"]; got != 1 {
 		t.Errorf("auth1_rate_limiter_errors_total = %d, want 1", got)
+	}
+}
+
+// TestOpenDialsOnce: the client must not try a refused connection again, or each request waits for the
+// whole call timeout while Redis is down. Ping's context has no deadline, so the client's own
+// attempts are what is timed: 5 of them, its default, wait 400 ms in all.
+func TestOpenDialsOnce(t *testing.T) {
+	t.Parallel()
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, addr)
+	begin := time.Now()
+	if err := r.client.Ping(context.Background()).Err(); err == nil {
+		t.Fatal("Ping of a closed port succeeded")
+	}
+	if elapsed := time.Since(begin); elapsed > 300*time.Millisecond {
+		t.Errorf("Ping of a closed port took %v, want one attempt to connect", elapsed)
 	}
 }
 
