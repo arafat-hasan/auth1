@@ -63,6 +63,13 @@ func TestContractCodes(t *testing.T) {
 	if closed := schema.Properties["code"].Closed; closed != nil {
 		t.Errorf("Problem.code has an enum, which refuses a code that a later version adds (SDD §10): %v", closed)
 	}
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(raw, []byte("x-extensible-enum:")); n != 1 {
+		t.Errorf("%d lists are open, want the codes of Problem alone: a new value of any other is a breaking change (SDD §10)", n)
+	}
 	var codes []string
 	for _, c := range domain.Codes() {
 		codes = append(codes, string(c))

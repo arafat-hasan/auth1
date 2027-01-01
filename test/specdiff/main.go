@@ -42,10 +42,11 @@ func run(releasedDir, currentDir string) error {
 		if err := checkVersion(released, current); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", name, err))
 		}
-		if name != eventsFile {
-			continue
+		compare := goneValues
+		if name == eventsFile {
+			compare = breakingEvents
 		}
-		breaking, err := breakingEvents(released, current)
+		breaking, err := compare(released, current)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}

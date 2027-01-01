@@ -3,6 +3,7 @@
 //
 //	go run ./test/specdiff <directory of the release's contracts> <directory of these>
 //
-// scripts/spec-diff.sh, which finds the release, runs it beside oasdiff: oasdiff reads OpenAPI alone. The
-// tests run the script against repositories of their own.
+// Of the HTTP contract it compares the lists that may grow too, for a value that goes. scripts/spec-diff.sh,
+// which finds the release, runs it beside oasdiff, which reads OpenAPI alone and does not report such a value.
+// The tests run the script against repositories of their own.
 package main

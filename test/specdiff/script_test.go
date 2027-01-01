@@ -241,6 +241,15 @@ func TestOpenAPIChanges(t *testing.T) {
 		{"new error code", func(t *testing.T, s string) string {
 			return replaceOnce(t, s, "RATE_LIMITED, UNAVAILABLE]", "RATE_LIMITED, UNAVAILABLE, NEW]")
 		}, true, ""},
+		{"removed error code", func(t *testing.T, s string) string {
+			return replaceOnce(t, s, "RATE_LIMITED, UNAVAILABLE]", "UNAVAILABLE]")
+		}, false, "RATE_LIMITED"},
+		{"renamed error code", func(t *testing.T, s string) string {
+			return replaceOnce(t, s, "RATE_LIMITED, UNAVAILABLE]", "TOO_MANY, UNAVAILABLE]")
+		}, false, "RATE_LIMITED"},
+		{"error codes no longer listed", func(t *testing.T, s string) string {
+			return cut(t, s, "          x-extensible-enum:\n", "        detail: { type: string }\n")
+		}, false, "VALIDATION_FAILED"},
 		{"new value of an answer", func(t *testing.T, s string) string {
 			return replaceOnce(t, s, "enum: [too_short, too_long, contains_identifier, common]",
 				"enum: [too_short, too_long, contains_identifier, common, new]")
