@@ -1758,7 +1758,7 @@ components:
       required: [type, value]
       properties:
         type: { $ref: '#/components/schemas/IdentifierType' }
-        value: { type: string, minLength: 3, maxLength: 320 }
+        value: { type: string, minLength: 3, maxLength: 300 }
 
     Locale:
       type: string
@@ -2294,7 +2294,7 @@ components:
           required: [type, value]
           properties:
             type: { type: string, enum: [email], description: Only an email can be changed }
-            value: { type: string, minLength: 3, maxLength: 320 }
+            value: { type: string, minLength: 3, maxLength: 300 }
 
     InvitationRequest:
       type: object
