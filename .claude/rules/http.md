@@ -36,7 +36,9 @@ paths:
   `problem.WriteBindError`).
 - `gen.Routes` also refuses a body without a field that the contract requires (`requireFields`), from the generated types, so a
   handler does not check that again. It tells a missing field by its zero value: `TestRoutesRequiredFields` fails when the
-  contract requires a number or a boolean, which needs another way. `/v1/oauth/token` is left out (RFC 6749 errors).
+  contract requires a number or a boolean, which needs another way. It does not look into an optional field, a list, a
+  map or a `oneOf`: `TestRoutesRequiredFieldsReached` fails when the contract requires a field there, except in a
+  `second_factor` (`secondFactorValue` checks it). `/v1/oauth/token` is left out (RFC 6749 errors).
 - API tests check exchanges with `internal/testing/apitest` (`apitest.New(t).Serve(t, h, req)`,
   libopenapi-validator). Any change of a contract, if only of a description, raises its `info.version` once a
   release has it (`make spec-diff`, SDD §10). vacuum and oasdiff are `tool`s in `tools/go.mod` (`go -C tools tool …`).

@@ -95,6 +95,47 @@ func sample(t *testing.T, s *base.Schema) (any, []string) {
 	return nil, nil
 }
 
+// unreached returns the path of each object in s, at path, that requires a field where requireFields
+// does not look: in an optional field, a list, a map or a oneOf or anyOf. reached tells whether it
+// looks at s itself.
+func unreached(s *base.Schema, path string, reached bool) []string {
+	var out []string
+	if !reached && len(s.Required) > 0 {
+		out = append(out, path)
+	}
+	for _, part := range s.AllOf {
+		out = append(out, unreached(part.Schema(), path, reached)...)
+	}
+	for _, part := range slices.Concat(s.OneOf, s.AnyOf) {
+		out = append(out, unreached(part.Schema(), path, false)...)
+	}
+	for name, field := range s.Properties.FromOldest() {
+		out = append(out, unreached(field.Schema(), path+"."+name, reached && slices.Contains(s.Required, name))...)
+	}
+	if s.Items != nil && s.Items.A != nil {
+		out = append(out, unreached(s.Items.A.Schema(), path+"[]", false)...)
+	}
+	if s.AdditionalProperties != nil && s.AdditionalProperties.A != nil {
+		out = append(out, unreached(s.AdditionalProperties.A.Schema(), path+"{}", false)...)
+	}
+	return out
+}
+
+// TestRoutesRequiredFieldsReached: requireFields looks at every required field of the contract but
+// those of a second factor, which its handlers check (secondFactorValue). A new one that it does not
+// look at needs requireFields to learn it, or a check in the handler and its name here.
+func TestRoutesRequiredFieldsReached(t *testing.T) {
+	t.Parallel()
+
+	for id, schema := range bodySchemas(t) {
+		for _, path := range unreached(schema, id, true) {
+			if !strings.HasSuffix(path, ".second_factor") {
+				t.Errorf("%s requires a field that requireFields does not look at", path)
+			}
+		}
+	}
+}
+
 // without returns a copy of v without the member at path, or with null there.
 func without(v any, path string, null bool) any {
 	obj := maps.Clone(v.(map[string]any))

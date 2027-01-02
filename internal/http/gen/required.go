@@ -34,6 +34,8 @@ func requireFields(f StrictHandlerFunc, operationID string) StrictHandlerFunc {
 // its zero value, named under prefix. oapi-codegen gives a required field no pointer and no
 // omitempty. An empty string counts as missing, an empty list does not. A zero value of any other
 // type could also have been sent, so TestRoutesRequiredFields fails when the contract requires one.
+// It does not look into an optional field, a list, a map or a oneOf: TestRoutesRequiredFieldsReached
+// fails when the contract requires a field there, but for a second factor, which its handlers check.
 func missingFields(v reflect.Value, prefix string) []domain.FieldError {
 	var out []domain.FieldError
 	for i := range v.NumField() {
