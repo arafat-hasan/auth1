@@ -2,10 +2,10 @@
 
 | Field | Contents |
 |---|---|
-| Status | Draft |
-| Version | 0.6 |
+| Status | Final |
+| Version | 1.0 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.21: D-7, D-8, D-9, D-10, I-16 … I-19 |
+| SDD | [design.md](../design.md) 1.0: D-7, D-8, D-9, D-10, I-16 … I-19 |
 | Owner | Arafat Hasan |
 
 Passwords, the optional TOTP factor, recovery codes, enrolment (forced and self-service), removal,

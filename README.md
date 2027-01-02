@@ -4,11 +4,6 @@ A product-agnostic identity service in Go: accounts, identifiers, passwords, opt
 authentication, sessions, tokens, account state and roles. One deployment serves one product;
 everything that differs between products is configuration.
 
-> **Status: redesign for 1.0.** The design below is agreed; the implementation plan is in GitHub
-> issues, starting from the pinned [roadmap #69](https://github.com/arafat-hasan/auth1/issues/69).
-> The repository holds the 1.0 service, still being built; the pre-1.0 prototype is in git
-> history only. 1.0 has a fresh schema and no compatibility with the prototype's API, tokens or data.
-
 ## Design
 
 | Document | Contents |
@@ -67,9 +62,12 @@ make compose-down
 ## Deploying
 
 `make image` builds the container image: distroless, non-root, and able to run with a read-only root
-filesystem. [deploy/k8s](deploy/k8s/README.md) has example Kubernetes manifests, with placeholders for
+filesystem. A release's image is at `ghcr.io/arafat-hasan/auth1`, and its
+[release notes](https://github.com/arafat-hasan/auth1/releases) have the digest to deploy and how to verify it.
+[CHANGELOG.md](CHANGELOG.md) says what changed, what a version number means, and how to upgrade.
+[deploy/k8s](deploy/k8s/README.md) has example Kubernetes manifests, with placeholders for
 every secret, and [deploy/postgres](deploy/postgres/README.md) the database roles.
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+auth1 is under the Apache License 2.0: see [LICENSE](LICENSE).

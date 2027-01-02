@@ -24,7 +24,8 @@ info:
     name: auth1 maintainers
     url: https://github.com/arafat-hasan/auth1
   license:
-    name: Proprietary
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
   tags:
   - name: identity
     description: Account lifecycle

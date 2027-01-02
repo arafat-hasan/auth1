@@ -26,7 +26,8 @@ type TB interface {
 	Fatalf(format string, args ...any)
 }
 
-// Validator checks requests and responses against api/openapi.yaml.
+// Validator checks requests and responses against api/openapi.yaml, and refuses a value that an
+// x-extensible-enum does not list.
 type Validator struct {
 	v     validator.Validator
 	model *v3.Document
@@ -48,7 +49,13 @@ func New(t TB) *Validator {
 		t.Fatalf("apitest: read the contract: %v", err)
 		return nil
 	}
-	doc, err := libopenapi.NewDocument(spec)
+	// The contract lets a list grow (SDD §10), but what auth1 answers now must be in it.
+	closed := bytes.ReplaceAll(spec, []byte(" x-extensible-enum:"), []byte(" enum:"))
+	if bytes.Equal(closed, spec) {
+		t.Fatalf("apitest: the contract has no x-extensible-enum to close")
+		return nil
+	}
+	doc, err := libopenapi.NewDocument(closed)
 	if err != nil {
 		t.Fatalf("apitest: parse the contract: %v", err)
 		return nil

@@ -15,6 +15,19 @@ the configuration they mount.
 auth1 needs PostgreSQL 18, Redis and RabbitMQ, which these files do not run: set their hosts in
 `configmap.yaml` (`redis.address`) and in the `auth1-db`, `auth1-migrator-db` and `auth1-amqp` secrets.
 
+## The image
+
+The manifests name `registry.example.com/auth1:1.0.0`, since you may keep your own copy. The published image is
+`ghcr.io/arafat-hasan/auth1`. Name it by its digest in `deployment.yaml` and `migrate-job.yaml`, so that
+the pods run what you checked. Each release's notes have the digest, and the command that verifies who built it:
+
+```yaml
+image: ghcr.io/arafat-hasan/auth1@sha256:<the digest in the release's notes>
+```
+
+It is for `linux/amd64` nodes: for others, build it with `make image`. A copy made with
+`skopeo copy --preserve-digests` keeps the digest.
+
 ## Order
 
 1. Once per database, a DBA creates the roles: [deploy/postgres](../postgres/README.md).

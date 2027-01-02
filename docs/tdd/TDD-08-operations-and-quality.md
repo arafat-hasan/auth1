@@ -2,10 +2,10 @@
 
 | Field | Contents |
 |---|---|
-| Status | Draft |
-| Version | 0.20 |
+| Status | Final |
+| Version | 1.0 |
 | Date | 2027-01-01 |
-| SDD | [design.md](../design.md) 0.31: D-1, D-18, D-19, §6, §13, §14, §15 |
+| SDD | [design.md](../design.md) 1.0: D-1, D-18, D-19, §6, §13, §14, §15 |
 | Owner | Arafat Hasan |
 
 The binary and its commands, code layout, configuration, secrets, jobs, observability, runbooks,
@@ -67,6 +67,7 @@ internal/
 test/e2e/                  the acceptance cases of SDD §15, against the built image and the local stack
 test/deploy/               what deploy/k8s must agree on with the configuration, and docs/runbooks with the code
 test/security/             the form of docs/security: the ASVS checklist and the threat review
+test/specdiff/             the event contract and both versions against a release (§10)
 test/zap/                  the ZAP scan of the running stack: what it is given, and what passes
 deploy/                    roles.sql, the local stack (compose), example Kubernetes manifests (k8s),
                            recording and alert rules (prometheus)
@@ -562,6 +563,13 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 - **Migrations:** a pre-deploy job runs `auth1 migrate up`, and `auth1 config check` runs before it.
 - **Image:** distroless, non-root, read-only root filesystem. Secrets are mounted read-only, as
   directories: a file mounted alone (`subPath`) never changes, so a rotated keyring would not arrive.
+- **Reproducible:** the same commit, version, base images and BuildKit give the same image, byte for byte. So
+  anyone can build a release again and compare its digest with the published one. `scripts/release-image.sh`
+  is that build, on a machine of any architecture: for `linux/amd64` alone, every time in it the commit's
+  (`SOURCE_DATE_EPOCH`, `rewrite-timestamp`), the commit stamped by its full id, and BuildKit pinned by digest.
+  The bill of materials and the provenance (§10.2) are attached beside the image and are no part of it. An
+  image of `make image` has a digest of its own, and is for the processor of the machine that builds it: developers
+  on arm64 run auth1 and the local stack natively. So the `Dockerfile` and the stack name no architecture.
 
 ## 9. Testing
 
@@ -570,7 +578,7 @@ Each is a short procedure kept in `docs/runbooks/`, in the file named here; its 
 | Unit | Go `testing`, table-driven; native fuzzing | Domain state machines (every cell of SDD §8.1); policies; normalisers, the XFCC parser, the PHC parser and cookie codecs (fuzzed) |
 | Repository | `testcontainers-go` with PostgreSQL 18 | Every query; partial unique indexes; conditional updates; the relay claim under concurrency |
 | API | A request/response validator against `api/openapi.yaml` (`pb33f/libopenapi-validator`, which handles OpenAPI 3.1) | Every endpoint's success and error shapes |
-| Contract | `oasdiff`, the AsyncAPI CLI | Breaking changes; event examples valid |
+| Contract | `oasdiff`, `test/specdiff`, the AsyncAPI CLI | Breaking changes of both contracts, and their versions; event examples valid |
 | End to end | The built image in the stack of `deploy/compose` (PostgreSQL, Redis, RabbitMQ, a fake notification service), driven over HTTP from outside; `make e2e` | SDD §15 acceptance cases |
 | Load | k6, in a stack of its own with the limits of `deploy/k8s`; `make load`, `make load-hash`, `make load-smoke` | Sign-in, refresh and JWKS at the target throughput; Argon2id tuning (SDD O-3) |
 | Security | `govulncheck`; ZAP, active and signed in, over every operation of the contract; `make zap` | Dependency and HTTP hygiene |
@@ -609,10 +617,11 @@ On every pull request:
 - `go vet`, `golangci-lint` and `govulncheck`
 - unit, repository and API tests
 - migrations up and down on an empty database
-- `oasdiff` against the last release tag; AsyncAPI validation
+- the contracts against the newest release (`make spec-diff`, below); AsyncAPI validation
 - the layering check (§2)
 - `auth1 config check` on the example configuration
-- in jobs of their own: the image, run non-root and read-only; the local stack, brought up from
+- in jobs of their own: the image, run non-root and read-only; what a release does with it, without
+  publishing it (`make check-release`, §10.2); the local stack, brought up from
   nothing to ready, with a registration code read through the fake notification service; and the
   Kubernetes manifests, with `kubeconform`; and the alert rules, with `promtool`
 - the whole e2e suite, in a workflow of its own that can also be started by hand; a failure keeps the
@@ -621,7 +630,18 @@ On every pull request:
   answers and no latency, since a shared runner proves none
 - the ZAP scan (§9), in a workflow of its own, which keeps ZAP's report
 
-On a release tag: the e2e suite and the ZAP scan again, the image build and an SBOM.
+**The contracts against the newest release.** `scripts/spec-diff.sh` takes the newest `vX.Y.Z` tag of
+`origin`, never a pre-release, and fails on a breaking change as SDD §10 defines it, or on a change that did
+not raise `info.version`. `oasdiff` compares `api/openapi.yaml`, its webhook included, with four of its rules
+made stricter: it lets an optional field go. A new error code or reason for refusing a password passes, since
+the contract lists them in `x-extensible-enum`. `test/specdiff` fails one that goes, which `oasdiff` does not
+report, and compares `api/asyncapi.yaml` and both versions.
+Of an event it compares each field's keywords and calls any change of one breaking, though it may only be
+tighter. An event's old `dataversion` may go when the newest release published a later one beside it. With no
+release tag the check passes and says so. Anything else that keeps it from comparing, such as an unreachable
+`origin` or a release without the contracts, fails it.
+
+On a release tag: §10.2.
 
 ### 10.1 Dependencies
 
@@ -648,8 +668,36 @@ whose new digest is how its fixes arrive.
 
 **What Dependabot does not read** is looked at when a release is prepared, and sooner for a vulnerability:
 the `go` line of `go.mod`, raised with the `golang` image; the tools pinned in `Makefile`, `scripts` and the
-workflows (`govulncheck`, `golangci-lint`, the AsyncAPI CLI, the Prometheus image); and a new major version of
+workflows (`govulncheck`, `golangci-lint`, the AsyncAPI CLI, and the images of Prometheus, BuildKit, skopeo, Syft
+and the registry; another BuildKit may give the same commit another digest); and a new major version of
 PostgreSQL, which needs a decision. The test images of `internal/testing` follow their major version by tag.
+
+### 10.2 Releases
+
+`CHANGELOG.md` says what each part of a version means. A release is a tag `vX.Y.Z` on a commit of `master`,
+after `vX.Y.Z-rc.N` on the same commit has rehearsed it. `.github/workflows/release.yml` runs on the tag:
+
+1. `scripts/release-check.sh` refuses a tag of another form, a commit that is not on `master` or whose CI run
+   there did not pass, and a version without an entry in `CHANGELOG.md`.
+2. The e2e suite and the ZAP scan run at the tag.
+3. The image is built twice, for `linux/amd64`, on an amd64 and on an arm64 machine, and the digests must be equal (§8).
+4. That image is checked as `make check-image` does, and its bill of materials (SPDX) is written.
+5. Only then does one job publish. It pushes the archive whose digest was checked, as
+   `ghcr.io/<owner>/auth1:X.Y.Z`; attests the provenance and the bill of materials to that digest; and writes the
+   GitHub release from the version's entry, with links to the SDD, the TDDs and the contracts at the tag.
+
+- **Rights.** Every job but the last can only read. Every action in a release is pinned by its commit, and every
+  tool image by its digest.
+- **A published tag does not move.** The push refuses it, so a failed release is run again only for the same
+  commit. A mistake gets the next version. There is no image tag `latest`.
+- **A pre-release** is marked as one. It is never GitHub's latest release, nor the release that contracts are
+  compared with.
+- **Verifying an image.** `gh attestation verify oci://<image>@<digest> --repo <owner>/auth1` shows that the
+  workflow of this repository built it. The release's notes have the whole command, with the tag. A deployment
+  names the image by its digest.
+
+The actions are in the workflow and the rest is in `scripts/`, so that `test/deploy` and `make check-release` test
+it without a tag.
 
 ## 11. To be detailed
 

@@ -2,10 +2,10 @@
 
 | Field | Contents |
 |---|---|
-| Status | Draft |
-| Version | 0.3 |
-| Date | 2026-12-29 |
-| SDD | [design.md](../design.md) 0.22: D-7, D-17, I-21, §12 |
+| Status | Final |
+| Version | 1.0 |
+| Date | 2027-01-01 |
+| SDD | [design.md](../design.md) 1.0: D-7, D-17, I-21, §12 |
 | Owner | Arafat Hasan |
 
 Rate limits, the client IP, sign-in throttling with device cookies, second-factor failure limits,

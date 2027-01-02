@@ -22,7 +22,8 @@ type openAPI struct {
 			Problem struct {
 				Required   []string `yaml:"required"`
 				Properties map[string]struct {
-					Enum []string `yaml:"enum"`
+					Enum   []string `yaml:"x-extensible-enum"`
+					Closed []string `yaml:"enum"`
 				} `yaml:"properties"`
 			} `yaml:"Problem"`
 		} `yaml:"schemas"`
@@ -54,18 +55,54 @@ func loadOpenAPI(t *testing.T) openAPI {
 	return doc
 }
 
-// TestContractCodes checks that the Problem schema's code enum is the domain catalogue.
+// TestContractCodes checks that the Problem schema's code enum is the domain catalogue, and that it
+// and the reasons of a refused password are the only open lists.
 func TestContractCodes(t *testing.T) {
 	t.Parallel()
 
 	schema := loadOpenAPI(t).Components.Schemas.Problem
+	if closed := schema.Properties["code"].Closed; closed != nil {
+		t.Errorf("Problem.code has an enum, which refuses a code that a later version adds (SDD §10): %v", closed)
+	}
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	// A new value of any other list is a breaking change (SDD §10).
+	open := []string{"/components/schemas/Problem/properties/code", "/components/schemas/Problem/properties/reasons/items"}
+	if diff := cmp.Diff(open, slices.Sorted(slices.Values(openLists("", doc)))); diff != "" {
+		t.Errorf("lists that may grow (-want +got):\n%s", diff)
+	}
 	var codes []string
 	for _, c := range domain.Codes() {
 		codes = append(codes, string(c))
 	}
 	if diff := cmp.Diff(slices.Sorted(slices.Values(schema.Properties["code"].Enum)), slices.Sorted(slices.Values(codes))); diff != "" {
-		t.Errorf("Problem.code enum (-contract +domain):\n%s", diff)
+		t.Errorf("Problem.codes (-contract +domain):\n%s", diff)
 	}
+}
+
+// openLists returns the path of every schema below v that has an x-extensible-enum.
+func openLists(path string, v any) (found []string) {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if key == "x-extensible-enum" {
+				found = append(found, path)
+				continue
+			}
+			found = append(found, openLists(path+"/"+key, value)...)
+		}
+	case []any:
+		for _, value := range v {
+			found = append(found, openLists(path+"/[]", value)...)
+		}
+	}
+	return found
 }
 
 // TestContractMembers renders a body with every optional member and checks its keys against the

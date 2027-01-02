@@ -10,7 +10,7 @@ import (
 	"github.com/arafat-hasan/auth1/internal/domain/password"
 )
 
-// TestPasswordReasons: the reasons password.Check returns are exactly the contract's enum of
+// TestPasswordReasons: the reasons password.Check returns are exactly the contract's list of
 // Problem.reasons, in the same order.
 func TestPasswordReasons(t *testing.T) {
 	t.Parallel()
@@ -25,7 +25,7 @@ func TestPasswordReasons(t *testing.T) {
 					Properties struct {
 						Reasons struct {
 							Items struct {
-								Enum []string `yaml:"enum"`
+								Enum []string `yaml:"x-extensible-enum"`
 							} `yaml:"items"`
 						} `yaml:"reasons"`
 					} `yaml:"properties"`

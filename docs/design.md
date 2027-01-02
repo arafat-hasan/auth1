@@ -3,12 +3,12 @@
 | Field | Contents |
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
-| Status | Draft |
-| Version | 0.32 (design of auth1 1.0) |
+| Status | Final |
+| Version | 1.0 (design of auth1 1.0) |
 | Date | 2027-01-01 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
-| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 0.21 |
+| Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 1.0 |
 | Depends on | PostgreSQL 18, Redis, an AMQP 0-9-1 broker, a workload-identity source (a service mesh, or client credentials), a message-delivery service or provider |
 
 auth1 is an identity service: accounts, credentials, second factors, identifier verification,
@@ -815,7 +815,7 @@ The full table is in TDD-07. The principles:
 | Retention *(cfg)* | Expired registrations and invitations: identifiers retired at expiry; rows purged 7 days later. A `pending` account that a service closes is purged the same way: nobody ever completed it. Closed challenges and closed flows: 30 days. Revoked or expired sessions and their refresh tokens: 90 days. Idempotency keys: 24 h. Published outbox rows: 7 days. Audit: kept, monthly partitions; IP and user agent cleared after 90 days, and a session's user agent 90 days after its last use. Start-up refuses a retention too short for a control that reads the rows, except that of sessions, where a shorter one only makes a device unknown sooner (TDD-07 §4). Other deleted accounts: kept encrypted and released from uniqueness; erasure on request is an operator command, `auth1 accounts erase` (O-2, TDD-01 §5.1) |
 | Backup and restore | The platform's point-in-time recovery (A-7). After any restore to an earlier point, the runbook revokes every session (`auth1 sessions revoke-all --confirm all-accounts`), because the restored rows may bring back revoked sessions or used refresh tokens. It also repeats the key rotations and erasures made since that point (TDD-08 §6.13) |
 | Jobs | Outbox relay; flow expiry; erasing grace successors; purges; clearing audit IPs; creating audit partitions; re-encryption on request |
-| Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code and on contract lint errors (vacuum; the AsyncAPI CLI), and runs `oasdiff` against the last release tag, warn-only until `v1.0.0` |
+| Contract tooling | `api/openapi.yaml` stays OpenAPI 3.1. `oapi-codegen` v2 generates the types and the Chi server interface from it as it is; route metadata, with each operation's `x-auth1-scope`, is generated from the same document. CI fails on stale generated code, on contract lint errors (vacuum; the AsyncAPI CLI), and on a breaking change of either contract since the newest release (`oasdiff` for the HTTP contract; a comparison of auth1's own for the events, which `oasdiff` does not read) |
 
 *Detail: TDD-08.*
 
@@ -1013,7 +1013,10 @@ The other flows are in TDD-02 and TDD-03.
 | [`api/asyncapi.yaml`](../api/asyncapi.yaml) | The lifecycle events, as CloudEvents |
 
 - **Base path.** Every path is served under `http.base_path` *(cfg, default empty)*.
-- **Versioning.** Paths carry `/v1`. Within `v1`, changes are additive; `oasdiff` against the last release fails a breaking change in CI.
+- **Versioning.** Paths carry `/v1`. Within `v1`, changes are additive, and a breaking one needs `/v2`. In the events a breaking change needs a new `dataversion` (D-15). CI compares both contracts with the newest release and fails a breaking change.
+- **What is breaking.** An operation, event type, parameter or field that goes, though it was optional; a field that a request must now have; a field that an answer or event may now leave out; another type or form of a value. Also a new value of an enumeration in an answer, an event or the delivery request: whoever reads it may know only the old ones. The two exceptions are the `code` and the `reasons` of a problem.
+- **New error codes and reasons.** A later version may add a `code`, or a reason why a password is refused (`reasons`), within `/v1`. A client that does not know a `code` goes by the HTTP status, and must not fail on it; one that does not know a reason says in general words that the password was refused. Each keeps its meaning, and a `code` its status: one that goes, gets another name or means something else is a breaking change. This is for those two alone: a new value of the `code` of a field error stays breaking. So the contract lists the codes and the reasons in `x-extensible-enum`, not `enum`: a client that validates with it, or generates code from it, accepts a new one. auth1's own tests accept only the listed ones.
+- **A contract's version.** Each contract has a semantic version of its own, `info.version`. Both are `1.0.0` in auth1 1.0.0. From then on they move apart from auth1's version and from each other: a breaking change raises the first number, an additive one the second, and a correction of the text the third. Any change raises it, which CI checks, so one version of a contract is always one text.
 - **Authentication schemes.** Bearer access token (people); service identity or client-credentials token (services); the refresh cookie; a flow handle in the request body.
 - **Bodies.** JSON only; state-changing browser endpoints check `Origin` and answer a refused one with `ORIGIN_NOT_ALLOWED` (TDD-04 §4.2).
 - **Pagination.** Opaque cursors, ordered by id (UUIDv7).
@@ -1119,6 +1122,7 @@ account state, the service APIs. Residual risks are accepted by this design.
 | Database dump (I) | Field encryption with bound associated data; blind indexes; peppered Argon2id; secrets outside the database | A dump together with the mounted secrets exposes values |
 | Signing-key compromise (S) | Keys only in mounted secrets; immediate rotation and `sessions revoke-all --confirm all-accounts` (TDD-04) | Tokens signed with the old key work until relying services refresh the JWKS |
 | Secrets leaking through messaging (I) | References only, resolved at send time; nothing secret in events or logs | — |
+| A forged or altered release (T) | Only a commit on `master` that passed CI is released; the image is reproducible, and its provenance is signed; one job may publish, and only what was checked | Whoever controls the repository's owner account or GitHub itself can publish. A deployment that does not verify the image trusts the registry |
 | Audit tampering (R) | Append-only by grants; operator commands audited | A database superuser can still alter rows |
 
 ## 13. Failure modes
@@ -1176,7 +1180,7 @@ Every alert has a runbook.
 | Unit | Domain state machines and policies, exhaustively (every cell of §8.1); normalisation (with fuzzing); token claims; keyring states; `amr` composition |
 | Repository | Every query against PostgreSQL 18 in a container: partial unique indexes, conditional updates, outbox claim order |
 | API | Every endpoint validated against the OpenAPI document |
-| Contract | AsyncAPI examples validate; `oasdiff` fails a breaking change |
+| Contract | AsyncAPI examples validate; a breaking change of either contract since the newest release fails |
 | End to end | auth1 with PostgreSQL, Redis, a broker and a fake notification service that calls the resolver |
 | Load | Sign-in, refresh and the JWKS at the throughput of §5, together, with every answer checked; also with a replica lost, and past the capacity, where a prompt 503 is right and a replica killed for memory is not. On hardware like production's it sets the Argon2id parameters and replica size (O-3) |
 
@@ -1260,7 +1264,7 @@ The build order is part of the implementation plan, written after the TDDs are a
 |---|---|---|---|
 | O-1 | The notification service's request API and resolver contract are not published. The shapes in `api/openapi.yaml` are auth1's proposal | The notification service adopts one resolver contract for every resolver, keeping D-16's rules; auth1 then pins and conforms | auth1 and notification owners |
 | O-2 | Erasing a deleted account's personal data on request | Built as `auth1 accounts erase` (TDD-01 §5.1), run when a product's law requires it. Open: whether a product needs it as a service operation too | Product owner |
-| O-3 | Final Argon2id parameters and replica sizing | Set from the load test (§15) on the target hardware | auth1 owner |
+| O-3 | Final Argon2id parameters and replica sizing | Set from the load test (§15) on the target hardware. None has run there, so 1.0.0 is released with the defaults of D-7, and the throughput of §5 is not yet shown | auth1 owner |
 | O-4 | OpenID Connect, third-party and cross-site clients | Authorization code + PKCE on the same sessions and keys; resource-scoped audiences | auth1 owner |
 | O-5 | WebAuthn / passkeys | A second-factor type beside TOTP after 1.0; later a first factor | auth1 owner |
 | O-7 | A cap on concurrent sessions per account | None in 1.0; revisit if a product asks | auth1 owner |
@@ -1302,3 +1306,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.30 | 2027-01-01 | §5: the throughput that the latencies are to hold at, and the deployment they are for; before, the load test had no target rate. §15: what the load test covers, overload and a lost replica included. O-3 stays open: no test has run on hardware like production's |
 | 0.31 | 2027-01-01 | D-7: `max_concurrent` × memory bounds what hashes use, not a replica's memory; before, it was called the peak, and replicas were killed for memory in the load test. Each replica gets a limit for Go's memory |
 | 0.32 | 2027-01-01 | D-15: a consumer ignores fields that it does not know, and the event schemas no longer forbid them; before, a consumer that validated with the contract would have refused an event with an added field. No event changes. D-10, §10: the 501 of password reset without an email type has no `code`, and the contract lists it |
+| 1.0 | 2027-01-01 | The design of auth1 1.0.0. §10: what a breaking change is, and that each contract has a version of its own; before, only `/v1` was named. Error codes and the reasons of a refused password are the exception: clients must accept ones that they do not know. C-4, D-19: a breaking change of the events fails CI too, and nothing is warn-only any more. §12: a forged or altered release. O-3: 1.0.0 is released with the default Argon2id parameters and O-3 stays open, which is the owner's decision |

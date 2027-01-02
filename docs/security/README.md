@@ -13,6 +13,12 @@ What was checked before 1.0, what was found, and how to do it again (TDD-08 §9)
 Reviewed in December 2026 at WP-92, by reading code and tests. The review was made by the project itself:
 it is no independent audit and no penetration test.
 
+Looked at again on 2027-01-01 before 1.0.0, for the changes of WP-93 alone: the release workflow is a new trust
+boundary. That gave a threat in SDD §12 with its row in the review, and new evidence for requirement 15.1.2. No key,
+no data and no wire shape is new. ASVS 5.0.0 and the ZAP image were still the newest. The scan passed, and its two
+informational alerts show no weakness: operations that take a password look like sign-in to ZAP, and the list of
+accounts differs between its requests, which change the accounts; auth1 uses the user agent for the audit log alone.
+
 ## The checklist
 
 | Status | Level 1 | Level 2 | Both |
