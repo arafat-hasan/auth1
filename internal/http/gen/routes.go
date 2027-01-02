@@ -21,8 +21,8 @@ var _ StrictServerInterface = Stub{}
 // Routes returns the registration of every operation of api/openapi.yaml on a Chi router, for
 // server.Options.Routes. Requests the generated code cannot bind answer 422 VALIDATION_FAILED,
 // or 413 when the body is over the limit (pw.WriteBindError), and so does a query string on a
-// Form operation (ErrFormQuery); ErrNotImplemented answers 501; any other error from si is
-// written by pw.
+// Form operation (ErrFormQuery) and a body without a field that the contract requires
+// (requireFields); ErrNotImplemented answers 501; any other error from si is written by pw.
 func Routes(si StrictServerInterface, pw *problem.Writer) func(chi.Router) {
 	invalid := pw.WriteBindError
 	failed := func(w http.ResponseWriter, r *http.Request, err error) {
@@ -32,7 +32,8 @@ func Routes(si StrictServerInterface, pw *problem.Writer) func(chi.Router) {
 		}
 		pw.Write(w, r, err)
 	}
-	h := NewStrictHandlerWithOptions(si, []StrictMiddlewareFunc{refuseFormQuery}, StrictHTTPServerOptions{
+	// The last one runs first.
+	h := NewStrictHandlerWithOptions(si, []StrictMiddlewareFunc{requireFields, refuseFormQuery}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  invalid,
 		ResponseErrorHandlerFunc: failed,
 	})

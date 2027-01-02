@@ -425,7 +425,8 @@ notice is sent: the product decides how to tell the person.
 | Reset | `VALIDATION_FAILED`, `CHALLENGE_CLOSED`, `CODE_INVALID`, `PASSWORD_REJECTED`, `RESEND_TOO_SOON`, `RATE_LIMITED`, `UNAVAILABLE` |
 | Changes | `VALIDATION_FAILED`, `REAUTHENTICATION_REQUIRED`, `ACCOUNT_RESTRICTED`, `SIGN_IN_DELAYED`, `IDENTIFIER_TAKEN`, `IDENTIFIER_NOT_ALLOWED`, `CODE_INVALID`, `CHALLENGE_CLOSED`, `RESEND_TOO_SOON`, `RATE_LIMITED`, `UNAVAILABLE` |
 
-Any step also answers `UNAVAILABLE` when it gets no database connection in time (TDD-07 §7).
+Any step also answers `UNAVAILABLE` when it gets no database connection in time (TDD-07 §7), and
+`VALIDATION_FAILED` when its body lacks a required field (SDD §10).
 
 ## 11. Implementation guidelines *(guideline)*
 

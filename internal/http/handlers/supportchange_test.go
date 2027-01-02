@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,10 +92,10 @@ func TestSupportChangeHandlerRefusals(t *testing.T) {
 // TestSupportChangeShape: a missing field is VALIDATION_FAILED before the use case.
 func TestSupportChangeShape(t *testing.T) {
 	t.Parallel()
-	for body, field := range map[string]string{
-		`{}`:                  "client_id",
-		`null`:                "client_id",
-		`{"client_id":"web"}`: "identifier.type",
+	for body, want := range map[string]string{
+		`{}`:                  "client_id identifier",
+		`null`:                "client_id identifier",
+		`{"client_id":"web"}`: "identifier",
 		`{"client_id":"web","identifier":{"value":"x@y.z"}}`: "identifier.type",
 		`{"client_id":"web","identifier":{"type":"email"}}`:  "identifier.value",
 	} {
@@ -106,9 +107,14 @@ func TestSupportChangeShape(t *testing.T) {
 			Errors []struct{ Field, Code string }
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &got)
-		if w.Code != 422 || got.Code != "VALIDATION_FAILED" || len(got.Errors) != 1 || got.Errors[0].Field != field ||
-			got.Errors[0].Code != domain.FieldRequired || f.calls != 0 {
-			t.Errorf("%s: %d %s after %d calls, want 422 on %s", body, w.Code, w.Body, f.calls, field)
+		var fields []string
+		for _, e := range got.Errors {
+			if e.Code == domain.FieldRequired {
+				fields = append(fields, e.Field)
+			}
+		}
+		if w.Code != 422 || got.Code != "VALIDATION_FAILED" || strings.Join(fields, " ") != want || f.calls != 0 {
+			t.Errorf("%s: %d %s after %d calls, want 422 on %s", body, w.Code, w.Body, f.calls, want)
 		}
 	}
 }

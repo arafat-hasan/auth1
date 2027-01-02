@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/arafat-hasan/auth1/internal/app"
-	"github.com/arafat-hasan/auth1/internal/domain"
 	"github.com/arafat-hasan/auth1/internal/http/gen"
 	"github.com/arafat-hasan/auth1/internal/http/middleware/idempotency"
 	"github.com/arafat-hasan/auth1/internal/http/problem"
@@ -38,14 +37,6 @@ func (a *API) StartSupportIdentifierChange(ctx context.Context, req gen.StartSup
 		return a.Stub.StartSupportIdentifierChange(ctx, req)
 	}
 	b := deref(req.Body)
-	switch {
-	case b.ClientId == "":
-		return nil, badField("client_id", domain.FieldRequired)
-	case b.Identifier.Type == "":
-		return nil, badField("identifier.type", domain.FieldRequired)
-	case b.Identifier.Value == "":
-		return nil, badField("identifier.value", domain.FieldRequired)
-	}
 	w, err := serviceWrite(ctx)
 	if err != nil {
 		return nil, err

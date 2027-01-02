@@ -78,18 +78,13 @@ func (a *API) ResolveDeliveryReferences(ctx context.Context, req gen.ResolveDeli
 	}, nil
 }
 
-// checkResolveRequest refuses a body the contract's ResolveRequest does not allow.
+// checkResolveRequest refuses a body the contract's ResolveRequest does not allow. gen.Routes
+// has refused one without a required field.
 func checkResolveRequest(b *gen.ResolveRequest) error {
 	if b == nil {
 		b = &gen.ResolveRequest{}
 	}
 	var fields []domain.FieldError
-	if b.RequestId == "" {
-		fields = append(fields, domain.FieldError{Field: "request_id", Code: domain.FieldRequired})
-	}
-	if b.Type == "" {
-		fields = append(fields, domain.FieldError{Field: "type", Code: domain.FieldRequired})
-	}
 	switch n := len(b.References); {
 	case n < minReferences:
 		fields = append(fields, domain.FieldError{Field: "references", Code: domain.FieldRequired})

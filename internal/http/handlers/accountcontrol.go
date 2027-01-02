@@ -106,9 +106,6 @@ func (a *API) SetAccountStatus(ctx context.Context, req gen.SetAccountStatusRequ
 		return a.Stub.SetAccountStatus(ctx, req)
 	}
 	b := deref(req.Body)
-	if b.Status == "" {
-		return nil, badField("status", domain.FieldRequired)
-	}
 	w, err := serviceWrite(ctx)
 	if err != nil {
 		return nil, err
@@ -142,7 +139,7 @@ func (a *API) SetAccountRoles(ctx context.Context, req gen.SetAccountRolesReques
 		return a.Stub.SetAccountRoles(ctx, req)
 	}
 	roles := deref(req.Body).Roles
-	if roles == nil {
+	if roles == nil { // gen.Routes refuses it already; here it would remove every role
 		return nil, badField("roles", domain.FieldRequired)
 	}
 	if !validRoles(roles) {
