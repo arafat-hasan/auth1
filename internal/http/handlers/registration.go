@@ -28,10 +28,7 @@ func (a *API) StartRegistration(ctx context.Context, req gen.StartRegistrationRe
 		return nil, gen.ErrNotImplemented
 	}
 	b := req.Body
-	switch {
-	case b.DisplayName == "":
-		return nil, badField("display_name", domain.FieldRequired)
-	case !validDisplayName(b.DisplayName):
+	if !validDisplayName(b.DisplayName) {
 		return nil, badField("display_name", domain.FieldNotAllowed)
 	}
 	s, err := a.registration.Start(ctx, app.StartRegistration{

@@ -34,6 +34,9 @@ paths:
 - Handlers embed `gen.Stub` and are mounted with `server.Options.Routes = gen.Routes(si, problems)`, which
   answers bind failures with `422 VALIDATION_FAILED` (`413` for a body found over the limit while decoding;
   `problem.WriteBindError`).
+- `gen.Routes` also refuses a body without a field that the contract requires (`requireFields`), from the generated types, so a
+  handler does not check that again. It tells a missing field by its zero value: `TestRoutesRequiredFields` fails when the
+  contract requires a number or a boolean, which needs another way. `/v1/oauth/token` is left out (RFC 6749 errors).
 - API tests check exchanges with `internal/testing/apitest` (`apitest.New(t).Serve(t, h, req)`,
   libopenapi-validator). Any change of a contract, if only of a description, raises its `info.version` once a
   release has it (`make spec-diff`, SDD §10). vacuum and oasdiff are `tool`s in `tools/go.mod` (`go -C tools tool …`).

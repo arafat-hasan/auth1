@@ -71,20 +71,22 @@ func TestRoutesNotImplemented(t *testing.T) {
 	if len(gen.Operations) == 0 {
 		t.Fatal("gen.Operations is empty")
 	}
+	schemas := bodySchemas(t)
 	for _, basePath := range []string{"", "/auth"} {
 		for id, op := range gen.Operations {
 			t.Run(basePath+"/"+id, func(t *testing.T) {
 				t.Parallel()
 				h, logs := router(t, basePath)
-				path := basePath + pathParam.ReplaceAllString(op.Path, "0192f1c4-8d3a-7b2e-9f10-2c4d5e6f7a8b")
-				req := httptest.NewRequest(op.Method, path, strings.NewReader("{}"))
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Idempotency-Key", "k")
+				body := any(map[string]any{})
+				if s := schemas[id]; s != nil {
+					body, _ = sample(t, s)
+				}
+				req := request(t, basePath, id, body)
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
 
 				if rec.Code != http.StatusNotImplemented {
-					t.Errorf("%s %s: status %d, want 501: %s", op.Method, path, rec.Code, rec.Body)
+					t.Errorf("%s %s: status %d, want 501: %s", op.Method, req.URL.Path, rec.Code, rec.Body)
 				}
 				if got := rec.Header().Get("Content-Type"); got != problem.ContentType {
 					t.Errorf("Content-Type %q, want %q", got, problem.ContentType)

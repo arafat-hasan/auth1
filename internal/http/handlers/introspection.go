@@ -33,16 +33,10 @@ func (a *API) WithIntrospection(i Introspection, count metric.Int64Counter) *API
 var errTokenTypeHint = &domain.Error{Code: domain.CodeValidationFailed, Detail: "Only access tokens are introspected.",
 	Fields: []domain.FieldError{{Field: "token_type_hint", Code: domain.FieldNotAllowed}}}
 
-// errNoToken refuses a request without a token: the binder does not enforce required, and a JSON
-// body binds nothing, so without this a caller sending the wrong body would read every token as
-// inactive.
-var errNoToken = &domain.Error{Code: domain.CodeValidationFailed, Detail: "A token is required.",
-	Fields: []domain.FieldError{{Field: "token", Code: domain.FieldRequired}}}
-
 // IntrospectToken serves POST /v1/introspect. The caller middleware has already checked
 // tokens:introspect. Every answer it gives is 200 with Cache-Control: no-store; an inactive one is
-// exactly {"active":false}, whatever the reason. A missing or empty token or a token_type_hint
-// other than access_token is 422, and a failure goes to the problem writer (503 for UNAVAILABLE);
+// exactly {"active":false}, whatever the reason. A missing or empty token (refused by gen.Routes) or a
+// token_type_hint other than access_token is 422, and a failure goes to the problem writer (503 for UNAVAILABLE);
 // neither is counted.
 func (a *API) IntrospectToken(ctx context.Context, req gen.IntrospectTokenRequestObject) (gen.IntrospectTokenResponseObject, error) {
 	if a.introspection == nil {
@@ -51,9 +45,6 @@ func (a *API) IntrospectToken(ctx context.Context, req gen.IntrospectTokenReques
 	b := req.Body
 	if b == nil {
 		b = &gen.IntrospectionRequest{}
-	}
-	if b.Token == "" {
-		return nil, errNoToken
 	}
 	if b.TokenTypeHint != nil && *b.TokenTypeHint != gen.IntrospectionRequestTokenTypeHintAccessToken {
 		return nil, errTokenTypeHint

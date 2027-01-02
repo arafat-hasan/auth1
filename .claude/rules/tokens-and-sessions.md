@@ -74,8 +74,8 @@ paths:
   (pending, deleted) is `Introspected{}` (`Active` nil), answered as exactly `{"active":false}`; otherwise
   `Introspected{Active: &ActiveToken{…}}`, the token's own claims (`sub, aud, sid, client_id, roles, status,
   amr, exp, iat, jti`; no `iss`) with the account's status **now** (T-8).
-- Every 200 has `Cache-Control: no-store`; a missing or empty `token` (the binder does not check `required`,
-  and a JSON body binds nothing) or a `token_type_hint` other than `access_token` is `422`; a store failure,
+- Every 200 has `Cache-Control: no-store`; a missing or empty `token` (`gen.Routes` refuses it; a JSON
+  body binds nothing) or a `token_type_hint` other than `access_token` is `422`; a store failure,
   an unusable key or unknown keys is `503`, never inactive (a request whose context ended logs at Debug, not
   Error).
 - No audit row; an inactive answer logs a fixed `reason` at Debug with the caller id only.

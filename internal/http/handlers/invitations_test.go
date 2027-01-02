@@ -185,9 +185,12 @@ func TestInvitationShape(t *testing.T) {
 			t.Errorf("%s %s reached the use case", tc.path, tc.body)
 		}
 	}
-	for _, path := range []string{create, accept} {
+	for path, body := range map[string]string{
+		create: `{"email":"a@example.org","display_name":"Ada","client_id":"web","roles":["user"]}`,
+		accept: `{"token":"` + tok + `","password":"a long password"}`,
+	} {
 		rec := httptest.NewRecorder()
-		invitationRig(t, nil).ServeHTTP(rec, invitationPost(path, `{}`))
+		invitationRig(t, nil).ServeHTTP(rec, invitationPost(path, body))
 		if rec.Code != 501 {
 			t.Errorf("%s without invitations: %d; want 501", path, rec.Code)
 		}

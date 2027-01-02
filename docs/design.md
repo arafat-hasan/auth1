@@ -4,8 +4,8 @@
 |---|---|
 | Document | Software Design Description (SDD). High level: *what* auth1 is and *why* it is built this way |
 | Status | Final |
-| Version | 1.0 (design of auth1 1.0) |
-| Date | 2027-01-01 |
+| Version | 1.1 (design of auth1 1.0) |
+| Date | 2027-01-02 |
 | Owner | Arafat Hasan |
 | Detailed designs | [`docs/tdd/`](tdd/): TDD-01 … TDD-08 (§16) |
 | Contracts | [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), [`api/asyncapi.yaml`](../api/asyncapi.yaml) (AsyncAPI 3.0), aligned with 1.0 |
@@ -1025,7 +1025,7 @@ The other flows are in TDD-02 and TDD-03.
 
 | Code | HTTP | Meaning | Retryable |
 |---|---|---|---|
-| `VALIDATION_FAILED` | 422 | A field is malformed; `errors` lists each | No |
+| `VALIDATION_FAILED` | 422 | A field is missing or malformed; `errors` lists each | No |
 | `IDENTIFIER_NOT_ALLOWED` | 422 | The identifier fails the policy (format, calling code) | No |
 | `PASSWORD_REJECTED` | 422 | The password fails the policy; `reasons` says why | No |
 | `IDENTIFIER_TAKEN` | 409 | The value is another account's verified identifier | No |
@@ -1053,7 +1053,10 @@ The other flows are in TDD-02 and TDD-03.
 
 **Field errors.** Each `errors` item of `VALIDATION_FAILED` names the `field` as the contract does
 and gives one `code`: `required` (missing), `not_allowed` (present, or with that value, where it may
-not be), `unknown` (not one of the values allowed) or `not_future` (a time not after now).
+not be), `unknown` (not one of the values allowed) or `not_future` (a time not after now). A body without
+a field that the contract requires is refused before any use case runs, with a `required` error for each such
+field: it uses no attempt and counts in no limit but the one on all requests. An empty string counts as missing.
+The token endpoint is the exception: it answers as RFC 6749 does (TDD-05 §2).
 
 **Non-error outcomes** (202, `application/json`): `MFA_REQUIRED` and `MFA_ENROLMENT_REQUIRED`, each
 with a flow handle and its expiry.
@@ -1307,3 +1310,4 @@ The build order is part of the implementation plan, written after the TDDs are a
 | 0.31 | 2027-01-01 | D-7: `max_concurrent` × memory bounds what hashes use, not a replica's memory; before, it was called the peak, and replicas were killed for memory in the load test. Each replica gets a limit for Go's memory |
 | 0.32 | 2027-01-01 | D-15: a consumer ignores fields that it does not know, and the event schemas no longer forbid them; before, a consumer that validated with the contract would have refused an event with an added field. No event changes. D-10, §10: the 501 of password reset without an email type has no `code`, and the contract lists it |
 | 1.0 | 2027-01-01 | The design of auth1 1.0.0. §10: what a breaking change is, and that each contract has a version of its own; before, only `/v1` was named. Error codes and the reasons of a refused password are the exception: clients must accept ones that they do not know. C-4, D-19: a breaking change of the events fails CI too, and nothing is warn-only any more. §12: a forged or altered release. O-3: 1.0.0 is released with the default Argon2id parameters and O-3 stays open, which is the owner's decision |
+| 1.1 | 2027-01-02 | §10: a body without a required field always answers 422 `VALIDATION_FAILED` naming it, before any use case; before, most operations went on with an empty value and answered `CHALLENGE_CLOSED`, `CODE_INVALID` (using an attempt) or `INVALID_CREDENTIALS` |

@@ -36,7 +36,7 @@ paths:
   (`service_revoked`, with `notice_sessions_revoked`).
 - Roles on a `pending` or `deleted` account are `STATUS_TRANSITION_INVALID`; `granted_by` is
   `service:<caller id>`.
-- Handlers check only the body's shape before `Run` (`badField`; a missing `roles` is never an empty set),
+- Handlers check only the body's shape before `Run` (`badField`; `gen.Routes` has refused a missing field, and a missing `roles` is never an empty set),
   build the `ServiceWrite` with `serviceWrite(ctx)`, render with `idempotency.Render` / `RenderError(ctx,
   pw, err)` and return the operation's wrapped `idempotency.Response`.
 - Tests: `internal/app/accountcontrol*_pg_test.go` (`newControlEnv` over `newRefreshEnv`, `write(key,

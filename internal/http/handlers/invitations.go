@@ -44,14 +44,8 @@ func (a *API) CreateInvitation(ctx context.Context, req gen.CreateInvitationRequ
 	}
 	b := deref(req.Body)
 	switch {
-	case b.Email == "":
-		return nil, badField("email", domain.FieldRequired)
-	case b.DisplayName == "":
-		return nil, badField("display_name", domain.FieldRequired)
 	case !validDisplayName(b.DisplayName):
 		return nil, badField("display_name", domain.FieldNotAllowed)
-	case b.ClientId == "":
-		return nil, badField("client_id", domain.FieldRequired)
 	case len(b.Roles) == 0:
 		return nil, badField("roles", domain.FieldRequired)
 	case !validRoles(b.Roles):
@@ -90,8 +84,6 @@ func (a *API) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationRequ
 		return nil, badField("flow_id", domain.FieldRequired)
 	case token == "" && handle == "":
 		return nil, badField("handle", domain.FieldRequired)
-	case b.Password == "":
-		return nil, badField("password", domain.FieldRequired)
 	}
 	s, err := a.invitations.Accept(ctx, app.AcceptInvitation{Token: flow.Secret(token), FlowID: deref(b.FlowId),
 		Handle: flow.Secret(handle), Password: flow.Secret(b.Password), Identifiers: deref(b.Identifiers),
